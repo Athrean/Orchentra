@@ -1,0 +1,25 @@
+apps/cli/src/model-catalog.ts
+  s_5b8d20dfca637d::t_1ff0e2175aad21 171,183-190,193
+apps/cli/src/provider-factory.ts
+  s_5b8d20dfca637d::t_c2d60e8f2601b6 22,50-51
+apps/cli/tests/model-catalog-dynamic.test.ts
+  s_5b8d20dfca637d::t_ce81014cc8abd7 1-144
+apps/cli/tests/provider-factory.test.ts
+  s_5b8d20dfca637d::t_f7a3cd575a1488 1-4,9-23
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "18cb11c0844bad341abc218cfba895f8b2667135",
+  "prompts": {},
+  "sessions": {
+    "s_5b8d20dfca637d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "98e0a2d4-848c-44b9-9b46-0ab3ccafc44f",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
