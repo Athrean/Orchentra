@@ -50,7 +50,9 @@ const DEFAULT_TIMEOUT_MS = 5_000
 const DEFAULT_LOCAL_TIMEOUT_MS = 800
 const ANTHROPIC_VERSION = '2023-06-01'
 const ANTHROPIC_OAUTH_BETA = 'oauth-2025-04-20'
-const CODEX_MODELS_URL = 'https://chatgpt.com/backend-api/codex/models?client_version=0.1.0'
+// Codex gates returned models by minimum client_version (0.1.0 returns []).
+// Use a high semver so live discovery never drops newly gated models.
+const CODEX_MODELS_URL = 'https://chatgpt.com/backend-api/codex/models?client_version=99.0.0'
 const CODEX_ORIGINATOR = 'codex_cli_rs'
 const CODEX_USER_AGENT = 'codex_cli_rs/0.0.0 (Orchentra)'
 const GEMINI_DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta'
