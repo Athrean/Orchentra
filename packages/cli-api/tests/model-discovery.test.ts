@@ -114,7 +114,7 @@ describe('discoverModels', () => {
     }) as typeof fetch
 
     const results = await discoverModels({ fetchImpl: fakeFetch, providers: ['OpenAI'] })
-    expect(seenUrl).toContain('chatgpt.com/backend-api/codex/models')
+    expect(seenUrl).toBe('https://chatgpt.com/backend-api/codex/models?client_version=99.0.0')
     expect(seenHeaders['chatgpt-account-id']).toBe('acct_123')
     expect(results[0]!.ok).toBe(true)
     expect(results[0]!.models.map((m) => m.id)).toEqual(['gpt-6.5-nova'])
