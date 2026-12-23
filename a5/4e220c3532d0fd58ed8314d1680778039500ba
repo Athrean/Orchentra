@@ -1,0 +1,16 @@
+packages/cli-api/src/gemini/antigravity.ts
+  h_0e3d6b6eb02b89 29-34
+packages/cli-api/src/gemini/code-assist.ts
+  h_0e3d6b6eb02b89 6,34-37,41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a54e220c3532d0fd58ed8314d1680778039500ba",
+  "prompts": {},
+  "humans": {
+    "h_0e3d6b6eb02b89": {
+      "author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
