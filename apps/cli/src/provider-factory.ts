@@ -19,6 +19,7 @@ import {
   XAI_CONFIG,
 } from '@orchentra/cli-api'
 import { DEFAULT_MODEL_ID, DEFAULT_OPUS_MODEL_ID, DEFAULT_HAIKU_MODEL_ID } from './model-catalog'
+import { resolveLiveModelAlias } from './model-catalog-cache'
 
 const BUILTIN_MODEL_ALIASES: Record<string, string> = {
   opus: DEFAULT_OPUS_MODEL_ID,
@@ -46,6 +47,8 @@ export interface CreatedProvider {
 export function resolveModelAlias(input: string, userAliases?: Record<string, string>): string {
   const lower = input.toLowerCase()
   if (userAliases && userAliases[lower]) return userAliases[lower]
+  const live = resolveLiveModelAlias(lower)
+  if (live) return live
   if (BUILTIN_MODEL_ALIASES[lower]) return BUILTIN_MODEL_ALIASES[lower]
   return input
 }
