@@ -3,7 +3,7 @@ import { SseParser } from '../sse'
 import { getCredential, saveCredential, type ProviderKey } from '../credential-store'
 import { buildGeminiRequest, GeminiUsageAccumulator, toolCallFromPart } from './client'
 import { resolveGeminiAccessToken } from './oauth'
-import { ANTIGRAVITY_ENDPOINT, resolveAntigravityAccessToken } from './antigravity'
+import { ANTIGRAVITY_ENDPOINT, ANTIGRAVITY_USER_AGENT, resolveAntigravityAccessToken } from './antigravity'
 import type { GeminiStreamChunk } from './types'
 
 // Google Code Assist — the backend the Gemini CLI / Antigravity "Login with
@@ -31,15 +31,14 @@ export type CodeAssistVariant = 'gemini' | 'antigravity'
 
 /**
  * Code Assist checks the caller's User-Agent, not just the token: the same
- * credential that streams fine as `antigravity/1.0` comes back 403 "You do not
- * have a valid license of this product" under any other agent. So the agent is
- * part of the credential's identity here, and a subscription request has to
- * present the one its plan was issued to. Overridable, and the default for the
- * `gemini` variant stays Orchentra's own.
+ * credential that streams fine under the Antigravity CLI agent comes back 403
+ * "You do not have a valid license of this product" under any other agent, and
+ * older `antigravity/1.0` strings hide newer subscription models. Overridable,
+ * and the default for the `gemini` variant stays Orchentra's own.
  */
 const VARIANT_USER_AGENT: Record<CodeAssistVariant, string> = {
   gemini: 'OrchentraCLI/1.0',
-  antigravity: 'antigravity/1.0',
+  antigravity: ANTIGRAVITY_USER_AGENT,
 }
 
 export interface GeminiCodeAssistConfig {
