@@ -1,8 +1,9 @@
-import React, { useMemo, useState } from 'react'
+import React, { useEffect, useMemo, useState } from 'react'
 import { Box, Text, useInput } from 'ink'
 import { EFFORT_TIERS, type EffortTier } from '@orchentra/cli-core'
 import { THEME } from '../theme'
 import { MODEL_CATALOG, type ModelOption } from '../../model-catalog'
+import { getModelCatalog, refreshModelCatalog } from '../../model-catalog-cache'
 
 export type { ModelOption }
 export { MODEL_CATALOG }
@@ -17,6 +18,10 @@ export interface ModelPickerCardProps {
   readonly effort?: EffortTier
   /** Called on every ←/→ step, not on confirm — the change is live. */
   readonly onEffort?: (effort: EffortTier) => void
+  /** Optional static catalog override (tests). When omitted, reads cache + live refresh. */
+  readonly catalog?: readonly ModelOption[]
+  /** Optional custom refresher (tests). Defaults to `refreshModelCatalog`. */
+  readonly refresh?: (opts: { force: boolean; signal: AbortSignal }) => Promise<readonly ModelOption[]>
 }
 
 /** Inner text width. The active row paints a full-width bar, so it is fixed. */
@@ -71,12 +76,34 @@ function trailing(model: ModelOption, flattened: boolean): string {
 
 export function ModelPickerCard(props: ModelPickerCardProps): React.ReactElement {
   const [query, setQuery] = useState('')
+  const [catalog, setCatalog] = useState<readonly ModelOption[]>(() => props.catalog ?? getModelCatalog())
+  const [refreshing, setRefreshing] = useState(false)
+  const [refreshSeq, setRefreshSeq] = useState(0)
   // Held locally so ←/→ repaints the row immediately; the host is told on every
   // step rather than on confirm, so the dial is live even if the picker is
   // dismissed with Esc.
   const [effort, setEffort] = useState<EffortTier | undefined>(props.effort)
-  const rows = useMemo(() => buildRows(query), [query])
+  const rows = useMemo(() => buildRows(query, catalog), [query, catalog])
   const models = useMemo(() => rows.flatMap((r) => (r.kind === 'model' ? [r.model] : [])), [rows])
+
+  useEffect(() => {
+    if (props.catalog && refreshSeq === 0) return
+    const controller = new AbortController()
+    const force = refreshSeq > 0
+    const run = props.refresh ?? (async (opts) => (await refreshModelCatalog(opts)).catalog)
+    setRefreshing(true)
+    run({ force, signal: controller.signal })
+      .then((next) => {
+        if (!controller.signal.aborted && next.length > 0) setCatalog(next)
+      })
+      .catch(() => {
+        /* best-effort — keep existing catalog on transient network error */
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setRefreshing(false)
+      })
+    return () => controller.abort()
+  }, [props.catalog, props.refresh, refreshSeq])
 
   const initial = Math.max(
     0,
@@ -118,6 +145,10 @@ export function ModelPickerCard(props: ModelPickerCardProps): React.ReactElement
       if (picked) props.onPick(picked.id, 'session')
       return
     }
+    if (key.ctrl && input === 'r') {
+      setRefreshSeq((n) => n + 1)
+      return
+    }
     if (key.ctrl && input === 'c') {
       props.onCancel()
       return
@@ -146,7 +177,7 @@ export function ModelPickerCard(props: ModelPickerCardProps): React.ReactElement
         <Text color={THEME.brand} bold>
           Select model
         </Text>
-        <Text dimColor>esc</Text>
+        <Text dimColor>{refreshing ? 'refreshing… · esc' : 'ctrl-r refresh · esc'}</Text>
       </Box>
       <Box flexDirection="row">
         <Text color={THEME.brand}>{'❯ '}</Text>
