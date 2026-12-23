@@ -4,6 +4,7 @@ import type { Dispatch } from 'react'
 import type { LiveCli } from '../../live-cli'
 import type { CommandRegistry } from '../../commands/builtin'
 import { setActiveRepo, setDefaultModel, setStatuslineConfig, trustWorkspace } from '../../session-config'
+import { loginProviderToSection, refreshModelCatalog } from '../../model-catalog-cache'
 import type { StatuslineConfig } from '../../statusline'
 import { AskUserPrompt } from '../components/AskUserPrompt'
 import { CommandPalette } from '../components/CommandPalette'
@@ -67,6 +68,15 @@ export function ActiveFlowHost(props: ActiveFlowHostProps): React.ReactElement |
                 ? { kind: 'system', id: randomUUID(), text: `${okGlyph()} ${result.message}`, tone: 'info' }
                 : { kind: 'system', id: randomUUID(), text: result.message, tone: 'info' },
             })
+            // Refresh the newly signed-in provider's model list in the background
+            // so `/model` immediately reflects the latest models on that account.
+            if (result.ok && result.provider) {
+              const section = loginProviderToSection(result.provider)
+              if (section) {
+                const providers = section === 'opencode Go' ? ['opencode Go', 'opencode Zen'] : [section]
+                void refreshModelCatalog({ providers, force: true }).catch(() => {})
+              }
+            }
             // Point the session at a model the account we just signed into can
             // actually serve. Without this the sign-in succeeds and the very
             // next prompt still goes to the previous provider.
