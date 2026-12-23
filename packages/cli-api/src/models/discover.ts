@@ -1,7 +1,7 @@
 import { getCredential, resolveApiKey } from '../credential-store'
 import { resolveAnthropicAuthToken } from '../anthropic/oauth'
 import { isCodexBackendLogin, resolveCodexBackendAuth, resolveOpenAiApiKeyFromCodex } from '../openai/codex-oauth'
-import { ANTIGRAVITY_ENDPOINT, resolveAntigravityAccessToken } from '../gemini/antigravity'
+import { ANTIGRAVITY_ENDPOINT, ANTIGRAVITY_USER_AGENT, resolveAntigravityAccessToken } from '../gemini/antigravity'
 import { CODE_ASSIST_ENDPOINT } from '../gemini/code-assist'
 import { resolveGeminiAccessToken } from '../gemini/oauth'
 import {
@@ -228,7 +228,7 @@ async function discoverAntigravity(
   if (!token) return { provider: 'Antigravity', models: [], ok: false }
 
   const baseUrl = (process.env['CODE_ASSIST_ENDPOINT'] ?? ANTIGRAVITY_ENDPOINT).replace(/\/$/, '')
-  const userAgent = process.env['CODE_ASSIST_USER_AGENT'] ?? 'antigravity/1.0'
+  const userAgent = process.env['CODE_ASSIST_USER_AGENT'] ?? ANTIGRAVITY_USER_AGENT
   const cachedProject = getCredential('antigravity')?.extra?.['code_assist_project']
 
   const json = (await fetchJson(
@@ -248,6 +248,7 @@ async function discoverAntigravity(
   )) as {
     imageGenerationModelIds?: string[]
     deprecatedModelIds?: Record<string, unknown>
+    agentModelSorts?: Array<{ groups?: Array<{ modelIds?: string[] }> }>
     models?:
       | Record<string, { displayName?: string; isInternal?: boolean; recommended?: boolean }>
       | Array<{ id?: string; name?: string; displayName?: string; isInternal?: boolean }>
@@ -257,6 +258,14 @@ async function discoverAntigravity(
     ...(json.imageGenerationModelIds ?? []),
     ...Object.keys(json.deprecatedModelIds ?? {}),
   ])
+  const sortRank = new Map<string, number>()
+  for (const sort of json.agentModelSorts ?? []) {
+    for (const group of sort.groups ?? []) {
+      for (const id of group.modelIds ?? []) {
+        if (!sortRank.has(id)) sortRank.set(id, sortRank.size)
+      }
+    }
+  }
   const skipAntigravity = (rawId: string, isInternal?: boolean): boolean =>
     !rawId || Boolean(isInternal) || excluded.has(rawId) || /^tab[_-]/i.test(rawId) || isNonChatModel(rawId)
 
@@ -282,9 +291,14 @@ async function discoverAntigravity(
       })
     }
   }
-  // Sort recommended + highest version first so dedupeByLabel keeps the
-  // canonical model id over legacy aliases (e.g. gemini-2.5-flash -> 3.5 Lite).
+  // Honor agentModelSorts first, then recommended + highest version, so
+  // dedupeByLabel keeps canonical ids over tiered/legacy aliases.
   models.sort((a, b) => {
+    const rawA = a.id.replace(/^antigravity\//, '')
+    const rawB = b.id.replace(/^antigravity\//, '')
+    const rankA = sortRank.get(rawA) ?? Number.MAX_SAFE_INTEGER
+    const rankB = sortRank.get(rawB) ?? Number.MAX_SAFE_INTEGER
+    if (rankA !== rankB) return rankA - rankB
     const recDiff = Number(b.hint === 'recommended') - Number(a.hint === 'recommended')
     return recDiff !== 0 ? recDiff : byVersionDescThenId(a, b)
   })
