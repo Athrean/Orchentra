@@ -1,0 +1,16 @@
+packages/cli-api/src/models/discover.ts
+  h_0e3d6b6eb02b89 249-250,256-262,267,276,285-291,300-302,323-325,617-628
+packages/cli-api/tests/model-discovery.test.ts
+  h_0e3d6b6eb02b89 154-155,157-161,177-182,186-191
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5220568e363bfdf41c9a4d0a1ae633ecd5bcedd0",
+  "prompts": {},
+  "humans": {
+    "h_0e3d6b6eb02b89": {
+      "author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
