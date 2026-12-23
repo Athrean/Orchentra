@@ -152,14 +152,22 @@ describe('discoverModels', () => {
       return new Response(
         JSON.stringify({
           imageGenerationModelIds: ['gemini-nano-banana-3'],
-          deprecatedModelIds: { 'old-model': { newModelId: 'gemini-4.0-pro' } },
+          deprecatedModelIds: { 'old-model': { newModelId: 'gemini-4-neon-high' } },
+          agentModelSorts: [
+            {
+              displayName: 'Recommended',
+              groups: [{ modelIds: ['gemini-4-neon-high', 'gemini-helium-high'] }],
+            },
+          ],
           models: {
             'gemini-2.5-flash': { displayName: 'Gemini 3.5 Flash Lite', recommended: true },
             'gemini-3.5-flash-lite': { displayName: 'Gemini 3.5 Flash Lite', recommended: true },
             tab_flash_lite_preview: { model: 'MODEL_PLACEHOLDER_M19' },
             'gemini-nano-banana-3': { displayName: 'Nano Banana 3' },
             'old-model': { displayName: 'Old Model', recommended: true },
-            'gemini-4.0-pro': { displayName: 'Gemini 4.0 Pro', recommended: true },
+            'gemini-helium-tiered-high': { displayName: 'Gemini Helium (High)', recommended: true },
+            'gemini-helium-high': { displayName: 'Gemini Helium (High)', recommended: true },
+            'gemini-4-neon-high': { displayName: 'Gemini Neon (High)', recommended: true },
             'internal-debug': { displayName: 'Internal', isInternal: true },
             'text-embedding-004': { displayName: 'Embedding' },
           },
@@ -170,10 +178,21 @@ describe('discoverModels', () => {
 
     const results = await discoverModels({ fetchImpl: fakeFetch, providers: ['Antigravity'] })
     expect(seenUrl).toContain('v1internal:fetchAvailableModels')
-    expect(seenHeaders['User-Agent']).toBe('antigravity/1.0')
+    expect(seenHeaders['User-Agent']).toBe('antigravity/cli/99.0.0')
     expect(results[0]!.ok).toBe(true)
     expect(results[0]!.models).toEqual([
-      { id: 'antigravity/gemini-4.0-pro', label: 'Gemini 4.0 Pro', provider: 'Antigravity', hint: 'recommended' },
+      {
+        id: 'antigravity/gemini-4-neon-high',
+        label: 'Gemini Neon (High)',
+        provider: 'Antigravity',
+        hint: 'recommended',
+      },
+      {
+        id: 'antigravity/gemini-helium-high',
+        label: 'Gemini Helium (High)',
+        provider: 'Antigravity',
+        hint: 'recommended',
+      },
       {
         id: 'antigravity/gemini-3.5-flash-lite',
         label: 'Gemini 3.5 Flash Lite',
