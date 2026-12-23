@@ -9,7 +9,7 @@ import { AnthropicLoginCard } from './AnthropicLoginCard'
 import { CodexLoginCard } from './CodexLoginCard'
 import { AntigravityLoginCard } from './AntigravityLoginCard'
 import { spawn } from 'node:child_process'
-import { SIGN_IN_DEFAULT_MODEL } from '../../model-catalog'
+import { resolveSignInDefaultModel } from '../../model-catalog-cache'
 import {
   apiKeyProviderToCredentialKey,
   initialLoginState,
@@ -31,6 +31,7 @@ export interface LoginPickerResult {
    * only opens docs). The host applies it — the card has no session handle.
    */
   readonly model?: string
+  readonly provider?: string
 }
 
 export interface LoginPickerCardProps {
@@ -47,8 +48,8 @@ export function LoginPickerCard(props: LoginPickerCardProps): React.ReactElement
     setState(next)
     if (next.kind === 'closed') props.onComplete({ ok: false, message: 'cancelled' })
     if (next.kind === 'done') {
-      const model = next.ok && provider ? SIGN_IN_DEFAULT_MODEL[provider] : undefined
-      props.onComplete({ ok: next.ok, message: next.message, model })
+      const model = next.ok && provider ? resolveSignInDefaultModel(provider) : undefined
+      props.onComplete({ ok: next.ok, message: next.message, model, provider: next.ok ? provider : undefined })
     }
     return next
   }
