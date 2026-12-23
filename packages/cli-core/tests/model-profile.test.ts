@@ -201,4 +201,13 @@ describe('gateway prefixes are known models', () => {
     expect(isKnownModel('go/omen-alpha')).toBe(true)
     expect(isKnownModel('antigravity/gemini-3.8-flash-tiered')).toBe(true)
   })
+
+  test('future reasoning and tier ids route and pass isKnownModel without hardcoding', () => {
+    expect(profileFor('o4-mini').provider).toBe('openai')
+    expect(profileFor('codex-mini-latest').provider).toBe('openai')
+    expect(isKnownModel('o4-mini')).toBe(true)
+    expect(isKnownModel('o3-pro')).toBe(true)
+    expect(isKnownModel('codex-mini-latest')).toBe(true)
+    expect(isKnownModel('claude-mythos-6')).toBe(true)
+  })
 })

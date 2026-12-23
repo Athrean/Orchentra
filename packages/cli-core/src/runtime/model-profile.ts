@@ -103,7 +103,7 @@ export const MODEL_PROFILES: readonly ModelProfile[] = [
   { family: 'deepseek', match: [/^deepseek\//i], provider: 'openrouter', divergences: [] },
   { family: 'qwen', match: [/^qwen\//i], provider: 'openrouter', divergences: [] },
   { family: 'glm', match: [/^(z-ai|zhipu)\//i], provider: 'openrouter', divergences: [] },
-  { family: 'gpt', match: [/^gpt/i, /openai/i], provider: 'openai', vision: true, divergences: [] },
+  { family: 'gpt', match: [/^gpt/i, /^o\d/i, /^codex/i, /openai/i], provider: 'openai', vision: true, divergences: [] },
   { family: 'grok', match: [/^grok/i, /xai/i], provider: 'xai', vision: true, divergences: [] },
   { family: 'qwen', match: [/qwen/i, /dashscope/i], provider: 'dashscope', divergences: [] },
   { family: 'gemini', match: [/^gemini/i, /google/i], provider: 'gemini', vision: true, divergences: [] },
@@ -220,14 +220,15 @@ export function validateProfileDivergences(
 // is almost certainly a typo'd alias, so it warns. Same single home now.
 
 const KNOWN_MODEL_PATTERNS: RegExp[] = [
-  /^claude-(fable|opus|sonnet|haiku)-\d/i,
+  /^claude-[a-z]+-\d/i,
   /^(anthropic|openai|google|x-ai|mistralai|deepseek|qwen|z-ai|zhipu)\//i,
   /^gpt-\d/i,
   /^gpt-oss-\d/i,
-  /^o\d(-mini)?$/i,
+  /^codex[-/]/i,
+  /^o\d(-[a-z0-9-]+)?$/i,
   /^gemini-\d/i,
   /^(antigravity|go|zen)\//i,
-  /^grok-\d(-mini)?/i,
+  /^grok-\d(-[a-z0-9-]+)?/i,
   /^qwen[\d-]/i,
   /^deepseek/i,
   /^mistral/i,
