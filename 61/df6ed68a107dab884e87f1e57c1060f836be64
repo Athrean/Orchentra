@@ -1,0 +1,21 @@
+packages/cli-core/src/runtime/model-profile.ts
+  s_5b8d20dfca637d::t_407061dc357db9 106,223,227-228,231
+packages/cli-core/tests/model-profile.test.ts
+  s_5b8d20dfca637d::t_461f0f78461235 204-212
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "61df6ed68a107dab884e87f1e57c1060f836be64",
+  "prompts": {},
+  "sessions": {
+    "s_5b8d20dfca637d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "98e0a2d4-848c-44b9-9b46-0ab3ccafc44f",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
