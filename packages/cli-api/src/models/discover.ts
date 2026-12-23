@@ -246,16 +246,25 @@ async function discoverAntigravity(
     timeoutMs,
     signal,
   )) as {
+    imageGenerationModelIds?: string[]
+    deprecatedModelIds?: Record<string, unknown>
     models?:
       | Record<string, { displayName?: string; isInternal?: boolean; recommended?: boolean }>
       | Array<{ id?: string; name?: string; displayName?: string; isInternal?: boolean }>
   }
 
+  const excluded = new Set<string>([
+    ...(json.imageGenerationModelIds ?? []),
+    ...Object.keys(json.deprecatedModelIds ?? {}),
+  ])
+  const skipAntigravity = (rawId: string, isInternal?: boolean): boolean =>
+    !rawId || Boolean(isInternal) || excluded.has(rawId) || /^tab[_-]/i.test(rawId) || isNonChatModel(rawId)
+
   const models: DiscoveredModel[] = []
   if (Array.isArray(json.models)) {
     for (const item of json.models) {
       const rawId = (item.id ?? item.name ?? '').replace(/^models\//, '')
-      if (!rawId || item.isInternal || isNonChatModel(rawId)) continue
+      if (skipAntigravity(rawId, item.isInternal)) continue
       models.push({
         id: `antigravity/${rawId}`,
         label: item.displayName?.trim() || formatModelLabel(rawId),
@@ -264,7 +273,7 @@ async function discoverAntigravity(
     }
   } else if (json.models && typeof json.models === 'object') {
     for (const [rawId, meta] of Object.entries(json.models)) {
-      if (!rawId || meta?.isInternal || isNonChatModel(rawId)) continue
+      if (skipAntigravity(rawId, meta?.isInternal)) continue
       models.push({
         id: `antigravity/${rawId}`,
         label: meta?.displayName?.trim() || formatModelLabel(rawId),
@@ -273,7 +282,13 @@ async function discoverAntigravity(
       })
     }
   }
-  return { provider: 'Antigravity', models: dedupeById(models), ok: true }
+  // Sort recommended + highest version first so dedupeByLabel keeps the
+  // canonical model id over legacy aliases (e.g. gemini-2.5-flash -> 3.5 Lite).
+  models.sort((a, b) => {
+    const recDiff = Number(b.hint === 'recommended') - Number(a.hint === 'recommended')
+    return recDiff !== 0 ? recDiff : byVersionDescThenId(a, b)
+  })
+  return { provider: 'Antigravity', models: dedupeByLabel(dedupeById(models)), ok: true }
 }
 
 async function discoverOpencodeGo(
@@ -281,17 +296,10 @@ async function discoverOpencodeGo(
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<ProviderDiscoveryResult> {
-  const apiKey = resolveApiKey('zen', [ZEN_GO_CONFIG.apiKeyEnv])?.apiKey
-  if (!apiKey) return { provider: 'opencode Go', models: [], ok: false }
-
   const baseUrl = (process.env[ZEN_GO_CONFIG.baseUrlEnv] ?? ZEN_GO_CONFIG.defaultBaseUrl).replace(/\/$/, '')
-  const json = (await fetchJson(
-    fetchImpl,
-    `${baseUrl}/models`,
-    { headers: { Authorization: `Bearer ${apiKey}` } },
-    timeoutMs,
-    signal,
-  )) as { data?: Array<{ id?: string; name?: string; created?: number }> }
+  const json = (await fetchJson(fetchImpl, `${baseUrl}/models`, {}, timeoutMs, signal)) as {
+    data?: Array<{ id?: string; name?: string; created?: number }>
+  }
 
   const models: DiscoveredModel[] = []
   for (const item of json.data ?? []) {
@@ -311,17 +319,10 @@ async function discoverOpencodeZen(
   timeoutMs: number,
   signal?: AbortSignal,
 ): Promise<ProviderDiscoveryResult> {
-  const apiKey = resolveApiKey('zen', [ZEN_CONFIG.apiKeyEnv])?.apiKey
-  if (!apiKey) return { provider: 'opencode Zen', models: [], ok: false }
-
   const baseUrl = (process.env[ZEN_CONFIG.baseUrlEnv] ?? ZEN_CONFIG.defaultBaseUrl).replace(/\/$/, '')
-  const json = (await fetchJson(
-    fetchImpl,
-    `${baseUrl}/models`,
-    { headers: { Authorization: `Bearer ${apiKey}` } },
-    timeoutMs,
-    signal,
-  )) as { data?: Array<{ id?: string; name?: string; created?: number }> }
+  const json = (await fetchJson(fetchImpl, `${baseUrl}/models`, {}, timeoutMs, signal)) as {
+    data?: Array<{ id?: string; name?: string; created?: number }>
+  }
 
   const models: DiscoveredModel[] = []
   for (const item of json.data ?? []) {
@@ -609,6 +610,18 @@ function dedupeById(models: readonly DiscoveredModel[]): DiscoveredModel[] {
   for (const m of models) {
     if (seen.has(m.id)) continue
     seen.add(m.id)
+    out.push(m)
+  }
+  return out
+}
+
+function dedupeByLabel(models: readonly DiscoveredModel[]): DiscoveredModel[] {
+  const seen = new Set<string>()
+  const out: DiscoveredModel[] = []
+  for (const m of models) {
+    const key = m.label.toLowerCase()
+    if (seen.has(key)) continue
+    seen.add(key)
     out.push(m)
   }
   return out

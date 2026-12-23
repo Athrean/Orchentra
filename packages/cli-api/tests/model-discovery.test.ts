@@ -151,7 +151,14 @@ describe('discoverModels', () => {
       seenHeaders = (init?.headers ?? {}) as Record<string, string>
       return new Response(
         JSON.stringify({
+          imageGenerationModelIds: ['gemini-nano-banana-3'],
+          deprecatedModelIds: { 'old-model': { newModelId: 'gemini-4.0-pro' } },
           models: {
+            'gemini-2.5-flash': { displayName: 'Gemini 3.5 Flash Lite', recommended: true },
+            'gemini-3.5-flash-lite': { displayName: 'Gemini 3.5 Flash Lite', recommended: true },
+            tab_flash_lite_preview: { model: 'MODEL_PLACEHOLDER_M19' },
+            'gemini-nano-banana-3': { displayName: 'Nano Banana 3' },
+            'old-model': { displayName: 'Old Model', recommended: true },
             'gemini-4.0-pro': { displayName: 'Gemini 4.0 Pro', recommended: true },
             'internal-debug': { displayName: 'Internal', isInternal: true },
             'text-embedding-004': { displayName: 'Embedding' },
@@ -167,12 +174,21 @@ describe('discoverModels', () => {
     expect(results[0]!.ok).toBe(true)
     expect(results[0]!.models).toEqual([
       { id: 'antigravity/gemini-4.0-pro', label: 'Gemini 4.0 Pro', provider: 'Antigravity', hint: 'recommended' },
+      {
+        id: 'antigravity/gemini-3.5-flash-lite',
+        label: 'Gemini 3.5 Flash Lite',
+        provider: 'Antigravity',
+        hint: 'recommended',
+      },
     ])
   })
 
-  test('discovers opencode Go and Zen models with routing prefixes and Free tags', async () => {
-    process.env['ZEN_API_KEY'] = 'zen-key'
-    const fakeFetch = (async (url: string | URL | Request) => {
+  test('discovers opencode Go and Zen models publicly with routing prefixes and Free tags', async () => {
+    const fakeFetch = (async (url: string | URL | Request, init?: RequestInit) => {
+      const headers = (init?.headers ?? {}) as Record<string, string>
+      if (headers['Authorization']) {
+        return new Response(JSON.stringify({ error: { message: 'Invalid credential' } }), { status: 401 })
+      }
       const u = String(url)
       if (u.includes('/zen/go/v1/models')) {
         return new Response(JSON.stringify({ data: [{ id: 'kimi-k4', name: 'Kimi K4' }] }), { status: 200 })
