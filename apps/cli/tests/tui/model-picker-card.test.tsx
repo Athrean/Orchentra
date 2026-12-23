@@ -11,7 +11,9 @@ import {
 import { MODEL_SECTIONS } from '../../src/model-catalog'
 
 function frame(current = MODEL_CATALOG[0]!.id): string {
-  const { lastFrame } = render(<ModelPickerCard current={current} onPick={() => {}} onCancel={() => {}} />)
+  const { lastFrame } = render(
+    <ModelPickerCard current={current} catalog={MODEL_CATALOG} onPick={() => {}} onCancel={() => {}} />,
+  )
   return lastFrame() ?? ''
 }
 
@@ -23,6 +25,7 @@ async function type(
   const { stdin, lastFrame } = render(
     <ModelPickerCard
       current={current}
+      catalog={MODEL_CATALOG}
       onPick={(id, scope) => {
         picked = { id, scope }
       }}
@@ -115,7 +118,28 @@ describe('ModelPickerCard', () => {
     const out = frame()
     expect(out).toContain('Enter default')
     expect(out).toContain('ctrl-s session-only')
+    expect(out).toContain('ctrl-r refresh')
     expect(out).toContain('type to search')
+  })
+
+  test('ctrl-r refreshes the catalog with newly discovered models', async () => {
+    let forced = false
+    const { stdin, lastFrame } = render(
+      <ModelPickerCard
+        current={MODEL_CATALOG[0]!.id}
+        catalog={MODEL_CATALOG}
+        refresh={async ({ force }) => {
+          forced = force
+          return [{ id: 'claude-sonnet-6', label: 'Sonnet 6', provider: 'Anthropic' }]
+        }}
+        onPick={() => {}}
+        onCancel={() => {}}
+      />,
+    )
+    stdin.write('\x12')
+    await new Promise((r) => setTimeout(r, 20))
+    expect(forced).toBe(true)
+    expect(lastFrame() ?? '').toContain('Sonnet 6')
   })
 })
 
@@ -133,7 +157,13 @@ describe('effort dial in the model picker', () => {
 
   test('the row names the current effort and its binding', () => {
     const { lastFrame } = render(
-      <ModelPickerCard current={MODEL_CATALOG[0]!.id} effort="xhigh" onPick={() => {}} onCancel={() => {}} />,
+      <ModelPickerCard
+        current={MODEL_CATALOG[0]!.id}
+        catalog={MODEL_CATALOG}
+        effort="xhigh"
+        onPick={() => {}}
+        onCancel={() => {}}
+      />,
     )
     const out = lastFrame() ?? ''
     expect(out).toContain('xhigh')
@@ -146,6 +176,7 @@ describe('effort dial in the model picker', () => {
     const { stdin } = render(
       <ModelPickerCard
         current={MODEL_CATALOG[0]!.id}
+        catalog={MODEL_CATALOG}
         effort="low"
         onEffort={(e) => seen.push(e)}
         onPick={() => {}}
@@ -164,6 +195,7 @@ describe('effort dial in the model picker', () => {
     const { stdin } = render(
       <ModelPickerCard
         current={MODEL_CATALOG[0]!.id}
+        catalog={MODEL_CATALOG}
         effort="max"
         onEffort={(e) => seen.push(e)}
         onPick={() => {}}
