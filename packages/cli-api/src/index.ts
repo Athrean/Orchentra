@@ -203,3 +203,9 @@ export {
 } from './github'
 
 export { ResponsesProvider, buildResponsesBody, type ResponsesConfig } from './responses/index'
+export {
+  discoverModels,
+  type DiscoveredModel,
+  type ProviderDiscoveryResult,
+  type DiscoverModelsOptions,
+} from './models/discover'

@@ -168,6 +168,7 @@ export const MODEL_SECTIONS: readonly string[] = MODEL_CATALOG.map((m) => m.prov
 )
 
 const LABELS_BY_ID = new Map(MODEL_CATALOG.map((m) => [m.id, m.label]))
+const DYNAMIC_LABELS_BY_ID = new Map<string, string>()
 
 // A few well-known dated aliases that some callers still pass through.
 LABELS_BY_ID.set('claude-fable-5', 'Fable 5')
@@ -179,7 +180,15 @@ LABELS_BY_ID.set('claude-3-5-sonnet-20241022', 'Sonnet 3.5')
 LABELS_BY_ID.set('ollama/gpt-oss:120b', 'gpt-oss-120b')
 LABELS_BY_ID.set('ollama/qwen3.6:35b', 'Qwen3.6 35B')
 
+/** Register labels from a live-discovered catalog so status/banner humanize new ids. */
+export function registerDynamicModelLabels(models: readonly ModelOption[]): void {
+  DYNAMIC_LABELS_BY_ID.clear()
+  for (const m of models) {
+    DYNAMIC_LABELS_BY_ID.set(m.id, m.label)
+  }
+}
+
 /** Map a model id to its display label, falling back to the raw id. */
 export function humanizeModelId(id: string): string {
-  return LABELS_BY_ID.get(id) ?? id
+  return DYNAMIC_LABELS_BY_ID.get(id) ?? LABELS_BY_ID.get(id) ?? id
 }

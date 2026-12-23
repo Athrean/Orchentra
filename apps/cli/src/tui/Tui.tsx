@@ -28,6 +28,7 @@ import { Transcript } from './components/Transcript'
 import { ActiveCard } from './components/ActiveCard'
 import { buildToolDiffPreview } from './components/tool-diff-preview'
 import { getStatuslineConfig, isWorkspaceTrusted } from '../session-config'
+import { refreshModelCatalog } from '../model-catalog-cache'
 import type { BannerOptions } from '../render/banner'
 
 export interface TuiProps {
@@ -102,6 +103,7 @@ export function Tui(props: TuiProps): React.ReactElement {
     loadHistory().then((entries) => {
       if (mounted) dispatch({ type: 'history/load', entries })
     })
+    void refreshModelCatalog().catch(() => {})
     const unwire = wireEvents()
     for (const notice of cli.consumeStartupNotices()) {
       dispatch({

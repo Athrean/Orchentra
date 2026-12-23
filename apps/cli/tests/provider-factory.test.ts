@@ -1,8 +1,26 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { createProvider, resolveModelAlias, thinkingTokenBudgetForEffort } from '../src/provider-factory'
 
 describe('provider factory', () => {
+  let cacheDir: string
+  let prevCacheHome: string | undefined
+
+  beforeEach(() => {
+    cacheDir = mkdtempSync(join(tmpdir(), 'orchentra-pf-cache-'))
+    prevCacheHome = process.env['XDG_CACHE_HOME']
+    process.env['XDG_CACHE_HOME'] = cacheDir
+  })
+
+  afterEach(() => {
+    if (prevCacheHome === undefined) delete process.env['XDG_CACHE_HOME']
+    else process.env['XDG_CACHE_HOME'] = prevCacheHome
+    rmSync(cacheDir, { recursive: true, force: true })
+  })
+
   test.each([
     ['opus', 'claude-opus-5', 'anthropic'],
     ['fable', 'claude-fable-5-1', 'anthropic'],
