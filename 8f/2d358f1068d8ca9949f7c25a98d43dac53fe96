@@ -1,0 +1,35 @@
+packages/cli-core/src/sandbox/linux.ts
+  s_db7e998a8fd9d6::t_232bf570bc673e 57-58
+packages/cli-core/src/sandbox/macos.ts
+  s_db7e998a8fd9d6::t_38b6f2663757e0 31
+packages/cli-core/src/sandbox/resolve.ts
+  s_db7e998a8fd9d6::t_4bb676931326a1 19,41-42,51-53
+packages/cli-core/tests/sandbox-index.test.ts
+  s_db7e998a8fd9d6::t_cc7ca08de9b88a 2,4,28-54
+packages/cli-core/tests/sandbox-macos-profile.test.ts
+  s_db7e998a8fd9d6::t_d2adee31e5453b 8
+packages/cli-core/tests/sandbox-macos.test.ts
+  s_db7e998a8fd9d6::t_774c2154ec1767 6-8,16
+packages/cli-core/tests/sandbox-resolve.test.ts
+  s_db7e998a8fd9d6::t_3e06ca5524a5a5 124-127,133-136
+packages/cli-tools/src/file-ops.ts
+  s_db7e998a8fd9d6::t_7b9ccb31d7713d 291-356,365-366,368,378-382,390-395
+packages/cli-tools/tests/file-ops.test.ts
+  s_db7e998a8fd9d6::t_41f8386ad7c42e 72-143
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8f2d358f1068d8ca9949f7c25a98d43dac53fe96",
+  "prompts": {},
+  "sessions": {
+    "s_db7e998a8fd9d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "69409621-525d-4e7a-8d52-e39bab953afc",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
