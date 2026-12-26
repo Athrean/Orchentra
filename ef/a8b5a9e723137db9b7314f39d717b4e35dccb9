@@ -1,0 +1,27 @@
+apps/cli/src/live-cli.ts
+  s_5e8fd19cdddbc6::t_9bc4f220f972bc 195,917
+apps/cli/tests/live-cli-permissions.test.ts
+  s_5e8fd19cdddbc6::t_d4aa583823e444 7,61-68,71,101
+packages/cli-core/src/permissions/child-permissions.ts
+  s_5e8fd19cdddbc6::t_99dc7dad3766f9 2,14,26-27,44-53,55
+packages/cli-core/src/runtime/tools.ts
+  s_5e8fd19cdddbc6::t_37cbed6145c47c 100-102
+packages/cli-tools/tests/subagent-permissions.test.ts
+  s_5e8fd19cdddbc6::t_99715d79e11680 7,27-30,58,97,201-230
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "efa8b5a9e723137db9b7314f39d717b4e35dccb9",
+  "prompts": {},
+  "sessions": {
+    "s_5e8fd19cdddbc6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "4c73c5bd-e925-4e89-9943-ad7da1a3800a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
