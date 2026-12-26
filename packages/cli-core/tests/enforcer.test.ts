@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { createEnforcer, type AskUser, type PromptChoice, type PromptRequest } from '../src/permissions/enforcer'
+import {
+  createEnforcer,
+  type AskUser,
+  type Decision,
+  type PromptChoice,
+  type PromptRequest,
+} from '../src/permissions/enforcer'
+import { evaluate, type Ruleset } from '../src/permissions/policy'
 import { createPermissionStore } from '../src/permissions/store'
 import type { ToolCall } from '../src/runtime/events'
 
@@ -932,5 +939,110 @@ describe('mode grants', () => {
       expect(prompted, label).toBe(prompts)
     }
     expect(denying).toBeDefined()
+  })
+})
+
+describe('pty writes get the bash checks', () => {
+  const write = (input: string, pendingInput?: string[]): ToolCall => ({
+    id: 'p',
+    name: 'pty',
+    input: { action: 'write', input },
+    pendingInput,
+  })
+  const never: AskUser = async () => {
+    throw new Error('must not prompt')
+  }
+
+  test('destructive text is denied, also when it completes a queued line', async () => {
+    const reasons: string[] = []
+    for (const call of [write('ls\ngit reset --hard'), write(' --hard', ['git reset'])]) {
+      const decision = await createEnforcer().enforce(call, {
+        mode: 'allow',
+        askUser: never,
+        notifyDeny: async ({ reason }) => void reasons.push(reason),
+      })
+      expect(decision.kind).toBe('deny')
+    }
+    expect(reasons).toHaveLength(2)
+  })
+
+  test('a stored bash deny applies; a stored bash allow and read-only auto-allow do not', async () => {
+    const store = createPermissionStore()
+    store.remember({ tool: 'bash', pattern: 'git push*', decision: 'deny' })
+    store.remember({ tool: 'bash', pattern: 'ls*', decision: 'allow' })
+    const denied = await createEnforcer().enforce(write('sh', ['git pu']), { mode: 'prompt', askUser: never, store })
+    expect(denied).toEqual({ kind: 'deny', reason: 'denied by stored rule' })
+
+    let prompts = 0
+    const askUser: AskUser = async () => (prompts++, 'allow-once')
+    await createEnforcer().enforce(write('ls'), { mode: 'prompt', askUser, store })
+    expect(prompts).toBe(1)
+  })
+
+  const push: ToolCall = { id: 'b', name: 'bash', input: { command: 'git push origin main' } }
+  const pushCalls = [push, write('git push origin main\n'), write('sh origin main', ['git pu'])]
+
+  test('a stored bash deny outranks a mode grant, for bash and pty', async () => {
+    const store = createPermissionStore()
+    store.remember({ tool: 'bash', pattern: 'git push*', decision: 'deny' })
+    for (const mode of ['danger-full-access', 'allow'] as const) {
+      for (const call of pushCalls) {
+        const decision = await createEnforcer().enforce(call, { mode, askUser: never, store })
+        expect(decision, `${mode} ${call.name}`).toEqual({ kind: 'deny', reason: 'denied by stored rule' })
+      }
+      expect(await createEnforcer().enforce(write('make\n'), { mode, askUser: never, store })).toEqual({
+        kind: 'allow',
+      })
+    }
+  })
+
+  test('a stored deny outranks the read auto-allows', async () => {
+    const store = createPermissionStore()
+    store.remember({ tool: 'bash', pattern: 'git log*', decision: 'deny' })
+    store.remember({ tool: 'read_file', pattern: '*secrets*', decision: 'deny' })
+    for (const call of [
+      { id: 'l', name: 'bash', input: { command: 'git log' } },
+      { id: 'r', name: 'read_file', input: { path: '/tmp/secrets.txt' } },
+    ]) {
+      const decision = await createEnforcer().enforce(call, { mode: 'prompt', askUser: never, store })
+      expect(decision, call.name).toEqual({ kind: 'deny', reason: 'denied by stored rule' })
+    }
+  })
+
+  test('approving an "ask" hook cannot permit what policy denies', async () => {
+    const ruleset: Ruleset = { version: 1, rules: [{ tool: 'bash', pattern: 'git push*', decision: 'deny' }] }
+    const notified: string[] = []
+    let prompts = 0
+    const ask = (call: ToolCall): Promise<Decision> =>
+      createEnforcer().enforce(call, {
+        mode: 'danger-full-access',
+        askUser: async () => (prompts++, 'allow-once'),
+        policy: (c) => evaluate(c, ruleset),
+        notifyPolicy: async ({ kind }) => void notified.push(kind),
+        hookOverride: { decision: 'ask', reason: 'confirm' },
+      })
+    for (const call of pushCalls) {
+      expect(await ask(call), call.name).toEqual({ kind: 'deny', reason: 'policy deny: git push*' })
+    }
+    expect(prompts).toBe(0)
+    expect(notified).toEqual(['deny', 'deny', 'deny'])
+
+    expect(await ask(write('make\n'))).toEqual({ kind: 'allow' })
+    expect(prompts).toBe(1)
+  })
+
+  test('full-access mode runs ordinary input; lower modes prompt to escalate', async () => {
+    const toolRequirements = { pty: 'danger-full-access' } as const
+    const ok = await createEnforcer().enforce(write('make'), {
+      mode: 'danger-full-access',
+      askUser: never,
+      toolRequirements,
+    })
+    expect(ok.kind).toBe('allow')
+    let required: string | undefined
+    const askUser: AskUser = async (r) => ((required = r.requiredMode), 'deny')
+    const low = await createEnforcer().enforce(write('make'), { mode: 'workspace-write', askUser, toolRequirements })
+    expect(low.kind).toBe('deny')
+    expect(required).toBe('danger-full-access')
   })
 })

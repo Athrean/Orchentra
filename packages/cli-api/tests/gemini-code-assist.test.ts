@@ -79,7 +79,7 @@ describe('GeminiCodeAssistProvider', () => {
       }
       // streamGenerateContent
       streamBody = JSON.parse(init?.body as string)
-      expect((init?.headers as Record<string, string>)['Authorization']).toBe('Bearer google-access')
+      expect((init?.headers as Record<string, string> | undefined)?.['Authorization']).toBe('Bearer google-access')
       return sseResponse(
         [
           `data: ${JSON.stringify({ response: { candidates: [{ content: { parts: [{ text: 'Hello' }] } }] } })}\n\n`,

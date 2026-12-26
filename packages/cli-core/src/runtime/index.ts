@@ -4,6 +4,7 @@ export type {
   ToolResultPayload,
   ToolArtifact,
   ToolEvidence,
+  ToolEffectStep,
   DoneReason,
   UserMessageEvent,
   TextEvent,
@@ -135,6 +136,7 @@ export {
   isExecutionProfile,
   resolveExecutionProfile,
   executionProfilePrompt,
+  agentSystemPrompt,
 } from './execution-profile'
 export type { SpineBudgetControls, SpinePromptOptions } from './spine'
 export { spinePrompt } from './spine'
@@ -222,8 +224,6 @@ export type {
   ValidateSkillResult,
 } from './skills'
 
-export { findStreamSafeBoundary, MarkdownStreamState } from './markdown/stream-boundary'
-
 export { InMemoryTaskStore } from './task-store'
 
 export type { SystemPromptInput, SystemPrompt } from './system-prompt'
@@ -238,7 +238,7 @@ export type { CompactionInput, CompactionResult, TokenEstimator, LlmSummarizer }
 export { shouldCompact, compact, compactWithSummary, estimateMessagesTokens, defaultEstimator } from './compaction'
 
 export type { ToolOutputBudgetResult } from './tool-output-budget'
-export { budgetToolOutput } from './tool-output-budget'
+export { budgetToolOutput, DEFAULT_TOOL_OUTPUT_BUDGET_CHARS } from './tool-output-budget'
 
 export type { ConversationConfig, ConversationDeps, RunInput } from './conversation'
 export { ConversationRuntime } from './conversation'
@@ -365,7 +365,7 @@ export type {
   ReadinessProbe,
   SupervisorOptions,
 } from './process-supervisor'
-export { ProcessSupervisor, sanitizeChildEnv, isSecretEnvName } from './process-supervisor'
+export { ProcessSupervisor, sanitizeChildEnv, isSecretEnvName, signalProcessGroup } from './process-supervisor'
 
 export type {
   A11yNode,
@@ -428,6 +428,7 @@ export type {
 export type {
   ProgramEnvironmentLimits,
   ProgramOperationRecord,
+  ProgramEffectStep,
   ProgramEffects,
   ProgramExecutionResult,
   ProgramEnvironmentOptions,

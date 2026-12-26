@@ -7,6 +7,8 @@ import {
   type ConversationConfig,
   type ConversationDeps,
 } from '../src/runtime'
+import { createEnforcer } from '../src/permissions/enforcer'
+import { evaluate } from '../src/permissions/policy'
 import type { RuntimeEvent, ToolEvidence } from '../src/runtime/events'
 import type { Provider, ProviderRequest } from '../src/runtime/provider'
 import type { ToolContext, ToolRegistry, ToolResult } from '../src/runtime/tools'
@@ -231,6 +233,50 @@ describe('RLM model functions through ConversationRuntime', () => {
         (event) => event.kind === 'model_job' && event.job.callKind === 'recursive' && event.job.status === 'completed',
       ),
     ).toMatchObject({ kind: 'model_job', job: { traceId: childManifest!.traceId, contextHandle: expect.any(String) } })
+  })
+
+  test('a parent deny rule blocks a recursive child while other commands run', async () => {
+    const ran: string[] = []
+    const commands = ['git push origin main', 'bun test']
+    let rootTurn = 0
+    const provider: Provider = {
+      async *stream(request) {
+        const isChild = request.systemStatic.includes('bounded recursive child')
+        const command = commands[request.messages.filter((message) => message.role === 'tool').length]
+        if (isChild && command) {
+          yield { kind: 'tool-use', call: { id: `child-${command}`, name: 'bash', input: { command } } }
+          yield { kind: 'finish', stopReason: 'tool_use' }
+        } else if (!isChild && rootTurn++ === 0) {
+          const code = `(async () => rlm.query('child'))()`
+          yield { kind: 'tool-use', call: { id: 'root-recursive', name: 'rlm_execute', input: { code } } }
+          yield { kind: 'finish', stopReason: 'tool_use' }
+        } else {
+          yield { kind: 'text-delta', delta: 'done' }
+          yield { kind: 'finish', stopReason: 'end_turn' }
+        }
+      },
+    }
+    const base = rlmTools()
+    const tools: ToolRegistry = {
+      ...base,
+      has: (name) => name === 'bash' || base.has(name),
+      execute: async (name, args, ctx) => {
+        if (name !== 'bash') return base.execute(name, args, ctx)
+        ran.push((args as { command: string }).command)
+        return { content: 'ok', isError: false }
+      },
+    }
+    const rules = [{ tool: 'bash', pattern: 'git push*', decision: 'deny' as const }]
+    const runtime = new ConversationRuntime(config(), {
+      ...deps(provider, tools, traceCapture().sink),
+      permissionMode: 'danger-full-access',
+      enforcer: createEnforcer(),
+      enforcerAskUser: async () => 'deny',
+      enforcerPolicy: (call) => evaluate(call, { version: 1, rules }),
+    })
+    await collect(runtime, 'root objective')
+
+    expect(ran).toEqual(['bun test'])
   })
 
   test('propagates depth across child runtimes and refuses a third recursive level before provider dispatch', async () => {

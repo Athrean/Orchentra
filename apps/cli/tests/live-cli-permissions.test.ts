@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { RuntimeEvent } from '@orchentra/cli-core'
+import type { Provider, RuntimeEvent } from '@orchentra/cli-core'
 import { DefaultToolRegistry } from '@orchentra/cli-tools'
+import { CliCoreHookAdapter } from '../src/hooks/cli-core-adapter'
 import { LiveCli, type ModelResolver } from '../src/live-cli'
 import type { AskUser, PromptRequest } from '@orchentra/cli-core'
 import { scriptedProvider as fakeProvider, sharedState } from './support/provider'
@@ -55,5 +56,66 @@ describe('LiveCli permissions', () => {
     expect(prompt?.currentMode).toBe('workspace-write')
     const result = events.find((event) => event.kind === 'tool_result')
     expect(result).toMatchObject({ kind: 'tool_result', result: { isError: true } })
+  })
+
+  test.each([
+    ['rules', 'permissions.json', { version: 1, rules: [{ tool: 'bash', pattern: 'git push*', decision: 'deny' }] }],
+    [
+      'pre-tool hooks',
+      'hooks.json',
+      { version: 1, hooks: [{ event: 'pre_tool_use', tools: ['bash'], command: '! grep -q "git push"' }] },
+    ],
+  ])('deny %s reach the reviewer replays of the completion gate', async (_kind, file, config) => {
+    const cwd = mkdtempSync(join(tmpdir(), 'orchentra-replay-perms-'))
+    mkdirSync(join(cwd, '.orchentra'))
+    writeFileSync(join(cwd, '.orchentra', file), JSON.stringify(config))
+    // Reviewers try the denied command first; everyone then verifies and stops.
+    const provider: Provider = {
+      async *stream(request) {
+        const reviewer = request.systemStatic.includes('reviewer sub-agent')
+        const script = reviewer ? ['git push origin main', 'bun test'] : ['bun test']
+        const command = script[request.messages.filter((message) => message.role === 'tool').length]
+        if (command) yield { kind: 'tool-use', call: { id: `call-${command}`, name: 'bash', input: { command } } }
+        yield { kind: 'finish', stopReason: command ? 'tool_use' : 'end_turn' }
+      },
+    }
+    const ran: string[] = []
+    const cli = new LiveCli({
+      model: 'test-model',
+      permissionMode: 'workspace-write',
+      provider,
+      resolveModel: (model) => ({ model, provider, providerName: 'test' }),
+      tools: new DefaultToolRegistry([
+        {
+          name: 'bash',
+          description: 'test shell',
+          level: 'admin',
+          inputSchema: { type: 'object' },
+          execute: async (args) => {
+            ran.push((args as { command: string }).command)
+            return { content: 'ok', isError: false, evidence: [{ kind: 'exit-status', summary: 'exit code 0' }] }
+          },
+        },
+      ]),
+      cwd,
+      hookRunner: new CliCoreHookAdapter(cwd),
+      sessionId: 'test-session',
+      sharedState: sharedState(),
+    })
+    cli.setEventSink(() => {})
+    let prompts = 0
+    cli.setAskToolUser(async () => {
+      prompts++
+      return 'allow-once'
+    })
+    cli.setNotifyDeny(async () => {})
+    cli.setNotifyPolicy(async () => {})
+
+    const result = await cli.runTurn('verify it', { verify: true })
+
+    expect(result).toEqual({ ok: true, reason: 'stop' })
+    // One root run plus three replays, and only the root run may prompt.
+    expect(ran).toEqual(['bun test', 'bun test', 'bun test', 'bun test'])
+    expect(prompts).toBe(1)
   })
 })

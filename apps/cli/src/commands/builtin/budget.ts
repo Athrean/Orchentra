@@ -1,4 +1,9 @@
-import { formatUsd, type SpineBudgetControls, type SpineSavings } from '@orchentra/cli-core'
+import {
+  DEFAULT_TOOL_OUTPUT_BUDGET_CHARS,
+  formatUsd,
+  type SpineBudgetControls,
+  type SpineSavings,
+} from '@orchentra/cli-core'
 import type { CommandHandler, CommandContext, SlashCommandSpec } from '../registry'
 import type { UiCardSection } from '../ui-output'
 
@@ -117,7 +122,7 @@ function budgetControls(ctx: CommandContext): SpineBudgetControls {
     ctx.session.getBudgetControls?.() ?? {
       maxCostUsd: ctx.session.getCostLimits?.().maxCostUsd,
       warnCostUsd: ctx.session.getCostLimits?.().warnCostUsd,
-      toolOutputBudgetChars: 50_000,
+      toolOutputBudgetChars: DEFAULT_TOOL_OUTPUT_BUDGET_CHARS,
       compactionThreshold: 0.8,
       keepRecentOnCompact: 6,
     }

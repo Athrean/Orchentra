@@ -1,5 +1,6 @@
 import type { ToolCall } from '../runtime/events'
 import { commandTail } from './classifier'
+import { shellLines } from './shell-input'
 
 export interface PolicyRule {
   readonly tool: string
@@ -30,15 +31,25 @@ export type PolicyVerdict =
  * later in the file, even though the global deny-precedence still applies.
  * Ask sits between deny and allow so users can force prompts on otherwise
  * allowed commands (e.g. allow `git *` but ask on `git push *`).
+ *
+ * `pty` types into a shell, so `bash` deny and ask rules bind it too: one
+ * matching line is enough. `bash` allow rules do not carry over, because the
+ * text may be going to another program (`test = ...` typed into python). An
+ * allow rule for `pty` itself must match every line.
  */
 export function evaluate(toolCall: ToolCall, ruleset: Ruleset): PolicyVerdict {
-  const canonical = canonicalize(toolCall)
+  const name = toolCall.name.toLowerCase()
+  const typed = name === 'pty' ? shellLines(toolCall) : null
+  const subjects = typed ? typed.map(commandTail) : [canonicalize(toolCall)]
   let lastAllow: PolicyRule | null = null
   let lastAsk: PolicyRule | null = null
   let lastDeny: PolicyRule | null = null
   for (const rule of ruleset.rules) {
-    if (rule.tool.toLowerCase() !== toolCall.name.toLowerCase()) continue
-    if (!matches(rule.pattern, canonical)) continue
+    const ruleTool = rule.tool.toLowerCase()
+    const fromBash = typed !== null && ruleTool === 'bash' && rule.decision !== 'allow'
+    if (ruleTool !== name && !fromBash) continue
+    const hit = (subject: string): boolean => matches(rule.pattern, subject)
+    if (!(rule.decision === 'allow' ? subjects.every(hit) : subjects.some(hit))) continue
     if (rule.decision === 'deny') lastDeny = rule
     else if (rule.decision === 'ask') lastAsk = rule
     else lastAllow = rule

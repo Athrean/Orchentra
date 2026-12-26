@@ -102,6 +102,7 @@ export function restrictRegistry(tools: ToolRegistry, role: SubagentRole): ToolR
     list: () => tools.list().filter((schema) => allowed(schema.name)),
     requirements: () => requirements,
     has: (name) => allowed(name) && tools.has(name),
+    pendingInput: (name, args, ctx) => tools.pendingInput?.(name, args, ctx) ?? [],
     register: (tool) => tools.register(tool),
     execute: async (name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> => {
       if (!allowed(name)) {

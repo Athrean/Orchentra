@@ -215,3 +215,56 @@ describe('evaluate — ask rules', () => {
     if (v.kind === 'ask') expect(v.rule.pattern).toBe('git push *')
   })
 })
+
+describe('evaluate — pty', () => {
+  const pty = (input: unknown, pendingInput?: string[]): ToolCall => ({ id: 't', name: 'pty', input, pendingInput })
+  const write = (input: string, pendingInput?: string[]): ToolCall => pty({ action: 'write', input }, pendingInput)
+  const denyPush = rules({ tool: 'Bash', pattern: 'git push*', decision: 'deny' })
+
+  test('bash deny rules cover typed text, whole or completing a queued line', () => {
+    const denied: [string, string[]?][] = [
+      ['git push'],
+      ['FOO=1 /usr/bin/git   push origin'],
+      ['cd repo\ngit push\n'],
+      ['cd repo\rgit push'],
+      ['git \\\npush'],
+      ['sh origin main', ['git pu']],
+      ['sh', ['g', 'it p', 'u']],
+      ['', ['git push']],
+      ['push', ['git ']],
+      // The first fragments may already be gone: read after EOF, or by a pager.
+      ['git push', ['q']],
+      ['sh', ['q', 'git pu']],
+      // A backslash inside a comment does not continue the line.
+      ['# note \\\ngit push'],
+    ]
+    for (const [input, pending] of denied) {
+      expect(evaluate(write(input, pending), denyPush).kind, JSON.stringify([input, pending])).toBe('deny')
+    }
+    expect(evaluate(write('git status', ['']), denyPush).kind).toBe('no-match')
+    expect(evaluate(write('echo push'), denyPush).kind).toBe('no-match')
+  })
+
+  test('bash ask rules apply, bash allow rules do not', () => {
+    const r = rules(
+      { tool: 'bash', pattern: 'git *', decision: 'allow' },
+      { tool: 'bash', pattern: 'git push*', decision: 'ask' },
+    )
+    expect(evaluate(write('sh', ['git pu']), r).kind).toBe('ask')
+    expect(evaluate(write('git status'), r).kind).toBe('no-match')
+  })
+
+  test('pty rules match typed text; allow needs every line to match', () => {
+    const allow = rules({ tool: 'pty', pattern: 'git *', decision: 'allow' })
+    expect(evaluate(write('git status\ngit log\n'), allow).kind).toBe('allow')
+    expect(evaluate(write('git status\nnpm publish'), allow).kind).toBe('no-match')
+    expect(evaluate(write('npm publish'), rules({ tool: 'pty', pattern: 'npm *', decision: 'deny' })).kind).toBe('deny')
+  })
+
+  test('a blanket bash deny also blocks start, but never read or close', () => {
+    const none = rules({ tool: 'bash', pattern: '*', decision: 'deny' })
+    expect(evaluate(pty({ action: 'start' }), none).kind).toBe('deny')
+    expect(evaluate(write('ls'), none).kind).toBe('deny')
+    for (const action of ['read', 'signal', 'close']) expect(evaluate(pty({ action }), none).kind).toBe('no-match')
+  })
+})

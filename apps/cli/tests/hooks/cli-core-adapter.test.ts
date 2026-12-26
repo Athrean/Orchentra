@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import { mkdtempSync, writeFileSync, mkdirSync, chmodSync } from 'node:fs'
+import { existsSync, mkdtempSync, writeFileSync, mkdirSync, chmodSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CliCoreHookAdapter } from '../../src/hooks/cli-core-adapter'
@@ -88,6 +88,45 @@ describe('CliCoreHookAdapter', () => {
     expect(result.permissionOverride).toBe('ask')
     expect(result.permissionReason).toBe('confirm deploy')
     expect(result.updatedInput).toBe('{"command":"npm test"}')
+  })
+
+  test('pre-tool JSON deny with exit 0 denies and stops the chain before a later allow', async () => {
+    const dir = makeWorkspace()
+    const marker = join(dir, 'second-ran')
+    const deny = writeScript(
+      dir,
+      'deny-json.sh',
+      `#!/bin/sh\necho '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"policy"}}'\n`,
+    )
+    const allow = writeScript(
+      dir,
+      'allow-json.sh',
+      `#!/bin/sh\ntouch '${marker}'\necho '{"hookSpecificOutput":{"permissionDecision":"allow"}}'\n`,
+    )
+    writeConfig(dir, [
+      { event: 'pre_tool_use', tools: ['Bash'], command: deny },
+      { event: 'pre_tool_use', tools: ['Bash'], command: allow },
+    ])
+
+    const result = await new CliCoreHookAdapter(dir).runPreToolUse('bash', '{"command":"ls"}')
+
+    expect(result.denied).toBe(true)
+    expect(result.permissionOverride).toBe('deny')
+    expect(result.permissionReason).toBe('policy')
+    expect(result.messages).toEqual(['policy'])
+    expect(existsSync(marker)).toBe(false)
+  })
+
+  test('an abort during a pre-tool hook cancels the call instead of waiting for the hook', async () => {
+    const dir = makeWorkspace()
+    writeConfig(dir, [{ event: 'pre_tool_use', tools: ['*'], command: 'sleep 30' }])
+    const abort = new AbortController()
+    setTimeout(() => abort.abort(), 100)
+
+    const result = await new CliCoreHookAdapter(dir).runPreToolUse('bash', '{}', { signal: abort.signal })
+
+    expect(result.cancelled).toBe(true)
+    expect(result.denied).toBe(true)
   })
 
   test('post-tool hook stdout becomes annotation message', async () => {

@@ -31,6 +31,12 @@ export type LlmSummarizer = (digest: string) => Promise<string>
 // we splice back into history so a chatty model can't re-inflate the context.
 const MAX_DIGEST_CHARS = 6000
 const MAX_SUMMARY_CHARS = 2000
+// Fixed conservative estimate per image block; base64 bytes are not tokens.
+const IMAGE_TOKEN_ESTIMATE = 1000
+// When pair-safe walkback reaches index 0 (short history dominated by a huge
+// tool result) fall back to trimming oversized tool bodies in place.
+const MIN_INPLACE_TOOL_CHARS = 200
+const MAX_INPLACE_TOOL_CHARS = 2000
 
 export function shouldCompact(
   messages: ChatMessage[],
@@ -45,6 +51,7 @@ export function shouldCompact(
 export function compact(input: CompactionInput): CompactionResult {
   const plan = planCompaction(input)
   if (!plan) return noop(input)
+  if (plan.kind === 'trim') return finalizeTrim(input, plan)
   return finalize(input, plan, summarize(plan.dropped))
 }
 
@@ -62,13 +69,13 @@ export async function compactWithSummary(
 ): Promise<CompactionResult> {
   const plan = planCompaction(input)
   if (!plan) return noop(input)
+  if (plan.kind === 'trim') return finalizeTrim(input, plan)
   return finalize(input, plan, await resolveSummary(plan.dropped, summarizer))
 }
 
-interface CompactionPlan {
-  dropped: ChatMessage[]
-  recent: ChatMessage[]
-}
+type CompactionPlan =
+  | { kind: 'drop'; dropped: ChatMessage[]; recent: ChatMessage[] }
+  | { kind: 'trim'; messages: ChatMessage[]; trimmedCount: number }
 
 function planCompaction(input: CompactionInput): CompactionPlan | null {
   const keep = Math.max(0, input.keepRecent)
@@ -82,11 +89,42 @@ function planCompaction(input: CompactionInput): CompactionPlan | null {
   while (dropIndex > 0 && input.messages[dropIndex]!.role === 'tool') {
     dropIndex--
   }
-  if (dropIndex <= 0) return null
-  return { dropped: input.messages.slice(0, dropIndex), recent: input.messages.slice(dropIndex) }
+  if (dropIndex <= 0) return planInPlaceTrim(input)
+  return {
+    kind: 'drop',
+    dropped: input.messages.slice(0, dropIndex),
+    recent: input.messages.slice(dropIndex),
+  }
 }
 
-function finalize(input: CompactionInput, plan: CompactionPlan, summary: string): CompactionResult {
+function planInPlaceTrim(input: CompactionInput): CompactionPlan | null {
+  const cap = inPlaceToolCharCap(input)
+  let trimmedCount = 0
+  const messages = input.messages.map((m) => {
+    if (m.role !== 'tool' || m.content.length <= cap) return m
+    const content = trimToolResultInPlace(m.content, cap)
+    if (content.length >= m.content.length) return m
+    trimmedCount++
+    return { ...m, content }
+  })
+  if (trimmedCount === 0) return null
+  return { kind: 'trim', messages, trimmedCount }
+}
+
+function inPlaceToolCharCap(input: CompactionInput): number {
+  const targetTokens = Math.floor(input.contextWindowTokens * input.thresholdRatio)
+  return Math.min(MAX_INPLACE_TOOL_CHARS, Math.max(MIN_INPLACE_TOOL_CHARS, targetTokens))
+}
+
+function trimToolResultInPlace(content: string, cap: number): string {
+  const marker = `\n… [context-compacted] tool result trimmed from ${content.length} chars to fit the retained window …\n`
+  const keep = Math.max(cap - marker.length, 20)
+  const headChars = Math.ceil(keep / 2)
+  const tailChars = keep - headChars
+  return content.slice(0, headChars) + marker + content.slice(content.length - tailChars)
+}
+
+function finalize(input: CompactionInput, plan: CompactionPlan & { kind: 'drop' }, summary: string): CompactionResult {
   const estimate = input.estimator ?? defaultEstimator
   const before = estimateMessagesTokens(input.messages, estimate)
   const summaryMsg: ChatMessage = {
@@ -100,6 +138,19 @@ function finalize(input: CompactionInput, plan: CompactionPlan, summary: string)
     summary,
     tokensSaved: Math.max(0, before - after),
     droppedCount: plan.dropped.length,
+    compacted: true,
+  }
+}
+
+function finalizeTrim(input: CompactionInput, plan: CompactionPlan & { kind: 'trim' }): CompactionResult {
+  const estimate = input.estimator ?? defaultEstimator
+  const before = estimateMessagesTokens(input.messages, estimate)
+  const after = estimateMessagesTokens(plan.messages, estimate)
+  return {
+    messages: plan.messages,
+    summary: `[context-compacted] trimmed ${plan.trimmedCount} oversized tool result(s) in place`,
+    tokensSaved: Math.max(0, before - after),
+    droppedCount: 0,
     compacted: true,
   }
 }
@@ -121,19 +172,37 @@ async function resolveSummary(dropped: ChatMessage[], summarizer?: LlmSummarizer
 
 function buildDigest(messages: ChatMessage[]): string {
   const lines: string[] = []
-  let used = 0
   for (const m of messages) {
     const body = m.content.trim() || toolCallLabel(m)
     if (!body) continue
-    const line = `${m.role}: ${body}`
-    if (used + line.length > MAX_DIGEST_CHARS) {
-      lines.push(clip(line, MAX_DIGEST_CHARS - used))
-      break
-    }
-    lines.push(line)
-    used += line.length + 1
+    lines.push(`${m.role}: ${body}`)
   }
-  return lines.join('\n')
+  const full = lines.join('\n')
+  if (full.length <= MAX_DIGEST_CHARS) return full
+  // Keep the head (goal/spec) and the newest tail (latest discoveries, edits,
+  // failures) rather than truncating forward and losing the recent work.
+  const marker = '\n… [earlier dropped turns elided] …\n'
+  const budget = Math.max(0, MAX_DIGEST_CHARS - marker.length)
+  const headBudget = Math.floor(budget * 0.4)
+  const tailBudget = budget - headBudget
+  const head = clipDigestHead(full, headBudget)
+  const tail = clipDigestTail(full, tailBudget)
+  return `${head}${marker}${tail}`
+}
+
+function clipDigestHead(text: string, max: number): string {
+  if (text.length <= max) return text
+  const newline = text.lastIndexOf('\n', max)
+  const cut = newline > 0 ? newline : max
+  return text.slice(0, cut)
+}
+
+function clipDigestTail(text: string, max: number): string {
+  if (text.length <= max) return text
+  const ideal = text.length - max
+  const newline = text.indexOf('\n', ideal)
+  const start = newline >= 0 && newline < text.length - 1 ? newline + 1 : ideal
+  return text.slice(start)
 }
 
 function toolCallLabel(m: ChatMessage): string {
@@ -145,25 +214,47 @@ function toolCallLabel(m: ChatMessage): string {
 }
 
 function summarize(messages: ChatMessage[]): string {
+  const toolNames = new Map<string, string>()
   const toolCalls: string[] = []
+  const toolResults: string[] = []
   const userSnippets: string[] = []
   const assistantSnippets: string[] = []
   for (const m of messages) {
-    if (m.role === 'user') userSnippets.push(clip(m.content, 200))
-    else if (m.role === 'assistant') assistantSnippets.push(clip(m.content, 200))
-    else if (m.role === 'tool') toolCalls.push(`${m.toolCallId ?? '?'}`)
+    if (m.role === 'user') {
+      const text = m.content.trim()
+      if (text) userSnippets.push(clip(text, 200))
+    } else if (m.role === 'assistant') {
+      const text = m.content.trim()
+      if (text) assistantSnippets.push(clip(text, 200))
+      for (const t of m.toolCalls ?? []) {
+        toolNames.set(t.id, t.name)
+        const hint = toolInputHint(t.input)
+        toolCalls.push(`${t.name}[${t.id}]${hint ? ` ${hint}` : ''}`)
+      }
+    } else if (m.role === 'tool') {
+      const id = m.toolCallId ?? '?'
+      const name = toolNames.get(id) ?? 'tool'
+      const body = clip(m.content.trim().replace(/\s+/g, ' '), 160)
+      toolCalls.push(`${name}[${id}]`)
+      toolResults.push(`${name}[${id}]: ${body || 'ok'}`)
+    }
   }
   const parts: string[] = []
-  if (userSnippets.length > 0) {
-    parts.push(`user asks: ${userSnippets.join(' | ')}`)
-  }
-  if (assistantSnippets.length > 0) {
-    parts.push(`assistant replied: ${assistantSnippets.join(' | ')}`)
-  }
-  if (toolCalls.length > 0) {
-    parts.push(`tool calls: ${toolCalls.join(', ')}`)
-  }
+  if (userSnippets.length > 0) parts.push(`user asks: ${userSnippets.join(' | ')}`)
+  if (assistantSnippets.length > 0) parts.push(`assistant replied: ${assistantSnippets.join(' | ')}`)
+  if (toolCalls.length > 0) parts.push(`tool calls: ${toolCalls.join(', ')}`)
+  if (toolResults.length > 0) parts.push(`tool results: ${toolResults.join(' | ')}`)
   return parts.join('\n')
+}
+
+function toolInputHint(input: unknown): string {
+  if (!input || typeof input !== 'object') return ''
+  const record = input as Record<string, unknown>
+  for (const key of ['command', 'path', 'file_path', 'filePath', 'pattern', 'query', 'url']) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim()) return clip(value.trim().replace(/\s+/g, ' '), 120)
+  }
+  return ''
 }
 
 function clip(s: string, max: number): string {
@@ -173,8 +264,20 @@ function clip(s: string, max: number): string {
 
 export function estimateMessagesTokens(messages: ChatMessage[], estimator: TokenEstimator = defaultEstimator): number {
   let total = 0
-  for (const m of messages) total += estimator(m.content) + 4
+  for (const m of messages) {
+    total += estimator(m.content) + 4
+    if (m.toolCalls?.length) total += estimator(serializeToolCalls(m.toolCalls))
+    if (m.images?.length) total += m.images.length * IMAGE_TOKEN_ESTIMATE
+  }
   return total
+}
+
+function serializeToolCalls(toolCalls: NonNullable<ChatMessage['toolCalls']>): string {
+  try {
+    return JSON.stringify(toolCalls) ?? ''
+  } catch {
+    return toolCalls.map((t) => `${t.name}:${String(t.input)}`).join('\n')
+  }
 }
 
 export function defaultEstimator(text: string): number {

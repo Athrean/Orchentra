@@ -10,6 +10,7 @@ import {
   type SpanAttributeValue,
   type ToolArtifact,
   type ToolCall,
+  type ToolEffectStep,
   type ToolEvidence,
   type ToolResultPayload,
   type UsageTotals,
@@ -17,9 +18,9 @@ import {
 import { compact, compactWithSummary, shouldCompact, type LlmSummarizer, type TokenEstimator } from './compaction'
 import { LoopDetector, type LoopDetectionConfig } from './loop-detector'
 import type { QuirkCounters } from './quirks'
-import { budgetToolOutput } from './tool-output-budget'
+import { budgetToolOutput, DEFAULT_TOOL_OUTPUT_BUDGET_CHARS } from './tool-output-budget'
 import { SNAPSHOT_CONTENT_MARKER, supersedeSnapshots } from './browser-context'
-import { persistOriginalToolOutput, toolResultPath } from './tool-output-recovery'
+import { persistOriginalToolOutput, toolResultPath, verifiedRecoveryDir } from './tool-output-recovery'
 import { appendCompactionNote, compactionNotesPath, renderCompactionNote } from './compaction-notes'
 import { FileTraceSink, type TraceSink, type TraceManifest, type TestResultEntry } from './trace'
 import { capturePrefixShape, OptimizationTracker } from './optimization'
@@ -34,6 +35,7 @@ import {
   recordGateDecision,
   recordToolResult,
   restoreRunState,
+  resultMutatesWorkspace,
   transitionRunState,
   type GateDecisionRecord,
   type RunState,
@@ -79,6 +81,7 @@ import {
 } from './tools'
 import type { HookRunner } from './hooks'
 import type { Enforcer } from '../permissions/enforcer'
+import { childPermissionDeps } from '../permissions/child-permissions'
 
 function exhaustionReason(by: BudgetState['exhaustedBy']): DoneReason {
   if (by === 'steps') return 'max_steps'
@@ -94,7 +97,10 @@ export interface ConversationConfig {
   contextWindowTokens: number
   compactionThreshold: number
   keepRecentOnCompact: number
-  /** Max chars of a tool result sent to the provider; over this it's trimmed (head+tail). 0 disables. */
+  /**
+   * Max chars of a tool result sent to the provider; over this it's trimmed (head+tail).
+   * Defaults to DEFAULT_TOOL_OUTPUT_BUDGET_CHARS; 0 disables.
+   */
   toolOutputBudgetChars?: number
   budget: BudgetConfig
   /**
@@ -147,7 +153,7 @@ export interface ConversationDeps {
   compactionSummarizer?: LlmSummarizer
   /**
    * Persists the untrimmed tool output so it can be read back later. Defaults
-   * to writing under `<cwd>/.orchentra/sessions/<sessionId>/tool-results/`.
+   * to writing under the OS temp dir (see toolResultPath).
    * Injectable so tests/hosts can avoid real disk I/O or redirect storage.
    */
   persistToolOutput?: (path: string, content: string) => Promise<void>
@@ -199,6 +205,8 @@ export interface ConversationDeps {
   }
   /** RLM model-function caps; defaults preserve the existing depth/fan-out 2/4 policy. */
   modelFunctionLimits?: Partial<ModelFunctionLimits>
+  /** Effects of async RLM children that no tool result carries, in run order. */
+  onDetachedEffects?: (steps: readonly ToolEffectStep[]) => void
 }
 
 export interface RunInput {
@@ -279,9 +287,12 @@ export class ConversationRuntime {
       yield* this.loop(input)
     } finally {
       await this.programEnvironment?.close()
-      this.programEnvironment = null
       await this.modelJobs?.close()
       this.modelJobs = null
+      // A cancelled child may already have edited files; its parent must know.
+      await this.programEnvironment?.settle()
+      this.takeDetachedEffects()
+      this.programEnvironment = null
       await this.speculativeTools?.close()
       this.speculativeTools = null
       this.activeSpeculativeBinding = null
@@ -289,6 +300,18 @@ export class ConversationRuntime {
       this.contextStore = null
       this.activeBudget = null
     }
+  }
+
+  private takeDetachedEffects(): readonly ToolEffectStep[] {
+    const steps = this.programEnvironment?.drainEffects().steps ?? []
+    if (steps.length > 0) this.deps.onDetachedEffects?.(steps)
+    return steps
+  }
+
+  private recordDetachedEffects(state: RunState): RunState {
+    const effectSteps = this.takeDetachedEffects()
+    if (effectSteps.length === 0) return state
+    return recordToolResult(state, { id: 'async-children', content: '', isError: false, effectSteps }, this.now())
   }
 
   /**
@@ -629,8 +652,18 @@ export class ConversationRuntime {
         startedAt: this.now(),
         attributes: { model: this.config.model },
       })
-      const turn = await this.runTurn(provider.stream(request), budget)
-      for (const ev of turn.events) yield* this.emit(ev)
+      // Forward events through the trace while retaining the generator's final turn result.
+      const turnEvents: AsyncIterator<RuntimeEvent, TurnResult, void> = this.runTurn(provider.stream(request), budget)
+      let next = await turnEvents.next()
+      try {
+        while (!next.done) {
+          yield* this.emit(next.value)
+          next = await turnEvents.next()
+        }
+      } finally {
+        if (!next.done) await turnEvents.return?.()
+      }
+      const turn = next.value
       yield* this.emit({
         kind: 'span_end',
         spanId: modelSpanId,
@@ -706,6 +739,12 @@ export class ConversationRuntime {
             usage: budget.currentUsage,
           })
           return
+        }
+        if (completionPolicy && isVerifiableRun(runState)) {
+          // A child that is still running can still edit files, so the gate
+          // cannot judge the workspace yet. Each job's timeout bounds the wait.
+          await this.programEnvironment?.settle()
+          runState = this.recordDetachedEffects(runState)
         }
         const gate =
           completionPolicy && isVerifiableRun(runState)
@@ -792,7 +831,11 @@ export class ConversationRuntime {
           startedAt: this.now(),
           attributes: { tool: call.name, tool_call_id: call.id },
         })
+        runState = this.recordDetachedEffects(runState)
         const { payload: result, permission } = await this.runProviderTool(call, budget)
+        if (call.name !== 'rlm_execute' && resultMutatesWorkspace(result)) {
+          this.programEnvironment?.noteWorkspaceMutation()
+        }
         if (permission) yield* this.emit(permission)
         // RLM mode keeps large/rich results in the run context store. The full
         // typed result still goes to display + trace; only the provider-bound
@@ -819,7 +862,17 @@ export class ConversationRuntime {
             ? `${result.content}\n\n${contextNote}`
             : result.content
         const recoveryPath = toolResultPath(this.config.cwd, this.config.sessionId, call.id)
-        const budgeted = budgetToolOutput(providerContent, this.config.toolOutputBudgetChars ?? 0, recoveryPath)
+        const maxChars = this.config.toolOutputBudgetChars ?? DEFAULT_TOOL_OUTPUT_BUDGET_CHARS
+        let budgeted = budgetToolOutput(providerContent, maxChars, recoveryPath)
+        if (budgeted.trimmed) {
+          const persist = this.deps.persistToolOutput ?? persistOriginalToolOutput
+          try {
+            await persist(recoveryPath, result.content)
+          } catch {
+            // Disk full or read-only: the run goes on without a recovery file.
+            budgeted = budgetToolOutput(providerContent, maxChars)
+          }
+        }
         messages.push({
           role: 'tool',
           content: budgeted.content,
@@ -843,8 +896,6 @@ export class ConversationRuntime {
             })
         }
         if (budgeted.trimmed) {
-          const persist = this.deps.persistToolOutput ?? persistOriginalToolOutput
-          await persist(recoveryPath, result.content)
           yield* this.emit({
             kind: 'tool_output_budgeted',
             toolCallId: call.id,
@@ -892,28 +943,29 @@ export class ConversationRuntime {
     return this.deps.idGen ? this.deps.idGen() : randomUUID()
   }
 
-  private async runTurn(stream: AsyncIterable<ProviderStreamEvent>, budget: RuntimeBudget): Promise<TurnResult> {
-    const events: RuntimeEvent[] = []
+  private async *runTurn(
+    stream: AsyncIterable<ProviderStreamEvent>,
+    budget: RuntimeBudget,
+  ): AsyncGenerator<RuntimeEvent, TurnResult, void> {
     let text = ''
     const toolCalls: ToolCall[] = []
     const thinking: ThinkingBlock[] = []
     let currentThinking = ''
     let usage: UsageTotals = emptyUsage()
     let cacheReadReported = true
-    let stopReason: ProviderStreamEvent extends { kind: 'finish' }
-      ? never
-      : 'end_turn' | 'tool_use' | 'max_tokens' | 'error' = 'end_turn'
+    let stopReason: TurnResult['stopReason'] = 'end_turn'
     let error = false
+    let providerError: Extract<RuntimeEvent, { kind: 'error' }> | undefined
     let firstStreamedToolId: string | undefined
 
     try {
       for await (const ev of stream) {
         if (ev.kind === 'text-delta') {
           text += ev.delta
-          events.push({ kind: 'text', delta: ev.delta })
+          yield { kind: 'text', delta: ev.delta }
         } else if (ev.kind === 'thinking-delta') {
           currentThinking += ev.delta
-          events.push({ kind: 'reasoning', delta: ev.delta })
+          yield { kind: 'reasoning', delta: ev.delta }
         } else if (ev.kind === 'thinking-signature') {
           // The signature closes the current thinking block; both must be
           // replayed verbatim on the next request of a tool-use continuation.
@@ -922,18 +974,18 @@ export class ConversationRuntime {
         } else if (ev.kind === 'tool-use') {
           firstStreamedToolId ??= ev.call.id
           toolCalls.push(ev.call)
-          events.push({ kind: 'tool_use', call: ev.call })
+          yield { kind: 'tool_use', call: ev.call }
         } else if (ev.kind === 'tool-args-delta') {
           firstStreamedToolId ??= ev.toolUseId
           if (ev.toolUseId === firstStreamedToolId) {
             this.speculativeTools?.observe(ev.toolUseId, ev.toolName, ev.partialJson)
           }
-          events.push({
+          yield {
             kind: 'tool_args_delta',
             toolUseId: ev.toolUseId,
             toolName: ev.toolName,
             partialJson: ev.partialJson,
-          })
+          }
         } else if (ev.kind === 'usage') {
           usage = addUsage(usage, ev.usage)
           if (
@@ -950,11 +1002,11 @@ export class ConversationRuntime {
       error = true
       if (!this.deps.signal?.aborted) {
         this.deps.quirks?.record(this.config.model, 'provider_error')
-        events.push({
+        providerError = {
           kind: 'error',
           message: err instanceof Error ? err.message : String(err),
           retryable: false,
-        })
+        }
       }
     }
 
@@ -966,14 +1018,16 @@ export class ConversationRuntime {
     // stale. Only the first finalized call can reuse streaming-time work.
     await this.speculativeTools?.retainOnly(error ? undefined : toolCalls[0]?.id)
     budget.addUsage(usage, this.config.model)
-    events.push({
+    const usageEvent: RuntimeEvent = {
       kind: 'usage',
       step: budget.currentSteps,
       turn: usage,
       cumulative: budget.currentUsage,
       cacheReadReported,
-    })
-    return { events, text, toolCalls, thinking, stopReason, error }
+    }
+    if (providerError) yield providerError
+    yield usageEvent
+    return { text, toolCalls, thinking, stopReason, error }
   }
 
   private async runProviderTool(
@@ -996,16 +1050,21 @@ export class ConversationRuntime {
     budget: RuntimeBudget,
     options: { nonInteractivePermission?: boolean } = {},
   ): Promise<{ payload: ToolResultPayload; permission?: PermissionDecisionEvent }> {
+    const recoveryDir = verifiedRecoveryDir(toolResultPath(this.config.cwd, this.config.sessionId, call.id))
     const ctx: ToolContext = {
       sessionId: this.config.sessionId,
       cwd: this.config.cwd,
-      workspaceRoots: this.deps.workspaceRoots,
+      // Trimmed results point the model at this session's recovery files, so the
+      // read tools must be able to open them.
+      workspaceRoots: [...(this.deps.workspaceRoots ?? [this.config.cwd]), ...(recoveryDir ? [recoveryDir] : [])],
+      toolOutputBudgetChars: this.config.toolOutputBudgetChars,
       model: this.config.model,
       sharedState: this.deps.sharedState,
       askUser: this.deps.askUser,
       provider: this.deps.provider,
       tools: this.deps.tools,
       permissionMode: this.deps.permissionMode,
+      childPermissions: childPermissionDeps(this.deps),
       spinePrompt: this.deps.spinePrompt,
       budget,
       subagentDepth: this.deps.subagentDepth,
@@ -1029,10 +1088,15 @@ export class ConversationRuntime {
     }
 
     const inputJson = JSON.stringify(call.input)
+    const hookOptions = { signal: this.deps.signal }
 
     let preHook: Awaited<ReturnType<HookRunner['runPreToolUse']>> | undefined
     if (this.deps.hookRunner) {
-      preHook = await this.deps.hookRunner.runPreToolUse(call.name, inputJson)
+      preHook = await this.deps.hookRunner.runPreToolUse(call.name, inputJson, hookOptions)
+    }
+    // The run was aborted before the hook could answer: nothing cleared this call.
+    if (preHook?.cancelled) {
+      return { payload: { id: call.id, content: `hook cancelled: ${preHook.messages.join('; ')}`, isError: true } }
     }
 
     let permission: PermissionDecisionEvent | undefined
@@ -1049,7 +1113,9 @@ export class ConversationRuntime {
               reason: hookReason ?? 'denied by pre-tool hook',
             }
           : undefined
-      const decision = await this.deps.enforcer.enforce(call, {
+      ctx.pendingInput = this.deps.tools.pendingInput?.(call.name, call.input, ctx) ?? []
+      const checked = ctx.pendingInput.length > 0 ? { ...call, pendingInput: ctx.pendingInput } : call
+      const decision = await this.deps.enforcer.enforce(checked, {
         mode: this.deps.permissionMode,
         askUser: options.nonInteractivePermission ? async () => 'deny' : this.deps.enforcerAskUser,
         store: this.deps.enforcerStore,
@@ -1087,7 +1153,7 @@ export class ConversationRuntime {
       const r = await this.deps.tools.execute(call.name, call.input, ctx)
 
       if (this.deps.hookRunner) {
-        await this.deps.hookRunner.runPostToolUse(call.name, inputJson, r.content, r.isError)
+        await this.deps.hookRunner.runPostToolUse(call.name, inputJson, r.content, r.isError, hookOptions)
       }
 
       const payload: ToolResultPayload = { id: call.id, content: r.content, isError: r.isError }
@@ -1095,6 +1161,8 @@ export class ConversationRuntime {
       if (r.images !== undefined) payload.images = r.images
       if (r.artifacts !== undefined) payload.artifacts = r.artifacts
       if (r.evidence !== undefined) payload.evidence = r.evidence
+      if (r.mutatesWorkspace === true) payload.mutatesWorkspace = true
+      if (r.effectSteps !== undefined) payload.effectSteps = r.effectSteps
       if (!r.isError && this.contextStore) {
         const operation =
           call.name === 'context_read'
@@ -1117,7 +1185,7 @@ export class ConversationRuntime {
       const message = err instanceof Error ? err.message : String(err)
 
       if (this.deps.hookRunner) {
-        await this.deps.hookRunner.runPostToolUseFailure(call.name, inputJson, message)
+        await this.deps.hookRunner.runPostToolUseFailure(call.name, inputJson, message, hookOptions)
       }
 
       return { payload: { id: call.id, content: message, isError: true }, permission }
@@ -1270,6 +1338,7 @@ export class ConversationRuntime {
       maxTokens: request.options.maxTokens,
       model: target.model,
     })
+    const effects: ToolEffectStep[] = []
     const child = new ConversationRuntime(
       {
         model: target.model,
@@ -1329,6 +1398,7 @@ export class ConversationRuntime {
         quirks: this.deps.quirks,
         resolveNestedModel: this.deps.resolveNestedModel,
         modelFunctionLimits: this.deps.modelFunctionLimits,
+        onDetachedEffects: (steps) => effects.push(...steps),
       },
     )
     request.registerMessenger((message) => child.steer(message))
@@ -1342,6 +1412,7 @@ export class ConversationRuntime {
     const images: ImageContent[] = []
     const evidence: ToolEvidence[] = []
     const artifacts: ToolArtifact[] = []
+    let mutatesWorkspace = false
     let linkedTrace = false
     const charge = (): void => {
       const currentByModel = localBudget.currentUsageByModel
@@ -1374,6 +1445,26 @@ export class ConversationRuntime {
           images.push(...(event.result.images ?? []))
           evidence.push(...(event.result.evidence ?? []))
           artifacts.push(...(event.result.artifacts ?? []))
+          if (event.result.mutatesWorkspace === true) mutatesWorkspace = true
+          if (event.result.effectSteps && event.result.effectSteps.length > 0) {
+            effects.push(...event.result.effectSteps)
+          } else if (
+            event.result.isError ||
+            event.result.mutatesWorkspace === true ||
+            (event.result.images?.length ?? 0) > 0 ||
+            (event.result.evidence?.length ?? 0) > 0 ||
+            (event.result.artifacts?.length ?? 0) > 0
+          ) {
+            effects.push({
+              ...(event.result.isError ? { isError: true } : {}),
+              ...(event.result.images && event.result.images.length > 0 ? { images: event.result.images } : {}),
+              ...(event.result.evidence && event.result.evidence.length > 0 ? { evidence: event.result.evidence } : {}),
+              ...(event.result.artifacts && event.result.artifacts.length > 0
+                ? { artifacts: event.result.artifacts }
+                : {}),
+              ...(event.result.mutatesWorkspace === true ? { mutatesWorkspace: true } : {}),
+            })
+          }
         } else if (event.kind === 'usage') charge()
         else if (event.kind === 'run_state') lastState = event.state
         else if (event.kind === 'error') errorMessage = event.message
@@ -1399,6 +1490,8 @@ export class ConversationRuntime {
       ...(images.length > 0 ? { images } : {}),
       ...(evidence.length > 0 ? { evidence } : {}),
       ...(artifacts.length > 0 ? { artifacts } : {}),
+      ...(mutatesWorkspace ? { mutatesWorkspace: true } : {}),
+      ...(effects.length > 0 ? { effects } : {}),
       resumeState: { messages: child.getFinalMessages(), runState: lastState },
     }
   }
@@ -1465,8 +1558,9 @@ export class ConversationRuntime {
 
   /**
    * ASSERT → GATE portion of the harness diagram. A failed assertion/gate
-   * injects concrete feedback for at most two re-plans; a partial pass^k is a
-   * flake and therefore terminally quarantined rather than silently retried.
+   * injects concrete feedback for at most two re-plans. A partial pass^k is a
+   * flake: CompletionPolicy retries transient partial replays first, then the
+   * remaining partial pass is terminally quarantined.
    */
   private async runCompletionGate(
     policy: CompletionPolicy,
@@ -1768,7 +1862,6 @@ function usageDifference(current: UsageTotals, previous: UsageTotals): UsageTota
 }
 
 interface TurnResult {
-  events: RuntimeEvent[]
   text: string
   toolCalls: ToolCall[]
   thinking: ThinkingBlock[]

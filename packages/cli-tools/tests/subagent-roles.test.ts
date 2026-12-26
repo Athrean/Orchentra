@@ -37,6 +37,12 @@ describe('resolveSubagentRole', () => {
 })
 
 describe('restrictRegistry', () => {
+  test('forwards pendingInput, so permission checks still see a queued pty line', () => {
+    const tools = { ...fakeRegistry({ pty: 'danger-full-access' }), pendingInput: () => ['git pu'] }
+    const restricted = restrictRegistry(tools, resolveSubagentRole('reviewer').role!)
+    expect(restricted.pendingInput?.('pty', {}, ctx)).toEqual(['git pu'])
+  })
+
   const entries: Record<string, PermissionMode> = {
     read_file: 'read-only',
     grep_search: 'read-only',

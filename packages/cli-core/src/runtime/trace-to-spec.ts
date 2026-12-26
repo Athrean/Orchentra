@@ -27,19 +27,25 @@ export async function emitTraceSpec(input: {
   }
   const path = traceSpecPath(input.cwd, input.traceId)
   await mkdir(dirname(path), { recursive: true })
+  const executed = input.decision.trials.filter((trial) => !trial.skipped)
+  const replaySkipped = input.decision.trials.length > 0 && executed.length === 0
+  const expectedPasses = executed.filter((trial) => trial.passed).length
   const source = [
     "import { describe, expect, test } from 'bun:test'",
     "import { readFile } from 'node:fs/promises'",
     '',
     `const traceManifestPath = ${JSON.stringify(manifestPath)}`,
     `const goal = ${JSON.stringify(input.state.goal)}`,
-    `const expectedPasses = ${input.decision.trials.filter((trial) => trial.passed).length}`,
-    `const expectedTrials = ${input.decision.trials.length}`,
+    `const expectedPasses = ${expectedPasses}`,
+    `const expectedTrials = ${executed.length}`,
+    `const replaySkipped = ${JSON.stringify(replaySkipped)}`,
+    'const replayTest = replaySkipped ? test.skip : test',
     '',
     "describe('gate-verified replay', () => {",
-    '  test(goal, async () => {',
+    '  replayTest(goal, async () => {',
     "    const manifest = JSON.parse(await readFile(traceManifestPath, 'utf8')) as { gateDecisions: Array<{ outcome: string }> }",
     "    expect(manifest.gateDecisions.at(-1)?.outcome).toBe('pass')",
+    '    expect(expectedTrials).toBeGreaterThan(0)',
     '    expect(expectedPasses).toBe(expectedTrials)',
     '  })',
     '})',

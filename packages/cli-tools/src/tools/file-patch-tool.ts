@@ -16,7 +16,7 @@ export const filePatchTool: ToolDefinition = {
   name: 'apply_patch',
   description:
     'Edit a workspace file by applying a unified diff. Provide one or more @@ hunks with context lines; ' +
-    'file headers (---/+++) are optional and ignored. Hunks must anchor uniquely — ' +
+    'file headers (---/+++) are optional and ignored. Patch one file per call. Hunks must anchor uniquely — ' +
     'add surrounding context lines if a hunk could match more than one location.',
   level: 'write',
   inputSchema: {

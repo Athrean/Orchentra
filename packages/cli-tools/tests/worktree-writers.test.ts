@@ -18,11 +18,15 @@ const cleanEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key, value]) => value !== undefined && !key.startsWith('GIT_')),
 ) as Record<string, string>
 
-async function run(cmd: string[], cwd: string): Promise<void> {
-  const proc = Bun.spawn(cmd, { cwd, env: cleanEnv, stdout: 'ignore', stderr: 'pipe' })
-  if ((await proc.exited) !== 0) {
-    throw new Error(`${cmd.join(' ')} failed: ${await new Response(proc.stderr).text()}`)
-  }
+async function run(cmd: string[], cwd: string): Promise<string> {
+  const proc = Bun.spawn(cmd, { cwd, env: cleanEnv, stdout: 'pipe', stderr: 'pipe' })
+  const [stdout, stderr, code] = await Promise.all([
+    new Response(proc.stdout).text(),
+    new Response(proc.stderr).text(),
+    proc.exited,
+  ])
+  if (code !== 0) throw new Error(`${cmd.join(' ')} failed: ${stderr}`)
+  return stdout
 }
 
 async function initRepo(): Promise<string> {
@@ -127,6 +131,28 @@ describe('worktree slice lifecycle', () => {
       await removeWorktree(root, slice.dir)
       expect(await exists(join(root, '.orchentra', 'traces', 'trace-123', 'manifest.json'))).toBe(true)
       expect(await exists(slice.dir)).toBe(false)
+    } finally {
+      await rm(repo, { recursive: true, force: true })
+    }
+  })
+
+  test('concurrent removals salvage every trace and leave no worktree behind', async () => {
+    const repo = await initRepo()
+    const root = (await resolveRepoRoot(repo))!
+    try {
+      const slices = [await addWorktree(root), await addWorktree(root)]
+      for (const [index, slice] of slices.entries()) {
+        const traceDir = join(slice.dir, '.orchentra', 'traces', `trace-${index}`)
+        await run(['mkdir', '-p', traceDir], slice.dir)
+        await writeFile(join(traceDir, 'manifest.json'), '{}')
+      }
+      await Promise.all(slices.map((slice) => removeWorktree(root, slice.dir)))
+      for (const [index, slice] of slices.entries()) {
+        expect(await exists(slice.dir)).toBe(false)
+        expect(await exists(join(root, '.orchentra', 'traces', `trace-${index}`, 'manifest.json'))).toBe(true)
+      }
+      const worktrees = await run(['git', 'worktree', 'list', '--porcelain'], root)
+      expect(worktrees.trim().split('\n\n').length).toBe(1)
     } finally {
       await rm(repo, { recursive: true, force: true })
     }

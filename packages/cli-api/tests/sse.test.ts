@@ -76,4 +76,28 @@ describe('SseParser', () => {
     parser.push('data: {"x":1}\n\n')
     expect(parser.finish()).toHaveLength(0)
   })
+
+  test.each([
+    ['ping', 'event: ping\ndata: {}\n\n'],
+    ['comment', ': keepalive\n\n'],
+    ['[DONE]', 'data: [DONE]\n\n'],
+  ])('keeps frames that follow a %s in the same chunk', (_name, skipped) => {
+    const parser = new SseParser()
+    const frames = parser.push(`data: 0\n\n${skipped}data: 1\n\n${skipped}${skipped}data: 2\n\n`)
+    expect(frames.map((f) => f.data)).toEqual(['0', '1', '2'])
+    expect(parser.finish()).toEqual([])
+  })
+
+  test.each([
+    ['LF', '\n', '\n'],
+    ['CRLF', '\r\n', '\r\n'],
+    ['mixed', '\r\n', '\n'],
+  ])('yields the same frames at every split position (%s)', (_name, a, b) => {
+    const stream = `event: x${a}data: 1${a}${a}event: ping${b}data: {}${b}${b}data: 2${a}id: 7${a}${a}data: 3${b}${b}`
+    for (let i = 0; i <= stream.length; i++) {
+      const parser = new SseParser()
+      const frames = [...parser.push(stream.slice(0, i)), ...parser.push(stream.slice(i)), ...parser.finish()]
+      expect(frames).toEqual([{ event: 'x', data: '1' }, { data: '2' }, { data: '3' }])
+    }
+  })
 })

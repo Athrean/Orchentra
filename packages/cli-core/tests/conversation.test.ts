@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { ConversationRuntime, type ConversationConfig, type ConversationDeps } from '../src/runtime/conversation'
 import { RuntimeBudget } from '../src/runtime/budget'
-import type { HookRunner } from '../src/runtime/hooks'
+import { HookRunner } from '../src/runtime/hooks'
 import type { ChatMessage, Provider, ProviderRequest, ProviderStreamEvent } from '../src/runtime/provider'
 import type { ToolContext, ToolRegistry, ToolResult } from '../src/runtime/tools'
 import type { RuntimeEvent } from '../src/runtime/events'
@@ -16,10 +16,12 @@ import {
   type TraceSink,
 } from '../src/runtime/trace'
 import { QuirkCounters } from '../src/runtime/quirks'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { scriptedProvider as fakeProvider } from './support/provider'
+import { toolResultPath } from '../src/runtime/tool-output-recovery'
 
 function noopTools(): ToolRegistry {
   return {
@@ -176,6 +178,88 @@ describe('ConversationRuntime', () => {
 
     const done = events.find((e) => e.kind === 'done')
     expect(done).toMatchObject({ kind: 'done', reason: 'stop', steps: 1 })
+  })
+
+  test('emits and traces each provider delta before pulling the next one', async () => {
+    const trace = captureTrace()
+    const usage = { inputTokens: 5, outputTokens: 3, cacheReadTokens: 0, cacheCreationTokens: 0 }
+    let pulled = 0
+    const provider: Provider = {
+      async *stream() {
+        pulled++
+        yield { kind: 'thinking-delta', delta: 'inspect' }
+        pulled++
+        yield { kind: 'thinking-signature', signature: 'sig-1' }
+        yield { kind: 'text-delta', delta: 'hello' }
+        pulled++
+        yield { kind: 'text-delta', delta: ' world' }
+        pulled++
+        yield { kind: 'usage', usage }
+        yield { kind: 'finish', stopReason: 'end_turn' }
+      },
+    }
+    const rt = new ConversationRuntime(makeConfig(), { ...makeDeps(provider), traceSink: trace.sink })
+    const events: RuntimeEvent[] = []
+    const streamed = []
+    for await (const event of rt.run({ userMessage: 'hi' })) {
+      events.push(event)
+      if (event.kind === 'reasoning' || event.kind === 'text') {
+        streamed.push({ event, pulled })
+        expect(trace.events.at(-1)).toEqual(event)
+        expect(trace.manifests).toHaveLength(0)
+      }
+    }
+
+    expect(streamed).toEqual([
+      { event: { kind: 'reasoning', delta: 'inspect' }, pulled: 1 },
+      { event: { kind: 'text', delta: 'hello' }, pulled: 2 },
+      { event: { kind: 'text', delta: ' world' }, pulled: 3 },
+    ])
+    expect(rt.getFinalMessages().at(-1)).toMatchObject({
+      role: 'assistant',
+      content: 'hello world',
+      thinking: [{ thinking: 'inspect', signature: 'sig-1' }],
+    })
+    const modelSpan = events.find((event) => event.kind === 'span_start' && event.name === 'model_call')!
+    expect(events.slice(events.indexOf(modelSpan) + 1, events.indexOf(modelSpan) + 6)).toMatchObject([
+      { kind: 'reasoning' },
+      { kind: 'text' },
+      { kind: 'text' },
+      { kind: 'usage', turn: usage },
+      { kind: 'span_end', spanId: modelSpan.spanId, status: 'ok' },
+    ])
+    expect(trace.events.slice(0, -2)).toEqual([
+      events[0],
+      { kind: 'user_message', content: 'hi' },
+      ...events.slice(1, -1),
+    ])
+    expect(trace.events.slice(-2)).toEqual([
+      { kind: 'transcript_snapshot', messages: rt.getFinalMessages() },
+      events.at(-1),
+    ])
+    expect(trace.manifests).toMatchObject([{ doneReason: 'stop', usage, eventCounts: { reasoning: 1, text: 2 } }])
+  })
+
+  test('closes the provider stream when the caller stops after a live delta', async () => {
+    let closed = false
+    const provider: Provider = {
+      async *stream() {
+        try {
+          yield { kind: 'text-delta', delta: 'partial' }
+          yield { kind: 'finish', stopReason: 'end_turn' }
+        } finally {
+          closed = true
+        }
+      },
+    }
+    const rt = new ConversationRuntime(makeConfig(), makeDeps(provider))
+    for await (const event of rt.run({ userMessage: 'hi' })) {
+      if (event.kind === 'text') {
+        expect(closed).toBe(false)
+        break
+      }
+    }
+    expect(closed).toBe(true)
   })
 
   test('keeps untrusted reference data out of system prompt partitions', async () => {
@@ -697,6 +781,66 @@ describe('ConversationRuntime', () => {
     expect(captured?.hookOverride).toEqual({ decision: 'ask', reason: 'needs confirmation' })
   })
 
+  test('a JSON deny from a pre-hook blocks the tool even without an enforcer', async () => {
+    const provider = fakeProvider([
+      [
+        { kind: 'tool-use', call: { id: 'tc1', name: 'bash', input: { command: 'npm publish' } } },
+        { kind: 'finish', stopReason: 'tool_use' },
+      ],
+      [{ kind: 'finish', stopReason: 'end_turn' }],
+    ])
+    let executed = false
+    const tools: ToolRegistry = {
+      list: () => [{ name: 'bash', description: 'bash', inputSchema: {} }],
+      has: (n) => n === 'bash',
+      execute: async () => {
+        executed = true
+        return { content: 'ok', isError: false }
+      },
+    }
+    const hookRunner = new HookRunner({
+      preToolUse: [
+        `echo '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"no publishing"}}'`,
+      ],
+    })
+    const rt = new ConversationRuntime(makeConfig(), { ...makeDeps(provider, tools), hookRunner })
+    const events = await collect(rt, 'publish')
+
+    expect(executed).toBe(false)
+    expect(JSON.stringify(events)).toContain('hook denied: no publishing')
+  })
+
+  test('a run abort during a pre-hook cancels the hook and never runs the tool', async () => {
+    const provider = fakeProvider([
+      [
+        { kind: 'tool-use', call: { id: 'tc1', name: 'bash', input: { command: 'ls' } } },
+        { kind: 'finish', stopReason: 'tool_use' },
+      ],
+      [{ kind: 'finish', stopReason: 'end_turn' }],
+    ])
+    let executed = false
+    const tools: ToolRegistry = {
+      list: () => [{ name: 'bash', description: 'bash', inputSchema: {} }],
+      has: (n) => n === 'bash',
+      execute: async () => {
+        executed = true
+        return { content: 'ok', isError: false }
+      },
+    }
+    const abort = new AbortController()
+    const rt = new ConversationRuntime(makeConfig(), {
+      ...makeDeps(provider, tools),
+      hookRunner: new HookRunner({ preToolUse: ['exec sleep 3'] }),
+      signal: abort.signal,
+    })
+    setTimeout(() => abort.abort(), 200)
+    const start = Date.now()
+    await collect(rt, 'list')
+
+    expect(executed).toBe(false)
+    expect(Date.now() - start).toBeLessThan(2_500)
+  })
+
   test('denies outside-workspace write_file before executing the tool', async () => {
     const provider = fakeProvider([
       [
@@ -805,10 +949,86 @@ describe('ConversationRuntime', () => {
 
     expect(persisted).toHaveLength(1)
     expect(persisted[0]!.content).toBe(big)
-    expect(persisted[0]!.path).toBe('/repo/.orchentra/sessions/test-session/tool-results/tc1.txt')
+    expect(persisted[0]!.path).toBe(toolResultPath('/repo', 'test-session', 'tc1'))
+    // Recovery lives outside the repo working tree so it never dirties git status.
+    expect(persisted[0]!.path.startsWith('/repo')).toBe(false)
     // Provider-bound message points back at the same path it was persisted to.
     const toolMsg = rt.getFinalMessages().find((m) => m.role === 'tool')
     expect(toolMsg?.content).toContain(persisted[0]!.path)
+  })
+
+  describe('default tool-output budget', () => {
+    const log = `${'first\n'.repeat(3000)}${'last\n'.repeat(3000)}`
+
+    async function runBigTool(
+      config: Partial<ConversationConfig>,
+      persistToolOutput: ConversationDeps['persistToolOutput'] = async () => {},
+    ): Promise<{ events: RuntimeEvent[]; sent: string; ctx: ToolContext }> {
+      let ctx: ToolContext | undefined
+      const provider = fakeProvider([
+        [
+          { kind: 'tool-use', call: { id: 'tc1', name: 'build', input: {} } },
+          { kind: 'finish', stopReason: 'tool_use' },
+        ],
+        [
+          { kind: 'text-delta', delta: 'done' },
+          { kind: 'finish', stopReason: 'end_turn' },
+        ],
+      ])
+      const tools: ToolRegistry = {
+        list: () => [{ name: 'build', description: 'build', inputSchema: {} }],
+        has: (n) => n === 'build',
+        execute: async (_name, _input, toolCtx) => {
+          ctx = toolCtx
+          return { content: log, isError: false }
+        },
+      }
+      const rt = new ConversationRuntime(makeConfig(config), { ...makeDeps(provider, tools), persistToolOutput })
+      const events = await collect(rt, 'build')
+      return { events, sent: rt.getFinalMessages().find((m) => m.role === 'tool')!.content, ctx: ctx! }
+    }
+
+    test('trims a huge result to head and tail when the host sets no budget', async () => {
+      const { events, sent } = await runBigTool({})
+      expect(events.find((e) => e.kind === 'tool_output_budgeted')).toMatchObject({ keptChars: 24_000 })
+      expect(sent.length).toBeLessThan(24_500)
+      expect(sent.startsWith('first\n')).toBe(true)
+      expect(sent.endsWith('last\n')).toBe(true)
+      expect(sent).toContain(toolResultPath('/tmp', 'test-session', 'tc1'))
+    })
+
+    test('makes this session’s recovery dir readable, but not through a symlink', async () => {
+      const sessionId = `recovery-root-${randomUUID()}`
+      const dir = dirname(toolResultPath('/tmp', sessionId, 'tc1'))
+      const elsewhere = mkdtempSync(join(tmpdir(), 'recovery-elsewhere-'))
+      try {
+        mkdirSync(dir, { recursive: true })
+        expect((await runBigTool({ sessionId })).ctx.workspaceRoots).toContain(dir)
+
+        rmSync(dir, { recursive: true })
+        symlinkSync(elsewhere, dir)
+        expect((await runBigTool({ sessionId })).ctx.workspaceRoots).toEqual(['/tmp'])
+      } finally {
+        rmSync(dirname(dir), { recursive: true, force: true })
+        rmSync(elsewhere, { recursive: true, force: true })
+      }
+    })
+
+    test('0 turns trimming off, for nested runtimes too', async () => {
+      const { events, sent, ctx } = await runBigTool({ toolOutputBudgetChars: 0 })
+      expect(events.some((e) => e.kind === 'tool_output_budgeted')).toBe(false)
+      expect(sent).toBe(log)
+      expect(ctx.toolOutputBudgetChars).toBe(0)
+    })
+
+    test('a failed recovery write does not end the run or point at a missing file', async () => {
+      const { events, sent } = await runBigTool({}, async () => {
+        throw new Error('ENOSPC')
+      })
+      expect(events.at(-1)).toMatchObject({ kind: 'done', reason: 'stop' })
+      expect(sent).toContain('trimmed by tool-output budget')
+      expect(sent).not.toContain('tool-results')
+    })
   })
 
   test('does not emit a budget event when output is within budget', async () => {

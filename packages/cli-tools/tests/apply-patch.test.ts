@@ -2,7 +2,13 @@ import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { applyUnifiedPatch, patchFileInWorkspace, contentHash } from '../src/file-ops'
+import {
+  applyUnifiedPatch,
+  patchFileInWorkspace,
+  contentHash,
+  writeFile,
+  type StructuredPatchHunk,
+} from '../src/file-ops'
 import { filePatchTool } from '../src/tools/file-patch-tool'
 import type { SharedToolState, ToolContext } from '@orchentra/cli-core'
 
@@ -93,6 +99,86 @@ describe('applyUnifiedPatch', () => {
     const patch = ['@@ -3,3 +3,3 @@', ' }', '', '-function sub(a, b) {', '+function subtract(a, b) {'].join('\n')
     const { updated } = applyUnifiedPatch(FILE, patch)
     expect(updated).toContain('function subtract')
+  })
+
+  test('the newline that ends the patch text is not a context line', () => {
+    expect(applyUnifiedPatch('a\nb\nc\n', '@@ -1,2 +1,2 @@\n a\n-b\n+B\n').updated).toBe('a\nB\nc\n')
+  })
+})
+
+describe('file headers after the first hunk', () => {
+  const first = ['--- a/x', '+++ b/x', '@@ -1,2 +1,2 @@', ' a', '-b', '+B']
+  const second = ['@@ -4,2 +4,2 @@', ' d', '-e', '+E', '']
+  const apply = (...lines: string[]): string => applyUnifiedPatch('a\nb\nc\nd\ne\n', lines.join('\n')).updated
+
+  test('repeated headers for the same file are skipped', () => {
+    expect(apply(...first, '--- a/x', '+++ b/x', ...second)).toBe('a\nB\nc\nd\nE\n')
+    expect(apply(...first, '', '--- a/x\t2026-01-01', '+++ b/x\t2026-01-02', ...second)).toBe('a\nB\nc\nd\nE\n')
+  })
+
+  test('a second file is rejected instead of being applied to this one', () => {
+    const error = /more than one file/
+    expect(() => apply(...first, '--- a/y', '+++ b/y', ...second)).toThrow(error)
+    expect(() => apply(...first, 'diff --git a/y b/y', '--- a/y', '+++ b/y', ...second)).toThrow(error)
+    // Nothing says the first hunk was for y, so this must not be guessed.
+    expect(() => apply(...first.slice(2), '--- a/y', '+++ b/y', ...second)).toThrow(error)
+  })
+
+  test('changed lines that only look like headers stay content', () => {
+    const sql = '-- old\nkeep\n-- tail\n'
+    const patch = '@@ -1,1 +1,1 @@\n--- old\n+++ new\n@@ -3,1 +3,1 @@\n--- tail\n+-- end\n'
+    expect(applyUnifiedPatch(sql, patch).updated).toBe('++ new\nkeep\n-- end\n')
+  })
+})
+
+describe('structured patch', () => {
+  async function hunksFor(before: string, after: string): Promise<StructuredPatchHunk[]> {
+    const path = join(tempWorkspace(), 'f.txt')
+    writeFileSync(path, before)
+    return (await writeFile(path, after)).structuredPatch
+  }
+  const asPatch = (hunks: StructuredPatchHunk[]): string =>
+    hunks
+      .map((h) => [`@@ -${h.oldStart},${h.oldLines} +${h.newStart},${h.newLines} @@`, ...h.lines].join('\n'))
+      .join('\n')
+  const numbered = Array.from({ length: 5000 }, (_, i) => `line ${i + 1}`)
+
+  test('holds only the changed lines and three lines of context', async () => {
+    const after = numbered.with(9, 'ten').toSpliced(4989, 1)
+    expect(await hunksFor(numbered.join('\n'), after.join('\n'))).toEqual([
+      {
+        oldStart: 7,
+        oldLines: 7,
+        newStart: 7,
+        newLines: 7,
+        lines: [' line 7', ' line 8', ' line 9', '-line 10', '+ten', ' line 11', ' line 12', ' line 13'],
+      },
+      {
+        oldStart: 4987,
+        oldLines: 7,
+        newStart: 4987,
+        newLines: 6,
+        lines: [' line 4987', ' line 4988', ' line 4989', '-line 4990', ' line 4991', ' line 4992', ' line 4993'],
+      },
+    ])
+  })
+
+  test('is empty when nothing changed', async () => {
+    expect(await hunksFor('a\nb\n', 'a\nb\n')).toEqual([])
+  })
+
+  test('reproduces the new file when applied to the old one', async () => {
+    // Fixed-seed LCG: small alphabets force repeated lines, the hard case for a diff.
+    let seed = 7
+    const next = (n: number): number => (seed = (seed * 48271) % 2147483647) % n
+    const text = (): string => Array.from({ length: next(14) }, () => 'abc'[next(3)]).join('\n')
+    const cases = Array.from({ length: 300 }, (): [string, string] => [text(), text()])
+    // Past the edit limit the whole middle is replaced.
+    cases.push([numbered.join('\n'), numbered.map((l) => `${l}!`).join('\n')])
+    for (const [before, after] of cases) {
+      if (before === after) continue
+      expect(applyUnifiedPatch(before, asPatch(await hunksFor(before, after))).updated).toBe(after)
+    }
   })
 })
 

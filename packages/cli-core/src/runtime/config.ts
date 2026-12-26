@@ -146,7 +146,9 @@ function extractRlmConfig(merged: Record<string, unknown>): RuntimeFeatureConfig
 function extractExecutionProfile(merged: Record<string, unknown>): RuntimeFeatureConfig['executionProfile'] {
   if (merged.executionProfile === undefined) return 'direct'
   if (isExecutionProfile(merged.executionProfile)) return merged.executionProfile
-  throw new Error(`invalid executionProfile ${JSON.stringify(merged.executionProfile)}; expected direct or rlm`)
+  throw new Error(
+    `invalid executionProfile ${JSON.stringify(merged.executionProfile)}; expected direct or rlm or minimal`,
+  )
 }
 
 function extractSubagentsConfig(merged: Record<string, unknown>): SubagentsFeatureConfig {

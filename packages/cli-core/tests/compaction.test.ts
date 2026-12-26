@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { compact, compactWithSummary, shouldCompact, type CompactionInput } from '../src/runtime/compaction'
+import {
+  compact,
+  compactWithSummary,
+  estimateMessagesTokens,
+  shouldCompact,
+  type CompactionInput,
+} from '../src/runtime/compaction'
 import type { ChatMessage } from '../src/runtime/provider'
 
 function msgs(count: number, prefix = 'msg'): ChatMessage[] {
@@ -19,6 +25,33 @@ describe('shouldCompact', () => {
     const messages = msgs(20)
     const used = messages.reduce((s, m) => s + charCounter(m.content) + 4, 0)
     expect(shouldCompact(messages, used, 0.5, charCounter)).toBe(true)
+  })
+
+  test('counts serialized tool-call arguments so heavy tool turns trigger compaction', () => {
+    const charCounter = (t: string): number => t.length
+    const bigArg = 'a'.repeat(4000)
+    const withCall: ChatMessage[] = [
+      {
+        role: 'assistant',
+        content: '',
+        toolCalls: [{ id: 'tc1', name: 'write_file', input: { path: 'a.ts', content: bigArg } }],
+      },
+    ]
+    const withoutCall: ChatMessage[] = [{ role: 'assistant', content: '' }]
+    expect(estimateMessagesTokens(withCall, charCounter)).toBeGreaterThan(
+      estimateMessagesTokens(withoutCall, charCounter) + bigArg.length,
+    )
+    expect(shouldCompact(withCall, 1200, 0.7)).toBe(true)
+    expect(shouldCompact(withoutCall, 1200, 0.7)).toBe(false)
+  })
+
+  test('counts attached images at a fixed per-image estimate', () => {
+    const image = { data: 'A'.repeat(100), mediaType: 'image/png' }
+    const one: ChatMessage[] = [{ role: 'tool', content: '', images: [image] }]
+    const two: ChatMessage[] = [{ role: 'tool', content: '', images: [image, image] }]
+    const plain: ChatMessage[] = [{ role: 'tool', content: '' }]
+    expect(estimateMessagesTokens(one)).toBeGreaterThanOrEqual(estimateMessagesTokens(plain) + 500)
+    expect(estimateMessagesTokens(two) - estimateMessagesTokens(one)).toBeGreaterThanOrEqual(500)
   })
 })
 
@@ -82,6 +115,23 @@ describe('compact', () => {
     const r = compact({ messages, contextWindowTokens: 10, thresholdRatio: 0.1, keepRecent: 1 })
     expect(r.summary).toContain('tc1')
   })
+
+  test('trims oversized tool bodies in place when walkback reaches dropIndex 0', () => {
+    const huge = 'x'.repeat(50_000)
+    const messages: ChatMessage[] = [
+      { role: 'assistant', content: '', toolCalls: [{ id: 'tc1', name: 'bash', input: { command: 'test' } }] },
+      { role: 'tool', content: huge, toolCallId: 'tc1' },
+    ]
+    const r = compact({ messages, contextWindowTokens: 1000, thresholdRatio: 0.7, keepRecent: 1 })
+    expect(r.compacted).toBe(true)
+    expect(r.messages).toHaveLength(2)
+    expect(r.messages[0]).toMatchObject({ role: 'assistant' })
+    expect(r.messages[1]!.role).toBe('tool')
+    expect(r.messages[1]!.toolCallId).toBe('tc1')
+    expect(r.messages[1]!.content.length).toBeLessThan(5000)
+    expect(r.messages[1]!.content).toContain('context-compacted')
+    expect(r.tokensSaved).toBeGreaterThan(1000)
+  })
 })
 
 describe('compactWithSummary', () => {
@@ -144,5 +194,29 @@ describe('compactWithSummary', () => {
     const r = await compactWithSummary(input(messages, 2), async () => huge)
     expect(r.summary.length).toBeLessThanOrEqual(2001)
     expect(r.summary).not.toBe(huge)
+  })
+
+  test('digest keeps the head goal and the newest dropped turns instead of truncating forward', async () => {
+    const messages: ChatMessage[] = [
+      { role: 'user', content: `GOAL-HEAD ${'g'.repeat(500)}` },
+      ...Array.from({ length: 40 }, (_, i) => ({
+        role: 'user' as const,
+        content: `filler-${i} ${'x'.repeat(400)}`,
+      })),
+      { role: 'assistant', content: `LATEST-DISCOVERY ${'z'.repeat(100)}` },
+      { role: 'user', content: 'KEEP-RECENT' },
+    ]
+    let digest = ''
+    const r = await compactWithSummary(
+      { messages, contextWindowTokens: 100000, thresholdRatio: 0.7, keepRecent: 1 },
+      async (d) => {
+        digest = d
+        return 'summary'
+      },
+    )
+    expect(r.compacted).toBe(true)
+    expect(digest).toContain('GOAL-HEAD')
+    expect(digest).toContain('LATEST-DISCOVERY')
+    expect(digest.length).toBeLessThanOrEqual(6000)
   })
 })

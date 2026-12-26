@@ -47,4 +47,42 @@ describe('budgetToolOutput', () => {
     expect(r.trimmed).toBe(true)
     expect(r.content).toContain('session log')
   })
+
+  test('snaps head and tail cuts to newline boundaries and hints at paged reading', () => {
+    const lines = Array.from({ length: 60 }, (_, i) => `line-${String(i).padStart(3, '0')}-${'a'.repeat(40)}`)
+    const content = lines.join('\n')
+    const r = budgetToolOutput(content, 220, '/tmp/orchentra-tool-output/s1/tool-results/call-1.txt')
+    expect(r.trimmed).toBe(true)
+    const marker = r.content.match(/\n… \[[\s\S]*?\] …\n/)
+    expect(marker).not.toBeNull()
+    const before = r.content.slice(0, marker!.index)
+    const after = r.content.slice(marker!.index! + marker![0].length)
+    expect(before.length).toBeGreaterThan(0)
+    expect(after.length).toBeGreaterThan(0)
+    // Both halves are made of complete original lines — no mid-line fragments.
+    for (const line of [...before.split('\n'), ...after.split('\n')]) {
+      expect(lines).toContain(line)
+    }
+    expect(before.startsWith('line-000-')).toBe(true)
+    expect(after.endsWith(lines[lines.length - 1]!)).toBe(true)
+    expect(r.content).toContain('/tmp/orchentra-tool-output/s1/tool-results/call-1.txt')
+    expect(r.content).toContain('offset')
+    expect(r.content).toContain('limit')
+  })
+
+  test('does not split a UTF-16 surrogate pair when there are no newlines', () => {
+    const content = '😀'.repeat(500)
+    const r = budgetToolOutput(content, 101)
+    expect(r.trimmed).toBe(true)
+    const marker = r.content.match(/\n… \[[\s\S]*?\] …\n/)
+    expect(marker).not.toBeNull()
+    const before = r.content.slice(0, marker!.index)
+    const after = r.content.slice(marker!.index! + marker![0].length)
+    const headLast = before.charCodeAt(before.length - 1)
+    const tailFirst = after.charCodeAt(0)
+    expect(headLast >= 0xd800 && headLast <= 0xdbff).toBe(false)
+    expect(tailFirst >= 0xdc00 && tailFirst <= 0xdfff).toBe(false)
+    expect(content.startsWith(before)).toBe(true)
+    expect(content.endsWith(after)).toBe(true)
+  })
 })

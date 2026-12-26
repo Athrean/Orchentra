@@ -1,7 +1,7 @@
 import type { Provider, ProviderToolSchema } from './provider'
 import type { ToolLevel } from './permissions'
 import type { RuntimeBudget } from './budget'
-import type { ToolArtifact, ToolEvidence } from './events'
+import type { ToolArtifact, ToolEffectStep, ToolEvidence } from './events'
 import type { ImageContent } from './image'
 import type { QuirkCounters } from './quirks'
 import type { ProcessSupervisor } from './process-supervisor'
@@ -86,6 +86,8 @@ export interface ToolContext {
    * absolute paths under these additional roots.
    */
   workspaceRoots?: readonly string[]
+  /** The session's `ConversationConfig.toolOutputBudgetChars`, for nested runtimes to inherit. */
+  toolOutputBudgetChars?: number
   /**
    * Current model identifier for the session. Tools that spawn nested provider
    * calls (e.g. `agent`) should default to this when no override is supplied.
@@ -96,6 +98,12 @@ export interface ToolContext {
    * mode (e.g. bash sandbox bypass on danger-full-access) read it from here.
    */
   permissionMode?: import('./permissions').PermissionMode
+  /**
+   * The session's permission rules and tool hooks in non-prompting form. Tools
+   * that start a nested runtime (e.g. `agent`) must spread this into its deps,
+   * or the user's deny rules and hooks stop at the parent.
+   */
+  childPermissions?: import('../permissions/child-permissions').PermissionDeps
   sharedState?: SharedToolState
   askUser?: AskUserHandler
   provider?: Provider
@@ -139,6 +147,8 @@ export interface ToolContext {
   traceSink?: import('./trace').TraceSink
   /** RLM-only, run-scoped addressable context. Absent in the direct profile. */
   contextStore?: RunContextStore
+  /** `ToolDefinition.pendingInput` as the permission check saw it. Unset when no check ran. */
+  pendingInput?: readonly string[]
   /** Capability-empty QuickJS/Wasm environment, present only in RLM mode. */
   programEnvironment?: RlmProgramEnvironment
 }
@@ -160,6 +170,10 @@ export interface ToolResult {
   artifacts?: ToolArtifact[]
   /** Machine-checkable proof of what the run did or found. */
   evidence?: ToolEvidence[]
+  /** Set when the call changed workspace files but did not list exact artifacts. */
+  mutatesWorkspace?: boolean
+  /** Ordered per-operation effects for composite tools such as `rlm_execute`. */
+  effectSteps?: ToolEffectStep[]
 }
 
 export type ToolResourceClass =
@@ -204,6 +218,12 @@ export interface ToolDefinition {
   inputSchema: Record<string, unknown>
   /** Optional; absence always means serial and non-speculative. */
   scheduling?: Partial<ToolSchedulingMetadata>
+  /**
+   * Text from earlier calls that this call would complete (a half-typed shell
+   * line), so permission rules judge the whole command. The tool must refuse to
+   * run if `ToolContext.pendingInput` no longer matches.
+   */
+  pendingInput?(args: unknown, ctx: ToolContext): readonly string[]
   execute(args: unknown, ctx: ToolContext): Promise<ToolResult>
 }
 
@@ -213,6 +233,8 @@ export interface ToolRegistry {
   /** Normalized scheduling facts. Optional so injected legacy registries fail safe. */
   scheduling?(name: string): ToolSchedulingMetadata
   has(name: string): boolean
+  /** See `ToolDefinition.pendingInput`. Wrappers must forward it. */
+  pendingInput?(name: string, args: unknown, ctx: ToolContext): readonly string[]
   execute(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult>
   register(tool: ToolDefinition): void
   /** Remove a tool (model-profile dialect swaps). Optional for compat. */

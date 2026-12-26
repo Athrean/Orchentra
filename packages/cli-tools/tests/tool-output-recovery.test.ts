@@ -1,0 +1,115 @@
+import { expect, test } from 'bun:test'
+import { randomUUID } from 'node:crypto'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { dirname, join } from 'node:path'
+import {
+  ConversationRuntime,
+  buildSystemPrompt,
+  type ChatMessage,
+  type Provider,
+  type ToolDefinition,
+} from '@orchentra/cli-core'
+import { agentTool } from '../src/tools/agent-tool'
+import { fileReadTool } from '../src/tools/file-read-tool'
+import { grepTool } from '../src/tools/grep-tool'
+import { DefaultToolRegistry } from '../src'
+
+const LOG = Array.from({ length: 6000 }, (_, i) => `log line ${i}`).join('\n')
+
+const build: ToolDefinition = {
+  name: 'build',
+  description: 'build',
+  level: 'read',
+  inputSchema: { type: 'object' },
+  execute: async () => ({ content: LOG, isError: false }),
+}
+
+/** Runs one turn against `provider`; the session's recovery files are removed afterwards. */
+async function run(provider: Provider, toolOutputBudgetChars?: number): Promise<void> {
+  const cwd = mkdtempSync(join(tmpdir(), 'orchentra-recovery-'))
+  const sessionId = randomUUID()
+  try {
+    const runtime = new ConversationRuntime(
+      {
+        model: 'test-model',
+        maxOutputTokens: 1024,
+        contextWindowTokens: 200_000,
+        compactionThreshold: 0.9,
+        keepRecentOnCompact: 6,
+        budget: { maxSteps: 10, maxTokens: 200_000 },
+        sessionId,
+        cwd,
+        toolOutputBudgetChars,
+      },
+      {
+        provider,
+        tools: new DefaultToolRegistry([build, fileReadTool, grepTool, agentTool]),
+        systemPrompt: buildSystemPrompt({ staticParts: ['root'], dynamicParts: [] }),
+        traceSink: { append: () => {}, finalize: () => {} },
+        permissionMode: 'danger-full-access',
+      },
+    )
+    for await (const event of runtime.run({ userMessage: 'root task' })) {
+      if (event.kind === 'error') throw new Error(event.message)
+    }
+  } finally {
+    rmSync(cwd, { recursive: true, force: true })
+    rmSync(join(tmpdir(), 'orchentra-tool-output', sessionId), { recursive: true, force: true })
+  }
+}
+
+const toolResults = (messages: readonly ChatMessage[]): string[] =>
+  messages.filter((m) => m.role === 'tool').map((m) => String(m.content))
+
+test('the model can page and search the full output at the path in the trim marker', async () => {
+  let results: string[] = []
+  await run({
+    async *stream(request) {
+      results = toolResults(request.messages)
+      const path = /on (\S+\.txt) or grep/.exec(results[0] ?? '')?.[1]
+      const calls = [
+        { name: 'build', input: {} },
+        { name: 'read_file', input: { path, offset: 3000, limit: 2 } },
+        { name: 'grep_search', input: { pattern: 'line 3210$', path, output_mode: 'content' } },
+        // Only this session's files are readable, not the shared folder above them.
+        { name: 'read_file', input: { path: path && join(dirname(path), '../../other/tool-results/x.txt') } },
+      ]
+      const call = calls[results.length]
+      if (call) yield { kind: 'tool-use', call: { ...call, id: `call-${results.length}` } }
+      yield { kind: 'finish', stopReason: call ? 'tool_use' : 'end_turn' }
+    },
+  })
+  expect(results[0]).not.toContain('log line 3000')
+  expect(results[1]).toBe('log line 3000\nlog line 3001')
+  expect(results[2]).toContain('log line 3210')
+  expect(results[3]).toContain('escapes workspace boundary')
+})
+
+for (const [budget, trimmed] of [
+  [undefined, true],
+  [0, false],
+] as const) {
+  test(`a sub-agent inherits the parent's budget (${budget})`, async () => {
+    let childResult = ''
+    await run(
+      {
+        async *stream(request) {
+          const child = request.messages.some((m) => m.role === 'user' && String(m.content).includes('child task'))
+          const results = toolResults(request.messages)
+          if (child && results[0]) childResult = results[0]
+          if (results.length === 0) {
+            const call = child
+              ? { id: 'child-build', name: 'build', input: {} }
+              : { id: 'spawn', name: 'agent', input: { prompt: 'child task' } }
+            yield { kind: 'tool-use', call }
+          } else yield { kind: 'text-delta', delta: 'finished' }
+          yield { kind: 'finish', stopReason: results.length === 0 ? 'tool_use' : 'end_turn' }
+        },
+      },
+      budget,
+    )
+    expect(childResult.includes('trimmed by tool-output budget')).toBe(trimmed)
+    expect(childResult === LOG).toBe(!trimmed)
+  })
+}

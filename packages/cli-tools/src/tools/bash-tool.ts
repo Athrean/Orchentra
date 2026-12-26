@@ -1,6 +1,7 @@
 import {
   defaultSandboxConfig,
   prepareSandboxDirs,
+  signalProcessGroup,
   wrapBashCommand,
   type PermissionMode,
   type ProcessSupervisor,
@@ -9,7 +10,7 @@ import {
   type ToolResult,
   type ToolContext,
 } from '@orchentra/cli-core'
-import { validateCommand } from '../bash-validation'
+import { commandMutatesWorkspace, validateCommand } from '../bash-validation'
 
 /**
  * How long a `run_in_background` call waits for a dev server to report ready
@@ -18,6 +19,14 @@ import { validateCommand } from '../bash-validation'
  * background job doesn't stall the prompt.
  */
 const BACKGROUND_READY_TIMEOUT_MS = 10_000
+
+/** After a timeout: how long to wait for SIGTERM, then for SIGKILL, to take effect. */
+const KILL_GRACE_MS = 2_000
+
+/** Exit code reported for a timed-out command, as `timeout(1)` and the eval grader do. */
+const TIMEOUT_EXIT_CODE = 124
+
+const FORWARDED_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
 interface BashInput {
   command: string
@@ -106,6 +115,7 @@ export const bashTool: ToolDefinition = {
     }
 
     const timeoutMs = input.timeout ? input.timeout * 1000 : 120_000
+    const mutatesWorkspace = commandMutatesWorkspace(input.command)
     const spawn = resolveBashSpawn(input, ctx)
 
     if (spawn.sandboxStatus?.enabled) {
@@ -125,22 +135,20 @@ export const bashTool: ToolDefinition = {
         stdout: 'pipe',
         stderr: 'pipe',
         env,
+        // Own process group, so a timeout can kill the whole tree.
+        detached: true,
       })
+      const { exitCode, stdout, stderr, timedOut } = await waitForGroup(proc, timeoutMs)
 
-      const timeout = setTimeout(() => proc.kill(), timeoutMs)
-      const exitCode = await proc.exited
-      clearTimeout(timeout)
-
-      const stdout = await new Response(proc.stdout).text()
-      const stderr = await new Response(proc.stderr).text()
-
-      const output = stdout + (stderr ? `\n${stderr}` : '')
+      const notice = timedOut ? `\n[timed out after ${timeoutMs / 1000}s; process group killed]` : ''
+      const output = stdout + (stderr ? `\n${stderr}` : '') + notice
       const statusLine = spawn.sandboxStatus ? formatSandboxStatusLine(spawn.sandboxStatus) : ''
       const body = exitCode === 0 ? output : `exit code ${exitCode}\n${output}`
       return {
         content: statusLine.length > 0 ? `${body}\n${statusLine}` : body,
         isError: exitCode !== 0,
         data: { exitCode, sandboxed: spawn.sandboxStatus?.enabled ?? false },
+        ...(mutatesWorkspace ? { mutatesWorkspace: true } : {}),
         evidence: [
           {
             kind: 'exit-status',
@@ -153,6 +161,73 @@ export const bashTool: ToolDefinition = {
       return { content: `execution error: ${(e as Error).message}`, isError: true }
     }
   },
+}
+
+/**
+ * Collect output and exit code, killing the process group at the deadline.
+ * The deadline covers the pipes as well as the shell: `server & echo ok` exits
+ * at once but its child keeps the pipes open.
+ */
+async function waitForGroup(
+  proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'>,
+  timeoutMs: number,
+): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }> {
+  // A detached child no longer gets the terminal's Ctrl-C, so pass it on, then
+  // re-raise: `once` has removed this handler, so the default action applies.
+  const onSignal = (signal: NodeJS.Signals): void => {
+    signalProcessGroup(proc, 'SIGKILL')
+    process.kill(process.pid, signal)
+  }
+  for (const signal of FORWARDED_SIGNALS) process.once(signal, onSignal)
+
+  const stdout = collectText(proc.stdout)
+  const stderr = collectText(proc.stderr)
+  const finished = Promise.all([proc.exited, stdout.text, stderr.text])
+  const finishedWithin = async (ms: number): Promise<boolean> => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const deadline = new Promise<false>((resolve) => {
+      timer = setTimeout(() => resolve(false), ms)
+    })
+    try {
+      return await Promise.race([finished.then(() => true), deadline])
+    } finally {
+      clearTimeout(timer)
+    }
+  }
+
+  try {
+    const timedOut = !(await finishedWithin(timeoutMs))
+    if (timedOut) {
+      signalProcessGroup(proc, 'SIGTERM')
+      await finishedWithin(KILL_GRACE_MS)
+      signalProcessGroup(proc, 'SIGKILL')
+      if (!(await finishedWithin(KILL_GRACE_MS))) {
+        // A child that moved to its own group still holds the pipes: stop reading.
+        await Promise.all([stdout.cancel(), stderr.cancel()])
+      }
+    }
+    const [exitCode, out, err] = await finished
+    return { exitCode: timedOut ? TIMEOUT_EXIT_CODE : exitCode, stdout: out, stderr: err, timedOut }
+  } finally {
+    for (const signal of FORWARDED_SIGNALS) process.removeListener(signal, onSignal)
+  }
+}
+
+/** Like `new Response(stream).text()`, but `cancel` ends it with the text read so far. */
+function collectText(stream: ReadableStream<Uint8Array>): { text: Promise<string>; cancel: () => Promise<void> } {
+  const reader = stream.getReader()
+  const read = async (): Promise<string> => {
+    const decoder = new TextDecoder()
+    const parts: string[] = []
+    for (;;) {
+      const { done, value } = await reader.read()
+      if (done) break
+      parts.push(decoder.decode(value, { stream: true }))
+    }
+    parts.push(decoder.decode())
+    return parts.join('')
+  }
+  return { text: read(), cancel: () => reader.cancel() }
 }
 
 async function startBackground(input: BashInput, ctx: ToolContext, supervisor: ProcessSupervisor): Promise<ToolResult> {
@@ -180,6 +255,7 @@ async function startBackground(input: BashInput, ctx: ToolContext, supervisor: P
   return {
     content: `${summary}\n${handleParts.join(' ')}`,
     isError: ready.status === 'failed',
+    ...(commandMutatesWorkspace(input.command) ? { mutatesWorkspace: true } : {}),
     data: {
       backgroundProcessId: proc.id,
       pid: ready.pid,

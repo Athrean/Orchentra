@@ -3,6 +3,8 @@ export interface SseFrame {
   data: string
 }
 
+const FRAME_SEPARATOR = /\r?\n\r?\n/
+
 export class SseParser {
   private buffer = ''
 
@@ -10,10 +12,13 @@ export class SseParser {
     this.buffer += chunk
     const frames: SseFrame[] = []
 
-    while (this.buffer.length > 0) {
-      const result = this.extractFrame()
-      if (!result) break
-      frames.push(result)
+    // A skipped frame (ping, comment, [DONE]) must not end the loop: only a
+    // missing separator means the rest of the buffer is still incomplete.
+    let separator: RegExpExecArray | null
+    while ((separator = FRAME_SEPARATOR.exec(this.buffer))) {
+      const frame = this.parseFrame(this.buffer.slice(0, separator.index))
+      this.buffer = this.buffer.slice(separator.index + separator[0].length)
+      if (frame) frames.push(frame)
     }
 
     return frames
@@ -28,25 +33,8 @@ export class SseParser {
     return frame ? [frame] : []
   }
 
-  private extractFrame(): SseFrame | null {
-    let sep = this.buffer.indexOf('\n\n')
-    let sepLen = 2
-
-    if (sep === -1) {
-      sep = this.buffer.indexOf('\r\n\r\n')
-      sepLen = 4
-    }
-
-    if (sep === -1) return null
-
-    const raw = this.buffer.slice(0, sep)
-    this.buffer = this.buffer.slice(sep + sepLen)
-
-    return this.parseFrame(raw)
-  }
-
   private parseFrame(raw: string): SseFrame | null {
-    const lines = raw.split('\n')
+    const lines = raw.split(/\r?\n/)
     const dataLines: string[] = []
     let event: string | undefined
 

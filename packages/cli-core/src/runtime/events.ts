@@ -16,6 +16,8 @@ export interface ToolCall {
    * providers leave this unset.
    */
   providerSignature?: string
+  /** Set only on the copy handed to permission checks; see `ToolDefinition.pendingInput`. */
+  pendingInput?: readonly string[]
 }
 
 /**
@@ -44,6 +46,22 @@ export interface ToolEvidence {
   detail?: unknown
 }
 
+/**
+ * One ordered effect produced by a nested tool or model operation. Hosts use
+ * these steps to replay intra-program evidence order (so a read before an edit
+ * cannot satisfy a post-edit obligation, while verification after an edit is
+ * retained).
+ */
+export interface ToolEffectStep {
+  readonly tool?: string
+  readonly isError?: boolean
+  readonly images?: readonly import('./image').ImageContent[]
+  readonly evidence?: readonly ToolEvidence[]
+  readonly artifacts?: readonly ToolArtifact[]
+  /** Explicit mutation signal from the tool itself (e.g. a mutating bash call). */
+  readonly mutatesWorkspace?: boolean
+}
+
 export interface ToolResultPayload {
   id: string
   content: string
@@ -54,6 +72,18 @@ export interface ToolResultPayload {
   images?: import('./image').ImageContent[]
   artifacts?: ToolArtifact[]
   evidence?: ToolEvidence[]
+  /**
+   * True when the tool changed workspace files without exposing a precise
+   * file list (for example a mutating `bash` command). Completion evidence
+   * recorded before this call must not satisfy post-edit verification.
+   */
+  mutatesWorkspace?: boolean
+  /**
+   * Ordered per-operation effects for composite tools (primarily
+   * `rlm_execute`). When present, evidence is folded in sequence instead of
+   * treating the whole result as one batch.
+   */
+  effectSteps?: readonly ToolEffectStep[]
 }
 
 export type DoneReason =

@@ -46,6 +46,7 @@ import type {
   ContextSeed,
 } from '@orchentra/cli-core'
 import {
+  DEFAULT_TOOL_OUTPUT_BUDGET_CHARS,
   UsageTracker,
   collectContextFiles,
   emptyUsage,
@@ -64,10 +65,12 @@ import {
   captureMemoryFromTurn,
   activeProfileMode,
   executionProfilePrompt,
+  agentSystemPrompt,
   profileFor,
   spinePrompt,
   PatternStore,
   embedText,
+  childPermissionDeps,
   createEnforcer,
   createPermissionStore,
   loadPolicy,
@@ -80,6 +83,7 @@ import {
 import type {
   AskUser as ToolAskUser,
   ContextBreakdown,
+  PermissionDeps,
   PermissionStore,
   PolicyHandle,
   PolicyRule,
@@ -167,7 +171,7 @@ export class LiveCli implements SessionControl {
   private readonly sharedState: SharedToolState
   private readonly memoryConfig: MemoryFeatureConfig | null
   private budgetConfig: BudgetFeatureConfig | null
-  private toolOutputBudgetChars = 50_000
+  private toolOutputBudgetChars = DEFAULT_TOOL_OUTPUT_BUDGET_CHARS
   private compactionThreshold = 0.8
   private keepRecentOnCompact = 6
   private readonly hookRunner: HookRunner | null
@@ -190,6 +194,8 @@ export class LiveCli implements SessionControl {
   private readonly policyHandle: PolicyHandle
   private currentAbort: AbortController | null = null
   private readonly enforcer = createEnforcer()
+  /** The current turn's rules and hooks, for reviewer replays that run outside the main runtime. */
+  private childPermissions: PermissionDeps = {}
   private readonly permissionStore: PermissionStore
   private startupNotices: string[] = []
   private goal: SessionGoal | null = null
@@ -815,8 +821,6 @@ export class LiveCli implements SessionControl {
       contextWindowTokens: 200_000,
       compactionThreshold: this.compactionThreshold,
       keepRecentOnCompact: this.keepRecentOnCompact,
-      // ~12k-token safety net on a single tool result; raise if real outputs
-      // routinely exceed it before the model can narrow its query.
       toolOutputBudgetChars: this.toolOutputBudgetChars,
       budget: {
         maxSteps: 50,
@@ -847,12 +851,7 @@ export class LiveCli implements SessionControl {
 
     const systemPrompt: SystemPrompt = buildSystemPrompt({
       staticParts: [
-        'You are Orchentra, a terminal AI coding agent focused on efficient, verifiable software work. ' +
-          'Help with code, tests, pull-request review, GitHub issues/PRs, and local debugging. ' +
-          'When asked about GitHub issues, pull requests, or pasted github.com URLs, ' +
-          'always use github_list_issues, github_get_issue, github_list_pulls, github_get_pull, ' +
-          'or github_search_issues. Prefer these authenticated API tools for github.com; web_fetch ' +
-          'cannot access private repos. Pass repos as "owner/repo" or the full URL; the tools parse both.',
+        agentSystemPrompt(this.executionProfile),
         spinePrompt({ terseMode: this.terseMode, budget: this.getBudgetControls(), taskFocus: 'runtime agent' }),
         // Per-family specialization (M5): empty string for every family until
         // a counter-justified profile ships a fragment.
@@ -895,13 +894,7 @@ export class LiveCli implements SessionControl {
     if (this.session) {
       await this.session.append({ kind: 'user_message', content: input })
     }
-    const deps: ConversationDeps = {
-      provider: this.provider,
-      tools: this.tools,
-      systemPrompt,
-      budget: this.runBudget,
-      sharedState: this.sharedState,
-      askUser,
+    const permissions: PermissionDeps = {
       enforcer: this.enforcer,
       enforcerAskUser: askToolUser,
       enforcerStore: this.permissionStore,
@@ -916,9 +909,19 @@ export class LiveCli implements SessionControl {
         process.stderr.write(`\n${verb} by policy: ${info.rule.tool} ${info.rule.pattern}\n`)
       },
       enforcerToolRequirements: this.tools.requirements?.(),
+      hookRunner: this.hookRunner ?? undefined,
+    }
+    this.childPermissions = childPermissionDeps(permissions)
+    const deps: ConversationDeps = {
+      provider: this.provider,
+      tools: this.tools,
+      systemPrompt,
+      budget: this.runBudget,
+      sharedState: this.sharedState,
+      askUser,
+      ...permissions,
       permissionMode: this.permissionMode,
       signal: this.currentAbort.signal,
-      hookRunner: this.hookRunner ?? undefined,
       spinePrompt: spinePrompt({ terseMode: this.terseMode, budget: this.getBudgetControls(), taskFocus: 'sub-agent' }),
       compactionSummarizer: this.buildCompactionSummarizer(),
       workspaceRoots,
@@ -1098,6 +1101,7 @@ export class LiveCli implements SessionControl {
         contextWindowTokens: 200_000,
         compactionThreshold: this.compactionThreshold,
         keepRecentOnCompact: this.keepRecentOnCompact,
+        toolOutputBudgetChars: this.toolOutputBudgetChars,
         budget: { maxSteps: 10, maxTokens: 50_000, model: this.model },
         sessionId: this.sessionId,
         cwd: this.cwd,
@@ -1116,6 +1120,9 @@ export class LiveCli implements SessionControl {
           dynamicParts: [],
         }),
         sharedState: this.sharedState,
+        // The bash tool's own default; the enforcer only runs with a mode set.
+        permissionMode: 'workspace-write',
+        ...this.childPermissions,
         subagentDepth: 1,
         signal: abort.signal,
       },

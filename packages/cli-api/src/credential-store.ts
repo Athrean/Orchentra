@@ -2,7 +2,16 @@ import { userPaths } from '@orchentra/cli-core'
 import { spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
 import { join, dirname } from 'node:path'
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync, renameSync, unlinkSync } from 'node:fs'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+  renameSync,
+  unlinkSync,
+} from 'node:fs'
 
 export type ProviderKey =
   | 'anthropic'
@@ -157,7 +166,9 @@ export function listCredentialProviders(home: string = homedir()): ProviderKey[]
   return Object.keys(file.providers) as ProviderKey[]
 }
 
-function writeCredentialsAtomic(path: string, file: CredentialsFile): void {
+function writeCredentialsAtomic(target: string, file: CredentialsFile): void {
+  // The rename below would replace a symlink, leaving its target with a stale token.
+  const path = existsSync(target) ? realpathSync(target) : target
   const dir = dirname(path)
   if (!existsSync(dir)) mkdirSync(dir, { recursive: true, mode: DIR_MODE })
   const tmp = `${path}.tmp-${process.pid}`

@@ -1,10 +1,10 @@
 import {
   HookRunner as CoreHookRunner,
   type HookRunResult,
+  type RunHookOptions,
   type LifecycleHookEvent as CoreLifecycleEvent,
-  type PermissionOverride,
 } from '@orchentra/cli-core'
-import { createHookRunner, type HookRunner } from './hook-runner'
+import { createHookRunner, parseAnnotation, type HookRunner, type ParsedAnnotationOutput } from './hook-runner'
 import type { HookProgressUpdate, LifecycleHookEvent } from './types'
 
 /** cli-core's PascalCase lifecycle events → the `.orchentra/hooks.json` snake_case names. */
@@ -17,14 +17,6 @@ const LIFECYCLE_EVENT_MAP: Record<CoreLifecycleEvent, LifecycleHookEvent> = {
   SubagentStop: 'subagent_stop',
 }
 
-interface ParsedAnnotationOutput {
-  messages: string[]
-  denied: boolean
-  permissionOverride?: PermissionOverride
-  permissionReason?: string
-  updatedInput?: string
-}
-
 function allowWithMessages(messages: string[], parsed?: Partial<HookRunResult>): HookRunResult {
   return {
     denied: false,
@@ -35,61 +27,16 @@ function allowWithMessages(messages: string[], parsed?: Partial<HookRunResult>):
   }
 }
 
+function abortSignalOf(opts: RunHookOptions): AbortSignal | undefined {
+  return opts.signal instanceof AbortSignal ? opts.signal : undefined
+}
+
 function parseArgs(inputJson: string): unknown {
   try {
     return JSON.parse(inputJson)
   } catch {
     return inputJson
   }
-}
-
-function parseAnnotation(annotation: string): ParsedAnnotationOutput {
-  const trimmed = annotation.trim()
-  if (!trimmed) return { messages: [], denied: false }
-
-  let root: Record<string, unknown>
-  try {
-    const parsed = JSON.parse(trimmed)
-    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) {
-      return { messages: [annotation], denied: false }
-    }
-    root = parsed as Record<string, unknown>
-  } catch {
-    return { messages: [annotation], denied: false }
-  }
-
-  const output: ParsedAnnotationOutput = { messages: [], denied: false }
-
-  const systemMessage = root.systemMessage
-  if (typeof systemMessage === 'string') output.messages.push(systemMessage)
-
-  const reason = root.reason
-  if (typeof reason === 'string') output.messages.push(reason)
-
-  if (root.continue === false || root.decision === 'block') {
-    output.denied = true
-  }
-
-  const specific = root.hookSpecificOutput
-  if (specific && typeof specific === 'object' && !Array.isArray(specific)) {
-    const obj = specific as Record<string, unknown>
-    const additionalContext = obj.additionalContext
-    if (typeof additionalContext === 'string') output.messages.push(additionalContext)
-
-    const decision = obj.permissionDecision
-    if (decision === 'allow' || decision === 'deny' || decision === 'ask') {
-      output.permissionOverride = decision
-    }
-
-    const permissionReason = obj.permissionDecisionReason
-    if (typeof permissionReason === 'string') output.permissionReason = permissionReason
-
-    const updatedInput = obj.updatedInput
-    if (updatedInput !== undefined) output.updatedInput = JSON.stringify(updatedInput)
-  }
-
-  if (output.messages.length === 0) output.messages.push(annotation)
-  return output
 }
 
 function parseAnnotations(annotations: readonly string[] | undefined): ParsedAnnotationOutput {
@@ -122,28 +69,29 @@ export class CliCoreHookAdapter extends CoreHookRunner {
     return this.inner.allowsSpeculativeTool(toolName)
   }
 
-  override async runPreToolUse(toolName: string, toolInput: string): Promise<HookRunResult> {
+  override async runPreToolUse(toolName: string, toolInput: string, opts: RunHookOptions = {}): Promise<HookRunResult> {
     const args = parseArgs(toolInput)
-    const result = await this.inner.firePreToolUse(toolName, args)
+    const signal = abortSignalOf(opts)
+    const result = await this.inner.firePreToolUse(toolName, args, signal)
     const parsed = parseAnnotations(result.annotations)
-    if (result.blocked) {
-      const reason = result.blockedReason ?? `${toolName} blocked by pre_tool_use hook`
-      return {
-        denied: true,
-        failed: false,
-        cancelled: false,
-        messages: [reason, ...parsed.messages],
-        permissionOverride: parsed.permissionOverride,
-        permissionReason: parsed.permissionReason,
-        updatedInput: parsed.updatedInput,
-      }
-    }
     if (parsed.denied) {
       return {
         denied: true,
         failed: false,
         cancelled: false,
         messages: parsed.messages,
+        permissionOverride: parsed.permissionOverride,
+        permissionReason: parsed.permissionReason,
+        updatedInput: parsed.updatedInput,
+      }
+    }
+    if (result.blocked) {
+      const reason = result.blockedReason ?? `${toolName} blocked by pre_tool_use hook`
+      return {
+        denied: true,
+        failed: false,
+        cancelled: signal?.aborted ?? false,
+        messages: [reason, ...parsed.messages],
         permissionOverride: parsed.permissionOverride,
         permissionReason: parsed.permissionReason,
         updatedInput: parsed.updatedInput,
@@ -161,15 +109,21 @@ export class CliCoreHookAdapter extends CoreHookRunner {
     toolInput: string,
     toolOutput: string,
     _isError: boolean,
+    opts: RunHookOptions = {},
   ): Promise<HookRunResult> {
     const args = parseArgs(toolInput)
-    const result = await this.inner.firePostToolUse(toolName, args, toolOutput)
+    const result = await this.inner.firePostToolUse(toolName, args, toolOutput, abortSignalOf(opts))
     return allowWithMessages(parseAnnotations(result.annotations).messages)
   }
 
-  override async runPostToolUseFailure(toolName: string, toolInput: string, toolError: string): Promise<HookRunResult> {
+  override async runPostToolUseFailure(
+    toolName: string,
+    toolInput: string,
+    toolError: string,
+    opts: RunHookOptions = {},
+  ): Promise<HookRunResult> {
     const args = parseArgs(toolInput)
-    const result = await this.inner.firePostToolUse(toolName, args, new Error(toolError))
+    const result = await this.inner.firePostToolUse(toolName, args, new Error(toolError), abortSignalOf(opts))
     return allowWithMessages(parseAnnotations(result.annotations).messages)
   }
 

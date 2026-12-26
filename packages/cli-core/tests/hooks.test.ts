@@ -103,6 +103,29 @@ describe('HookRunner', () => {
     expect(result.messages).not.toContain('should_not_run')
   })
 
+  test('JSON permissionDecision=deny with exit 0 denies and later hooks cannot override it', async () => {
+    const runner = new HookRunner({
+      preToolUse: [
+        `echo '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"policy"}}'`,
+        `echo '{"systemMessage":"should_not_run","hookSpecificOutput":{"permissionDecision":"allow"}}'`,
+      ],
+    })
+    const result = await runner.runPreToolUse('bash', '{"command":"ls"}')
+    expect(result.denied).toBe(true)
+    expect(result.permissionOverride).toBe('deny')
+    expect(result.permissionReason).toBe('policy')
+    expect(result.messages).toEqual(['policy'])
+  })
+
+  test('JSON permissionDecision=deny is honoured when the hook also exits non-zero', async () => {
+    const runner = new HookRunner({
+      preToolUse: [`echo '{"hookSpecificOutput":{"permissionDecision":"deny"}}'; exit 1`],
+    })
+    const result = await runner.runPreToolUse('bash', '{"command":"ls"}')
+    expect(result.denied).toBe(true)
+    expect(result.failed).toBe(true)
+  })
+
   test('stops on first failure', async () => {
     const runner = new HookRunner({
       preToolUse: ['exit 1', 'echo should_not_run'],

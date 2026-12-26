@@ -1,5 +1,5 @@
 import { join, resolve, dirname, basename, extname, relative } from 'node:path'
-import { existsSync, lstatSync, realpathSync, renameSync, unlinkSync } from 'node:fs'
+import { chmodSync, existsSync, lstatSync, readdirSync, realpathSync, renameSync, statSync, unlinkSync } from 'node:fs'
 import { createHash, randomBytes } from 'node:crypto'
 
 const MAX_READ_SIZE = 10 * 1024 * 1024
@@ -91,12 +91,21 @@ export function contentHash(content: string): string {
  * Write via a temp file in the same directory + rename, so a crash mid-write
  * never leaves a half-written target. rename(2) is atomic within a filesystem;
  * same-directory keeps the temp on the same mount.
+ *
+ * Symlinks are written through and an existing file keeps its mode. A dangling
+ * link is replaced instead: its target was never boundary-checked.
  */
 async function atomicWrite(absolutePath: string, content: string): Promise<void> {
-  const tmp = join(dirname(absolutePath), `.${basename(absolutePath)}.tmp-${randomBytes(6).toString('hex')}`)
+  const target = realpathOrResolve(absolutePath)
+  const existing = statSync(target, { throwIfNoEntry: false })
+  const mode = existing && existing.mode & 0o7777
+  const tmp = join(dirname(target), `.${basename(target)}.tmp-${randomBytes(6).toString('hex')}`)
   try {
-    await Bun.write(tmp, content)
-    renameSync(tmp, absolutePath)
+    // Create with the mode so a private file is never briefly readable, then
+    // chmod because creation is subject to the umask.
+    await Bun.write(tmp, content, { mode })
+    if (mode !== undefined) chmodSync(tmp, mode)
+    renameSync(tmp, target)
   } catch (err) {
     try {
       unlinkSync(tmp)
@@ -200,24 +209,90 @@ function validateGlobPatternBoundary(pattern: string, basePath: string, workspac
   validateWorkspaceBoundary(candidate, workspaceRoot)
 }
 
-function makePatch(original: string, updated: string): StructuredPatchHunk[] {
-  const lines: string[] = []
-  for (const line of original.split('\n')) {
-    lines.push(`-${line}`)
+const PATCH_CONTEXT = 3
+const MAX_DIFF_EDITS = 1000
+
+/**
+ * Index pairs of the lines both versions keep, by Myers' greedy diff.
+ * Past MAX_DIFF_EDITS changed lines it keeps none, so the caller sees
+ * one whole replacement; use a divide-and-conquer diff if that gets too coarse.
+ */
+function keptLines(a: string[], b: string[]): [number, number][] {
+  const max = Math.min(a.length + b.length, MAX_DIFF_EDITS)
+  // reach[mid + k] is the furthest index into `a` on diagonal k = x - y.
+  const mid = max + 1
+  const reach = new Int32Array(2 * max + 3)
+  const history: Int32Array[] = []
+  const previousDiagonal = (from: Int32Array, d: number, k: number): number =>
+    k === -d || (k !== d && from[mid + k - 1]! < from[mid + k + 1]!) ? k + 1 : k - 1
+
+  for (let d = 0; d <= max; d++) {
+    history.push(reach.slice())
+    for (let k = -d; k <= d; k += 2) {
+      const from = previousDiagonal(reach, d, k)
+      let x = reach[mid + from]! + (from < k ? 1 : 0)
+      while (x < a.length && x - k < b.length && a[x] === b[x - k]) x++
+      reach[mid + k] = x
+      if (x < a.length || x - k < b.length) continue
+
+      const kept: [number, number][] = []
+      for (let step = d, diagonal = k; step >= 0; step--) {
+        const before = previousDiagonal(history[step]!, step, diagonal)
+        const start = Math.max(0, history[step]![mid + before]! + (before < diagonal ? 1 : 0))
+        while (x > start) kept.push([--x, x - diagonal])
+        x = history[step]![mid + before]!
+        diagonal = before
+      }
+      return kept.reverse()
+    }
   }
-  for (const line of updated.split('\n')) {
-    lines.push(`+${line}`)
+  return []
+}
+
+function makePatch(original: string, updated: string): StructuredPatchHunk[] {
+  const a = original.split('\n')
+  const b = updated.split('\n')
+  // Shared ends are skipped up front so only the edited region is searched.
+  const shortest = Math.min(a.length, b.length)
+  let head = 0
+  while (head < shortest && a[head] === b[head]) head++
+  let tail = 0
+  while (tail < shortest - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++
+
+  const first = Math.max(0, head - PATCH_CONTEXT)
+  const last = Math.max(0, tail - PATCH_CONTEXT)
+  const oldLines = a.slice(first, a.length - last)
+  const newLines = b.slice(first, b.length - last)
+
+  const lines: string[] = []
+  let x = 0
+  let y = 0
+  for (const [keptX, keptY] of [...keptLines(oldLines, newLines), [oldLines.length, newLines.length]]) {
+    while (x < keptX!) lines.push(`-${oldLines[x++]}`)
+    while (y < keptY!) lines.push(`+${newLines[y++]}`)
+    if (x < oldLines.length) {
+      lines.push(` ${oldLines[x++]}`)
+      y++
+    }
   }
 
-  return [
-    {
-      oldStart: 1,
-      oldLines: original.split('\n').length,
-      newStart: 1,
-      newLines: updated.split('\n').length,
-      lines,
-    },
-  ]
+  const hunks: StructuredPatchHunk[] = []
+  let hunk: StructuredPatchHunk | null = null
+  let oldStart = first + 1
+  let newStart = first + 1
+  lines.forEach((line, i) => {
+    const nearby = lines.slice(Math.max(0, i - PATCH_CONTEXT), i + PATCH_CONTEXT + 1)
+    if (nearby.every((other) => other.startsWith(' '))) hunk = null
+    else {
+      if (!hunk) hunks.push((hunk = { oldStart, oldLines: 0, newStart, newLines: 0, lines: [] }))
+      hunk.lines.push(line)
+      if (!line.startsWith('+')) hunk.oldLines++
+      if (!line.startsWith('-')) hunk.newLines++
+    }
+    if (!line.startsWith('+')) oldStart++
+    if (!line.startsWith('-')) newStart++
+  })
+  return hunks
 }
 
 export async function readFile(filePath: string, offset?: number, limit?: number): Promise<ReadFileOutput> {
@@ -279,6 +354,72 @@ export async function writeFile(filePath: string, content: string): Promise<Writ
   }
 }
 
+function lineSimilarity(expected: string, candidate: string): number {
+  if (expected === candidate) return 1
+  if (!expected || !candidate) return 0
+  if (candidate.includes(expected)) return 0.9
+
+  const sharedLength = Math.min(expected.length, candidate.length)
+  let prefix = 0
+  while (prefix < sharedLength && expected[prefix] === candidate[prefix]) prefix++
+  let suffix = 0
+  while (
+    suffix < sharedLength - prefix &&
+    expected[expected.length - 1 - suffix] === candidate[candidate.length - 1 - suffix]
+  ) {
+    suffix++
+  }
+  return (prefix + suffix) / Math.max(expected.length, candidate.length)
+}
+
+function closestEditLine(content: string, oldString: string): string {
+  const normalizeWhitespace = (line: string): string => line.trim().replace(/\s+/g, ' ')
+  const lines = content.split('\n')
+  const candidates = lines.map(normalizeWhitespace)
+  const context = oldString.trim().split('\n', 4).map(normalizeWhitespace)
+  let bestIndex = 0
+  let bestScore = -1
+  for (let index = 0; index < lines.length; index++) {
+    let score = 0
+    const width = Math.min(context.length, lines.length - index)
+    for (let offset = 0; offset < width; offset++) {
+      score += lineSimilarity(context[offset]!, candidates[index + offset]!)
+    }
+    if (score > bestScore) {
+      bestIndex = index
+      bestScore = score
+    }
+  }
+
+  const line = lines[bestIndex]!.trim()
+  const snippet = line.length > 120 ? `${line.slice(0, 119)}…` : line || '(empty line)'
+  return `line ${bestIndex + 1}: ${snippet}`
+}
+
+function originalEditParts(original: string, parts: string[], matchLength: number): string[] {
+  // Map LF-normalized offsets back to the source, retaining untouched EOLs in mixed files.
+  const crlf = /\r\n/g
+  let nextCr = crlf.exec(original)
+  if (nextCr === null) return parts
+  let skipped = 0
+  const originalOffset = (offset: number): number => {
+    while (nextCr !== null && nextCr.index < offset + skipped) {
+      skipped++
+      nextCr = crlf.exec(original)
+    }
+    return offset + skipped
+  }
+
+  let offset = 0
+  return parts.map((part) => {
+    const start = originalOffset(offset)
+    offset += part.length
+    const end = originalOffset(offset)
+    offset += matchLength
+    return original.slice(start, end)
+  })
+}
+
 export async function editFile(
   filePath: string,
   oldString: string,
@@ -287,8 +428,10 @@ export async function editFile(
   expectedHash?: string,
 ): Promise<EditFileOutput> {
   const absolutePath = normalizePath(filePath)
+  const oldText = oldString.replace(/\r\n/g, '\n')
+  const newText = newString.replace(/\r\n/g, '\n')
 
-  if (oldString === newString) {
+  if (oldText === newText) {
     throw new Error('old_string and new_string must differ')
   }
 
@@ -298,9 +441,11 @@ export async function editFile(
     throw new Error(`stale read: ${absolutePath} changed since it was last read — re-read the file and retry the edit`)
   }
 
-  const occurrences = originalFile.split(oldString).length - 1
-  if (occurrences === 0) {
-    throw new Error('old_string not found in file')
+  const normalizedFile = originalFile.replace(/\r\n/g, '\n')
+  const parts = normalizedFile.split(oldText)
+  const occurrences = parts.length - 1
+  if (occurrences < 1) {
+    throw new Error(`old_string not found in file; closest match at ${closestEditLine(normalizedFile, oldText)}`)
   }
   if (occurrences > 1 && !replaceAll) {
     throw new Error(
@@ -308,9 +453,12 @@ export async function editFile(
     )
   }
 
-  const updated = replaceAll
-    ? originalFile.split(oldString).join(newString)
-    : originalFile.replace(oldString, newString)
+  const eol = /\r?\n/.exec(originalFile)?.[0]
+  const replacement = eol ? newText.replace(/\n/g, eol) : newString
+  const updated =
+    !oldText && !replaceAll
+      ? replacement + originalFile
+      : originalEditParts(originalFile, parts, oldText.length).join(replacement)
 
   await atomicWrite(absolutePath, updated)
 
@@ -344,11 +492,11 @@ interface ParsedHunk {
   newLines: string[]
 }
 
-const HUNK_HEADER = /^@@ -(\d+)(?:,\d+)? \+\d+(?:,\d+)? @@/
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+\d+(?:,(\d+))? @@/
 
 /**
  * Parse and apply a unified diff to `original`. File headers (---/+++) are
- * tolerated and ignored; hunks locate by exact line match at the declared
+ * ignored, but a patch that spans two files is rejected; hunks locate by exact line match at the declared
  * position first, then by unique whole-file search (line-drift tolerant,
  * never fuzzy on content). Ambiguous or missing hunks throw — a wrong guess
  * writes a wrong file.
@@ -368,21 +516,50 @@ export function applyUnifiedPatch(original: string, patch: string): { updated: s
   return { updated: lines.join('\n'), hunksApplied: hunks.length }
 }
 
+const MULTI_FILE_PATCH = 'patch touches more than one file — call apply_patch once per file, with only its own hunks'
+
 function parseUnifiedPatch(patch: string): ParsedHunk[] {
   const hunks: ParsedHunk[] = []
   let current: ParsedHunk | null = null
-  for (const raw of patch.split('\n')) {
+  let declaredOld = 0
+  let declaredNew = 0
+  let file: string | undefined
+  // The final newline ends the last line; it is not an empty context line.
+  const lines = patch.replace(/\n$/, '').split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    const raw = lines[i]!
     const header = HUNK_HEADER.exec(raw)
     if (header) {
       current = { oldStart: Number(header[1]), oldLines: [], newLines: [] }
+      declaredOld = Number(header[2] ?? 1)
+      declaredNew = Number(header[3] ?? 1)
       hunks.push(current)
       continue
+    }
+    if (raw.startsWith('--- ') && lines[i + 1]?.startsWith('+++ ')) {
+      const name = `${raw}\n${lines[i + 1]}`.replace(/\t.*/g, '')
+      if (!current) file = name
+      else if (HUNK_HEADER.test(lines[i + 2] ?? '')) {
+        // A deleted "-- x" and an added "++ y" look the same as a file header.
+        // They are content only when they are the last two lines the hunk declared.
+        const completesHunk = current.oldLines.length === declaredOld - 1 && current.newLines.length === declaredNew - 1
+        if (!completesHunk) {
+          if (name !== file) throw new Error(MULTI_FILE_PATCH)
+          if (lines[i - 1] === '') {
+            current.oldLines.pop()
+            current.newLines.pop()
+          }
+          i++
+          continue
+        }
+      }
     }
     if (!current) {
       // Preamble: ---/+++/diff/index headers or blank lines before the first hunk.
       if (raw === '' || /^(---|\+\+\+|diff |index )/.test(raw)) continue
       throw new Error(`unexpected line before first hunk header: ${JSON.stringify(raw)}`)
     }
+    if (raw.startsWith('diff ')) throw new Error(MULTI_FILE_PATCH)
     if (raw.startsWith('\\')) continue // "\ No newline at end of file"
     if (raw.startsWith('-')) current.oldLines.push(raw.slice(1))
     else if (raw.startsWith('+')) current.newLines.push(raw.slice(1))
@@ -503,60 +680,66 @@ export async function globSearch(pattern: string, basePath?: string): Promise<Gl
   }
 }
 
+/**
+ * Regular files under `dir`, recursively. Skips dotfiles (so `.git`) and
+ * `node_modules`. Symlinks are neither files nor directories to `Dirent`, so
+ * the walk cannot loop or leave the workspace. Unreadable folders are skipped.
+ */
+function walkFiles(dir: string, files: string[] = []): string[] {
+  let entries
+  try {
+    entries = readdirSync(dir, { withFileTypes: true })
+  } catch {
+    return files
+  }
+  for (const entry of entries) {
+    if (entry.name.startsWith('.') || entry.name === 'node_modules') continue
+    const fullPath = join(dir, entry.name)
+    if (entry.isDirectory()) walkFiles(fullPath, files)
+    else if (entry.isFile()) files.push(fullPath)
+  }
+  return files
+}
+
 export async function grepSearch(input: GrepSearchInput): Promise<GrepSearchOutput> {
   const basePath = input.path ? normalizePath(input.path) : process.cwd()
+  const outputMode = input.outputMode ?? 'files_with_matches'
 
   const flags: string[] = []
   if (input.caseInsensitive) flags.push('i')
-  if (input.multiline) flags.push('m')
+  // Count mode scans the whole file at once: matchAll needs 'g', and 'm' keeps
+  // ^/$ anchored per line like the line-by-line modes.
+  if (input.multiline || outputMode === 'count') flags.push('m')
+  if (outputMode === 'count') flags.push('g')
 
   const regex = new RegExp(input.pattern, flags.join(''))
 
-  const outputMode = input.outputMode ?? 'files_with_matches'
   const context = input.context ?? 0
 
   const filenames: string[] = []
   const contentLines: string[] = []
   let totalMatches = 0
 
-  const glob = input.glob ? new Bun.Glob(input.glob) : null
+  // Negation is applied after combining the candidate paths: asked of a negated glob, any one non-matching
+  // path (such as the empty relative path of a single file) would admit an excluded file.
+  const bangs = input.glob?.match(/^!*/)?.[0].length ?? 0
+  const glob = input.glob ? new Bun.Glob(input.glob.slice(bangs)) : null
+  const negated = bangs % 2 === 1
   const typeExt = input.fileType ? `.${input.fileType}` : null
-
-  async function walkDir(dir: string): Promise<string[]> {
-    const files: string[] = []
-    const entries = await Bun.file(dir)
-      .stat()
-      .catch(() => null)
-    if (!entries) return files
-
-    const dirEntries = Array.from(new Bun.Glob('*').scanSync({ cwd: dir, dot: false }))
-    for (const entry of dirEntries) {
-      const fullPath = join(dir, entry)
-      const stat = await Bun.file(fullPath)
-        .stat()
-        .catch(() => null)
-      if (!stat) continue
-      if (stat.isDirectory()) {
-        files.push(...(await walkDir(fullPath)))
-      } else {
-        files.push(fullPath)
-      }
-    }
-    return files
-  }
 
   const baseStat = await Bun.file(basePath)
     .stat()
     .catch(() => null)
   let allFiles: string[]
   if (baseStat?.isDirectory()) {
-    allFiles = await walkDir(basePath)
+    allFiles = walkFiles(basePath)
   } else {
     allFiles = [basePath]
   }
 
   for (const filePath of allFiles) {
-    if (glob && !glob.match(filePath) && !glob.match(basename(filePath))) continue
+    if (glob && [filePath, basename(filePath), relative(basePath, filePath)].some((p) => glob.match(p)) === negated)
+      continue
     if (typeExt && extname(filePath) !== typeExt) continue
 
     const fileContents = await Bun.file(filePath)

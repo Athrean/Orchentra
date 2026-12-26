@@ -9,6 +9,7 @@ import { fileReadTool } from '../src/tools/file-read-tool'
 import { globTool } from '../src/tools/glob-tool'
 import { grepTool } from '../src/tools/grep-tool'
 import { bashTool } from '../src/tools/bash-tool'
+import { commandMutatesWorkspace } from '../src/bash-validation'
 
 // Every tool result now carries structured data/artifacts/evidence alongside
 // the model-facing content string, so traces and completion gates can check
@@ -95,5 +96,105 @@ describe('typed tool results', () => {
     const fail = await bashTool.execute({ command: 'exit 3' }, { ...ctx(cwd), permissionMode: 'danger-full-access' })
     expect(fail.isError).toBe(true)
     expect(fail.evidence?.[0]).toMatchObject({ kind: 'exit-status', summary: 'exit code 3' })
+  })
+
+  test('bash: marks workspace-mutating commands without marking verifiers', async () => {
+    const cwd = tempWorkspace()
+    const mutating = await bashTool.execute(
+      { command: 'echo hello > out.txt' },
+      { ...ctx(cwd), permissionMode: 'danger-full-access' },
+    )
+    expect(mutating.isError).toBe(false)
+    expect(mutating.mutatesWorkspace).toBe(true)
+
+    const chained = await bashTool.execute(
+      { command: 'echo x > y.txt && rm y.txt' },
+      { ...ctx(cwd), permissionMode: 'danger-full-access' },
+    )
+    expect(chained.mutatesWorkspace).toBe(true)
+
+    for (const command of ['true', 'cat out.txt']) {
+      const readOnly = await bashTool.execute({ command }, { ...ctx(cwd), permissionMode: 'danger-full-access' })
+      expect(readOnly.mutatesWorkspace).toBeUndefined()
+    }
+    for (const command of ['bun test 2>/dev/null', 'npm test', 'pytest -q', 'git status', 'git diff']) {
+      expect(commandMutatesWorkspace(command)).toBe(false)
+    }
+    for (const command of [
+      'rm out.txt',
+      'sed -i s/a/b/ out.txt',
+      'echo value>out.txt',
+      'git checkout -- out.txt',
+      'git stash',
+      'npm install',
+    ]) {
+      expect(commandMutatesWorkspace(command)).toBe(true)
+    }
+  })
+
+  test('bash: detects mutating commands through paths, wrappers, shells, and formatters', () => {
+    for (const command of [
+      "sh -c 'touch out.txt && echo done'",
+      'bash -c "echo hi > out.txt"',
+      '/bin/cp a b',
+      'env touch out.txt',
+      'env FOO=1 /bin/cp a b',
+      'sudo /bin/cp a b',
+      'prettier --write app.ts',
+      'npx prettier --write app.ts',
+    ]) {
+      expect(commandMutatesWorkspace(command)).toBe(true)
+    }
+    for (const command of ["sh -c 'cat out.txt'", '/bin/cat out.txt', 'env cat out.txt', 'prettier --check app.ts']) {
+      expect(commandMutatesWorkspace(command)).toBe(false)
+    }
+  })
+
+  test('bash: env -S, command, and linter --fix flags are mutating', () => {
+    for (const command of [
+      "env -S 'touch out.txt'",
+      "env -S'touch out.txt'",
+      "env -iS 'touch out.txt'",
+      "env -u FOO -S 'touch out.txt'",
+      "env --split-string 'touch out.txt'",
+      "env --split-string='touch out.txt'",
+      "env -S '-i FOO=1 touch' out.txt",
+      'env -S \'sh -c "touch out.txt"\'',
+      'command /bin/cp -v a b',
+      'command -p cp -v a b',
+      'command -- rm -v a',
+      'python -m ruff check --fix .',
+      'python3 -m ruff format .',
+      'ruff check --fix .',
+      'ruff check --fix-only .',
+      'ruff check --add-noqa .',
+      'ruff --config ruff.toml format .',
+      'eslint --fix=true .',
+      'biome check --fix .',
+      'npm run lint:fix',
+      'npm test -- --fix',
+      'yarn lint --fix',
+      'pnpm test --fix',
+    ]) {
+      expect([command, commandMutatesWorkspace(command)]).toEqual([command, true])
+    }
+    for (const command of [
+      "env -S 'cat out.txt'",
+      "env --split-string='FOO=1 cat' out.txt",
+      'command -v cp',
+      'command -pv cp',
+      'command cat -v out.txt',
+      'python -m ruff check .',
+      'python -m ruff format --check .',
+      'python -m pytest -q',
+      'ruff check .',
+      'eslint --fix-dry-run .',
+      'biome check .',
+      'npm run lint',
+      'npm test -w packages/app',
+      'yarn lint',
+    ]) {
+      expect([command, commandMutatesWorkspace(command)]).toEqual([command, false])
+    }
   })
 })

@@ -187,6 +187,33 @@ describe('ModelJobManager', () => {
     await validates.close()
   })
 
+  test('preserves mutation flags and ordered effects on job results', async () => {
+    const manager = new ModelJobManager({
+      model: 'test-model',
+      depth: 0,
+      idGen: () => 'mutation',
+      run: async () =>
+        outcome({
+          mutatesWorkspace: true,
+          effects: [
+            {
+              mutatesWorkspace: true,
+              evidence: [{ kind: 'exit-status', summary: 'exit code 0' }],
+            },
+            {
+              evidence: [{ kind: 'child-proof', summary: 'verified after mutation' }],
+            },
+          ],
+        }),
+      storeResult: async () => undefined,
+    })
+    const result = await manager.query('recursive', 'mutate then verify')
+    expect(result.mutatesWorkspace).toBe(true)
+    expect(result.effects).toHaveLength(2)
+    expect(result.effects?.[0]?.mutatesWorkspace).toBe(true)
+    await manager.close()
+  })
+
   test('closing a run cancels and settles every unfinished job', async () => {
     const manager = new ModelJobManager({
       model: 'test-model',

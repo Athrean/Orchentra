@@ -4,6 +4,7 @@ import { permissionModeRank, type PermissionMode } from '../runtime/permissions'
 import { detectDestructive } from './destructive'
 import { isBashReadOnly } from './bash-read-only'
 import type { PolicyRule, PolicyVerdict } from './policy'
+import { shellLines } from './shell-input'
 import type { PermissionStore } from './store'
 
 export type PromptChoice = 'allow-once' | 'allow-pattern' | 'deny' | 'cancel'
@@ -32,7 +33,8 @@ export interface EnforcerContext {
   /**
    * Optional declarative-policy hook. Called with the tool call; returns the
    * verdict from the policy engine. When present, consulted between the
-   * destructive-pattern check and the in-memory store.
+   * destructive-pattern check and the in-memory store. Its denials also
+   * outrank a hook "ask", so approving that prompt cannot permit them.
    */
   readonly policy?: (toolCall: ToolCall) => PolicyVerdict
   /**
@@ -94,19 +96,17 @@ const WRITE_TOOLS = new Set(['write', 'write_file', 'edit', 'edit_file', 'notebo
 export function createEnforcer(): Enforcer {
   return {
     async enforce(toolCall, ctx) {
-      if (toolCall.name.toLowerCase() === 'bash') {
-        const cmd = extractBashCommand(toolCall.input)
-        if (cmd) {
-          const destructive = detectDestructive(cmd)
-          if (destructive) {
-            const reason = `destructive pattern: ${destructive.name}`
-            await ctx.notifyDeny?.({
-              toolName: toolCall.name,
-              inputJson: JSON.stringify(toolCall.input),
-              reason,
-            })
-            return { kind: 'deny', reason }
-          }
+      const shell = shellLines(toolCall)
+      for (const cmd of shell ?? []) {
+        const destructive = detectDestructive(cmd)
+        if (destructive) {
+          const reason = `destructive pattern: ${destructive.name}`
+          await ctx.notifyDeny?.({
+            toolName: toolCall.name,
+            inputJson: JSON.stringify(toolCall.input),
+            reason,
+          })
+          return { kind: 'deny', reason }
         }
       }
 
@@ -121,16 +121,19 @@ export function createEnforcer(): Enforcer {
       if (hook?.decision === 'deny') {
         return { kind: 'deny', reason: hook.reason ?? `denied by pre-tool hook for ${toolCall.name}` }
       }
+
+      // Policy denies come before the hook prompt: approving it must not permit
+      // what a rule forbids.
+      const v = ctx.policy?.(toolCall)
+      if (v?.kind === 'deny') {
+        await ctx.notifyPolicy?.({ kind: 'deny', rule: v.rule })
+        return { kind: 'deny', reason: `policy deny: ${v.rule.pattern}` }
+      }
       if (hook?.decision === 'ask') {
         return promptUser(toolCall, ctx, { reason: hook.reason })
       }
 
-      if (ctx.policy) {
-        const v = ctx.policy(toolCall)
-        if (v.kind === 'deny') {
-          await ctx.notifyPolicy?.({ kind: 'deny', rule: v.rule })
-          return { kind: 'deny', reason: `policy deny: ${v.rule.pattern}` }
-        }
+      if (v) {
         if (v.kind === 'ask') {
           await ctx.notifyPolicy?.({ kind: 'ask', rule: v.rule })
           return promptUser(toolCall, ctx, { reason: `matches ask rule '${v.rule.pattern}'` })
@@ -150,6 +153,12 @@ export function createEnforcer(): Enforcer {
         return { kind: 'allow' }
       }
 
+      // As in `evaluate`: bash denials bind pty, bash allowances do not.
+      const bashDenied =
+        toolName === 'pty' && shell?.some((command) => ctx.store?.decide('bash', { command }) === 'deny')
+      const stored = bashDenied ? 'deny' : ctx.store?.decide(toolCall.name, toolCall.input)
+      if (stored === 'deny') return { kind: 'deny', reason: 'denied by stored rule' }
+
       if (isReadAllowed(ctx, toolCall)) return { kind: 'allow' }
 
       if (modeGrants(ctx, toolCall)) return { kind: 'allow' }
@@ -159,14 +168,7 @@ export function createEnforcer(): Enforcer {
         if (cmd && isBashReadOnly(cmd)) return { kind: 'allow' }
       }
 
-      if (ctx.store) {
-        const verdict = ctx.store.decide(toolCall.name, toolCall.input)
-        if (verdict === 'deny') return { kind: 'deny', reason: 'denied by stored rule' }
-        if (verdict === 'allow' && !needsEscalation(ctx, toolCall)) return { kind: 'allow' }
-        if (verdict === 'allow' && needsEscalation(ctx, toolCall)) {
-          return promptUser(toolCall, ctx, escalationReason(ctx, toolCall))
-        }
-      }
+      if (stored === 'allow' && !needsEscalation(ctx, toolCall)) return { kind: 'allow' }
 
       if (needsEscalation(ctx, toolCall)) {
         return promptUser(toolCall, ctx, escalationReason(ctx, toolCall))
@@ -216,8 +218,8 @@ function checkFileWrite(ctx: EnforcerContext, toolCall: ToolCall): Decision | nu
  * `danger-full-access` is documented to and `workspace-write` is named for.
  * Everything that must outrank a mode grant has already run by the time this
  * is consulted: destructive bash patterns, the read-only and outside-workspace
- * write denials, hook deny/ask, and policy deny/ask. A per-tool requirement
- * above the active mode still forces the escalation prompt.
+ * write denials, hook deny/ask, policy deny/ask, and stored denials. A per-tool
+ * requirement above the active mode still forces the escalation prompt.
  *
  * `workspace-write` grants file writes because `checkFileWrite` has already
  * confined them to the workspace root. It deliberately does not grant
