@@ -1,0 +1,246 @@
+scripts/tbench-smoke.ts
+  s_9b7cac1090ea62::t_e1249176a5a581 2,4,7-12,26,31-33,52,55-59,71-80
+  s_423948027ace75::t_aa326bf8dbbe0a 3,13-14,20-23,25,34-42,60-65,68-70
+  s_10c81b47b2d8e0::t_c34cacc9a26f70 28
+  s_171911cc70f069::t_8e3bff526d8d56 1,5-6,15-19,24,27,29-30,43-51,53-54,66-67
+packages/cli-tools/src/tools/pty-session.ts
+  s_db7e998a8fd9d6::t_a7210b1b5d22e5 33
+  s_79915d5ab8ab86::t_5696a4e5cddd4c 2-8,66-71,140,148,244-247
+  s_7de413a5dea6e3::t_be36d355cda010 1,23-24,30-32,34-35,37,43-45,52-55,83-85,128,135-138,149-151,182-187,191-192,194,200-209,231-243,248-298,320
+  s_8bfa4af53ce41a::t_b65e737225ae85 9-22,25-29,36,38-42,46-51,56-65,72-82,86-127,129-134,139,141-147,152-181,188-190,193,195-199,210-230,299-319,321-339
+apps/cli/src/main.ts
+  s_742d1368b67a0e::t_597585e36c2911 45-56,59,63,66
+  s_0db9d9f94b1306::t_5439c7bba30137 107,117
+packages/cli-tools/src/tools/pty-tool.ts
+  s_7de413a5dea6e3::t_c7457a3d68021f 30,81-85
+  s_171911cc70f069::t_4c87a444387105 89-91,105-106,108-110
+  s_79915d5ab8ab86::t_da06d73c7d10c0 1-7,49,94-96,98-101
+  s_8bfa4af53ce41a::t_5a6cb40384a77f 9-29,31-48,50-80,86-88,92-93,102-104,111,114-135
+  s_db7e998a8fd9d6::t_0f1f0809baaa30 8,97,107,112-113
+apps/cli/src/one-shot.ts
+  s_171911cc70f069::t_ced6bba756c944 1,13-18,21-23
+apps/cli/tests/one-shot-exit.test.ts
+  s_171911cc70f069::t_5464d094691371 134-146
+packages/cli-tools/tests/lean-tool-profile.test.ts
+  s_0db9d9f94b1306::t_a2693f631f4ed9 1-25,35-36,46-59,71-91
+  s_742d1368b67a0e::t_148ed8fb5c1d5d 60-70
+  s_b70f02bda11f27::t_49ed08e3ffb001 26-34,37-45
+  s_b93f94cc93cabe::t_f16d9a14e0c4a5 92-93
+packages/cli-tools/src/index.ts
+  s_8bfa4af53ce41a::t_fe165201f6e187 54-55
+  h_0e3d6b6eb02b89 22
+  s_0db9d9f94b1306::t_4b86af3ac605eb 60
+packages/cli-tools/tests/pty-tool.test.ts
+  s_7de413a5dea6e3::t_eb36a776d9d07f 109-121,171-261
+  s_db7e998a8fd9d6::t_1122976f26dbb3 54-63
+  s_79915d5ab8ab86::t_af851273d17d44 5-16,278-368
+  s_8bfa4af53ce41a::t_03ac7cbf69fd46 1,3-4,17-53,95-108,122-170,262-277
+  s_171911cc70f069::t_6234f282482ef8 2,64-94
+packages/cli-core/src/evals/index.ts
+  s_a50f33840721b3::t_d1506a8bcba4b8 11
+README.md
+  s_171911cc70f069::t_5e0ab9983f7059 128
+packages/cli-tools/tests/tool-registry.test.ts
+  s_79915d5ab8ab86::t_353b1aec7e43d4 273-276
+apps/cli/tests/execution-profile-wire.test.ts
+  s_742d1368b67a0e::t_e381d9be286a96 2,6,8,34-36,38-40,42,45-52,55-60,71,73-87
+  s_0db9d9f94b1306::t_ac32e1d0784769 1,3-5,21-25,27-33,41,43-44,53-54,72
+  s_b70f02bda11f27::t_aa22cbe83afe9e 7
+  s_10c81b47b2d8e0::t_c579c2b67007a1 9-13,15-20,26,63-65
+  s_171911cc70f069::t_004763e68934b4 14,37,61-62,66-70
+packages/cli-tools/src/profile-tools.ts
+  s_b70f02bda11f27::t_08fe54d4a8e11b 10,17-23
+  s_0db9d9f94b1306::t_61d997cb644d6a 1,5-9,12-16
+  s_b93f94cc93cabe::t_985761cff2638e 11,24-25
+packages/cli-api/src/openai/codex-backend.ts
+  s_171911cc70f069::t_5981c068f56c88 39-40,55,58,62,91
+  s_5b4a489b7b4487::t_6363858d529fd1 187,209-210,289,317,321-322,324-331
+packages/cli-api/tests/codex-backend.test.ts
+  s_5b4a489b7b4487::t_106b39c3d4e14d 5,202-236
+  s_171911cc70f069::t_9d230f9eeb9e59 108-126
+  s_b116bb855c8600::t_9a24a86e14b001 175,181-201
+  s_b93f94cc93cabe::t_1cfbea2ba169d8 237
+apps/cli/src/live-cli-factory.ts
+  s_79915d5ab8ab86::t_891e0486c01ba9 23
+  s_0db9d9f94b1306::t_f0fe0a71abab5b 30,87-88,114-119,133,207-213
+  s_b93f94cc93cabe::t_93ecc1533d2e45 214-215,221,224,236
+packages/cli-core/src/evals/tbench-adapter.ts
+  s_8df244c207c2d7::t_c422e68ada3327 6,37,41,278-280,282,284,328
+  s_171911cc70f069::t_7e989b8766b09f 3,7,32-34,162,297-301
+  s_8bfa4af53ce41a::t_f8276c753444fc 1-2,4-5,8-26,35-36,38-40,42-159,161,163-277,281,283,285-296,302-327,329-368
+  s_10c81b47b2d8e0::t_d1f1aad2a1c0b0 27-31,160
+packages/cli-tools/src/tool-registry.ts
+  s_742d1368b67a0e::t_1590be14d68ee1 18,69,76-78,82-83,85,91-95
+  s_79915d5ab8ab86::t_528f69d779f2f1 14,37,114-115
+  s_b93f94cc93cabe::t_7f29736ffc44a3 116-117
+apps/cli/src/repl.ts
+  s_e11a26c3746c24::t_6ccbd43f34b83a 32-33,35
+  s_b93f94cc93cabe::t_97f4061d4504bc 36,97
+packages/cli-core/tests/tbench-adapter.test.ts
+  s_6f1653cb54c8ca::t_88554844cb43b4 36,49,94,115,148-162,165,167-171,185,194,196-197,202,280,284-289,291-335
+  s_171911cc70f069::t_dd3830a2e2a4a3 203-279
+  s_10c81b47b2d8e0::t_a24dde58a91077 5-10,33,195,281-283,290
+  s_e11a26c3746c24::t_61bb4b75d98485 1-4,11-32,34-35,37-48,50-93,96-114,116-147,163-164,166,172-184,186-193,198-201
+  s_b93f94cc93cabe::t_2e457f4d3d926c 95
+apps/cli/src/args.ts
+  s_b93f94cc93cabe::t_01a10146002621 266,436
+apps/cli/tests/live-cli-factory.test.ts
+  s_b93f94cc93cabe::t_4ece2e800fcb1e 19-26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e632270cbd2fcf15294261a19ff433255826bef5",
+  "prompts": {},
+  "humans": {
+    "h_0e3d6b6eb02b89": {
+      "author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_0db9d9f94b1306": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e568ec61-41be-474e-902c-92cab97d9acd",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_10c81b47b2d8e0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e84fc976-c0bd-4931-9a0c-4a6514d6e1eb",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_171911cc70f069": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d3f277ae-4ab5-4177-9a1e-02e865120e08",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_423948027ace75": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b1d8-d6f9-7260-aa53-23558d7cd8d5",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_5b4a489b7b4487": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "36e32c1c-dfe3-4e20-84e9-d49899c0006e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_6f1653cb54c8ca": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "38fbdbf5-8aae-4181-920e-fff2c354c711",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_742d1368b67a0e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "54469082-18cc-4a01-a6bf-bb1fbc0daa5c",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_79915d5ab8ab86": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c03693ab-308f-4fa2-a0fc-7284798e906d",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_7de413a5dea6e3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0fece4b4-26dc-4ea0-b53c-3636c972b655",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_8bfa4af53ce41a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "cd1b7289-3b40-4aaf-9fca-a84cb53e96e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_8df244c207c2d7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6461ca1e-b824-4238-bab6-b1605808d94d",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_9b7cac1090ea62": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b1cc-5ae6-7311-b726-64b4e90dbb2a",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_a50f33840721b3": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a2b1cc-5ae6-7311-b726-64b4e90dbb2a",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_b116bb855c8600": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "68f6099e-bee7-4767-87ad-0f0543257678",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_b70f02bda11f27": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "0911b9da-aca3-4e39-99df-87c21e39cfa4",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_b93f94cc93cabe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "872430b0-00a1-41b7-a633-ecc877257c5c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_db7e998a8fd9d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "69409621-525d-4e7a-8d52-e39bab953afc",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_e11a26c3746c24": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d33214c2-1175-4e64-b9d2-1a4aa3a1c76d",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
