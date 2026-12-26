@@ -1,0 +1,31 @@
+packages/cli-core/src/runtime/conversation.ts
+  s_5cb055d4891f3d::t_3a3982648b08f6 38,204-205,288-291,301-312,729-734,820,822-824,1304,1364
+packages/cli-core/src/runtime/program-environment.ts
+  s_5cb055d4891f3d::t_fb649cafa96519 13,123,125-129,180,189,206-213,215-219,223-247,479,481-484,502,504,506,508-526,532,543-546,550-584,707-727
+packages/cli-core/src/runtime/run-state.ts
+  s_5cb055d4891f3d::t_edc5e9d7e41235 269
+packages/cli-core/tests/program-environment.test.ts
+  s_5cb055d4891f3d::t_e1c4b4022fac8b 8-17,318,363-365,498-662
+packages/cli-tools/src/bash-validation.ts
+  s_5cb055d4891f3d::t_d07dd119c7e9ea 935,1077-1099,1114-1117,1130-1135,1226,1233-1236,1240,1257,1277,1294-1297,1301-1308,1311-1312,1344,1359-1360,1373
+packages/cli-tools/tests/rlm-execute-tool.test.ts
+  s_5cb055d4891f3d::t_8390d28edc4e69 16,604-682
+packages/cli-tools/tests/typed-tool-results.test.ts
+  s_5cb055d4891f3d::t_e3ef6b467e3785 152-199
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8ce888ea4d58a7d552d52458d482d323ba1209a5",
+  "prompts": {},
+  "sessions": {
+    "s_5cb055d4891f3d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a1776bf0-467b-42cd-979e-92d88af71b8c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
