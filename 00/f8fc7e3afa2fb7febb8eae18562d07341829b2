@@ -1,0 +1,21 @@
+packages/cli-core/src/runtime/conversation.ts
+  s_f80eecd9f46239::t_fbe205780a8853 154
+packages/cli-core/src/runtime/run-trace.ts
+  s_f80eecd9f46239::t_35724f7704590e 4,59-61,71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "00f8fc7e3afa2fb7febb8eae18562d07341829b2",
+  "prompts": {},
+  "sessions": {
+    "s_f80eecd9f46239": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "015be298-8385-415a-9736-e908ba59f285",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
