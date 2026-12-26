@@ -1,0 +1,23 @@
+benchmarks/harbor/README.md
+  s_8b2ee0e0485eaa::t_01fa685971c1c5 26,33,39-40,76
+benchmarks/harbor/orchentra_agent.py
+  s_8b2ee0e0485eaa::t_0efea9c26a6593 8,15,18,23,48-49,82-100,109-110,161-180,201-203,237-238,265-266,287,295-297,303-307,310-312,322-323,325-326,342-345,347-373
+benchmarks/harbor/tests/test_orchentra_agent.py
+  s_8b2ee0e0485eaa::t_d0819ca00a9b9f 2,8,72-80,290-291,293-295,303,328-351,426-516,546-598
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "963419504f2f51f0046f0efbd142e6dead801922",
+  "prompts": {},
+  "sessions": {
+    "s_8b2ee0e0485eaa": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "af3d5e4b-05ae-4187-976a-027f8874d7dd",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
