@@ -1,0 +1,29 @@
+apps/cli/src/tui/Tui.tsx
+  s_1e45f5809b614b::t_fae8078e73fabb 1,65-67
+apps/cli/src/tui/components/LoginPickerCard.tsx
+  s_1e45f5809b614b::t_1914be1b915896 41
+apps/cli/src/tui/hooks/use-chord.ts
+  s_1e45f5809b614b::t_7a57873d5027ab 1,100-102
+apps/cli/src/tui/reducer.ts
+  s_1e45f5809b614b::t_17eb253baab9f3 26,388
+apps/cli/src/tui/status/Footer.tsx
+  s_1e45f5809b614b::t_3be7c84fc653df 13,42,110-111,134-140,144-159,190-191,193
+apps/cli/tests/footer.test.tsx
+  s_1e45f5809b614b::t_f8d0ba4b394f4a 20,65-81,157
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4bbe4282e77ce76ed7a413171aeea0a28d1ecb4c",
+  "prompts": {},
+  "sessions": {
+    "s_1e45f5809b614b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1ea23904-c8b9-46ca-abff-a8a8e66d13b4",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
