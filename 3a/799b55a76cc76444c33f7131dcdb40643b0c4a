@@ -1,0 +1,43 @@
+apps/cli/src/tui/components/AnthropicLoginCard.tsx
+  s_0a2b664d930c1d::t_ee495d670b7cb8 6-8,13,20,38-40,67,133,140,148,171
+apps/cli/src/tui/components/AntigravityLoginCard.tsx
+  s_0a2b664d930c1d::t_22785d35849b0e 5-7,10,13,56-57,59,62,85,94,106
+apps/cli/src/tui/components/ApiKeyInputCard.tsx
+  s_0a2b664d930c1d::t_f1de6a7a523d87 4-5,19,40
+apps/cli/src/tui/components/CodexLoginCard.tsx
+  s_0a2b664d930c1d::t_c111cf9ece7f26 5-7,10,13,50-51,53,56,80,89,101
+apps/cli/src/tui/components/LoginPickerCard.tsx
+  s_0a2b664d930c1d::t_3124a0142fe233 11
+apps/cli/src/tui/components/MarkdownView.tsx
+  s_0a2b664d930c1d::t_3a779d9952abf1 1,4,25-28,32,34,39-51,114
+apps/cli/src/tui/components/ReasoningBlock.tsx
+  s_0a2b664d930c1d::t_e34b5af55d7c17 1,31-41,44-45
+apps/cli/src/tui/components/Transcript.tsx
+  s_0a2b664d930c1d::t_73db30810c2399 6,77-83
+apps/cli/src/tui/components/login-shared.ts
+  s_0a2b664d930c1d::t_598753e4f7bcea 1,4-7,10-11,21,28-43
+apps/cli/src/tui/figures.ts
+  s_0a2b664d930c1d::t_ababed5d487c63 18-20
+apps/cli/src/tui/theme-registry.ts
+  s_0a2b664d930c1d::t_2ba40cbc750512 4
+apps/cli/src/tui/transcript/TranscriptRowView.tsx
+  s_0a2b664d930c1d::t_d3a7c1db52fdda 1,6,26-29,32,180
+apps/cli/tests/tui/render-purity.test.tsx
+  s_0a2b664d930c1d::t_2fe38095d44a37 1-73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3a799b55a76cc76444c33f7131dcdb40643b0c4a",
+  "prompts": {},
+  "sessions": {
+    "s_0a2b664d930c1d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "82438dab-28d6-4b0b-8146-9a7b0ed7b5a3",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
