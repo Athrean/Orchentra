@@ -1,0 +1,26 @@
+packages/cli-core/src/sandbox/linux.ts
+  h_0e3d6b6eb02b89 57-58
+packages/cli-core/src/sandbox/macos.ts
+  h_0e3d6b6eb02b89 31
+packages/cli-core/src/sandbox/resolve.ts
+  h_0e3d6b6eb02b89 19,41-42,51-53
+packages/cli-core/tests/sandbox-index.test.ts
+  h_0e3d6b6eb02b89 2,4,28-54
+packages/cli-core/tests/sandbox-macos-profile.test.ts
+  h_0e3d6b6eb02b89 8
+packages/cli-core/tests/sandbox-macos.test.ts
+  h_0e3d6b6eb02b89 6-8,16
+packages/cli-core/tests/sandbox-resolve.test.ts
+  h_0e3d6b6eb02b89 124-127,133-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "57aa31a682ba68344bd603514d3c6ffd094ea478",
+  "prompts": {},
+  "humans": {
+    "h_0e3d6b6eb02b89": {
+      "author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
