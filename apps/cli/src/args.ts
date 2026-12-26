@@ -263,7 +263,7 @@ FLAGS
   -m, --model <model>                 Model to use (overrides saved default)
       --permission-mode <mode>        Permission mode: read-only, workspace-write, danger-full-access
       --dangerously-skip-permissions  Shortcut for --permission-mode allow
-      --execution-profile <profile>   Inference profile: direct (default) or rlm (experimental)
+      --execution-profile <profile>   Inference profile: direct (default), rlm (experimental), or minimal (core tools only)
       --resume <path>                 Resume a previous session
       --corpus <dir>                  eval: corpus directory (default evals/)
       --id <id>                       eval: run a single eval by id
@@ -433,7 +433,7 @@ function parseLearningSplit(value: string | undefined): LearningSplit {
 
 function parseExecutionProfileFlag(value: string | undefined): ExecutionProfile {
   if (!isExecutionProfile(value)) {
-    throw new Error(`--execution-profile: expected direct or rlm, got '${value ?? ''}'`)
+    throw new Error(`--execution-profile: expected direct or rlm or minimal, got '${value ?? ''}'`)
   }
   return value
 }

@@ -16,4 +16,12 @@ describe('buildToolRegistry execution profiles', () => {
     expect(direct.some((tool) => tool.name === 'rlm_execute')).toBe(false)
     expect(rlm.some((tool) => tool.name === 'rlm_execute')).toBe(true)
   })
+
+  test('minimal leaves out the agent tool and everything outside the core set', () => {
+    expect(
+      buildToolRegistry({}, {}, 'minimal')
+        .list()
+        .map((tool) => tool.name),
+    ).toEqual(['bash', 'edit_file', 'glob_search', 'grep_search', 'pty', 'read_file', 'write_file'])
+  })
 })

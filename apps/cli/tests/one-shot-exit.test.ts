@@ -131,6 +131,19 @@ describe('one-shot exit codes', () => {
     }
   })
 
+  test('the minimal profile skips the completion gate but still fails on a provider error', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'orchentra-one-shot-minimal-'))
+    try {
+      const close = async (): Promise<void> => {}
+      // No tool ran, so there is no evidence: only the gate can reject this answer.
+      expect(await runOneShot(makeCli(okProvider(), dir), 'x', close, 'direct')).toBe(1)
+      expect(await runOneShot(makeCli(okProvider(), dir), 'x', close, 'minimal')).toBe(0)
+      expect(await runOneShot(makeCli(failingProvider(), dir), 'x', close, 'minimal')).toBe(1)
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
   test('runTurn reports the runtime done reason', async () => {
     const dir = mkdtempSync(join(tmpdir(), 'orchentra-one-shot-reason-'))
     try {

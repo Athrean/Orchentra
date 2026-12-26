@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { ProviderRequest, ProviderStreamEvent } from '@orchentra/cli-core'
+import { OptimizationTracker, emptyUsage, type ProviderRequest, type ProviderStreamEvent } from '@orchentra/cli-core'
 import { CodexBackendProvider, CODEX_BACKEND_URL, saveCredential, clearCredential } from '../src/index'
 
 function baseRequest(overrides: Partial<ProviderRequest> = {}): ProviderRequest {
@@ -105,6 +105,25 @@ describe('CodexBackendProvider', () => {
     expect(body.tool_choice).toBe('auto')
   })
 
+  test('reuses one prompt cache key per provider so follow-up calls can hit the cache', async () => {
+    const keys: string[] = []
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      const key = JSON.parse(init.body as string).prompt_cache_key
+      expect(new Headers(init.headers).get('session_id')).toBe(key)
+      keys.push(key)
+      return sseResponse(sse([{ type: 'response.completed', response: { model: 'gpt-5-codex' } }]))
+    }) as typeof globalThis.fetch
+
+    const provider = new CodexBackendProvider()
+    await collect(provider.stream(baseRequest()))
+    await collect(provider.stream(baseRequest({ messages: [{ role: 'user', content: 'next' }] })))
+    await collect(new CodexBackendProvider().stream(baseRequest()))
+
+    expect(keys[0]).toBeTruthy()
+    expect(keys[1]).toBe(keys[0]!)
+    expect(keys[2]).not.toBe(keys[0]!)
+  })
+
   test('streams text, a tool call, usage, and a tool_use finish', async () => {
     globalThis.fetch = (async () =>
       sseResponse(
@@ -153,11 +172,68 @@ describe('CodexBackendProvider', () => {
 
     const usage = events.find((e) => e.kind === 'usage') as
       { usage: { inputTokens: number; outputTokens: number; cacheReadTokens: number } } | undefined
-    expect(usage?.usage).toMatchObject({ inputTokens: 10, outputTokens: 5, cacheReadTokens: 3 })
+    expect(usage?.usage).toMatchObject({ inputTokens: 7, outputTokens: 5, cacheReadTokens: 3 })
 
     const finish = events.at(-1) as { kind: string; stopReason: string }
     expect(finish).toEqual({ kind: 'finish', stopReason: 'tool_use' })
   })
+
+  test('reports cached input only as cache reads, not again as uncached input', async () => {
+    globalThis.fetch = (async () =>
+      sseResponse(
+        sse([
+          {
+            type: 'response.completed',
+            response: {
+              model: 'gpt-5-codex',
+              usage: { input_tokens: 100, output_tokens: 5, input_tokens_details: { cached_tokens: 80 } },
+            },
+          },
+        ]),
+      )) as typeof globalThis.fetch
+
+    const events = await collect(new CodexBackendProvider().stream(baseRequest()))
+
+    expect(events.find((e) => e.kind === 'usage')).toMatchObject({
+      usage: { inputTokens: 20, outputTokens: 5, cacheReadTokens: 80, cacheCreationTokens: 0 },
+    })
+  })
+
+  for (const [name, details, reported] of [
+    ['cached tokens', { cached_tokens: 80 }, true],
+    ['an explicit zero', { cached_tokens: 0 }, true],
+    ['no cache details', undefined, false],
+  ] as const) {
+    test(`tells optimization metrics whether the backend reported ${name}`, async () => {
+      globalThis.fetch = (async () =>
+        sseResponse(
+          sse([
+            {
+              type: 'response.completed',
+              response: {
+                model: 'gpt-5-codex',
+                usage: { input_tokens: 100, output_tokens: 5, input_tokens_details: details },
+              },
+            },
+          ]),
+        )) as typeof globalThis.fetch
+
+      const events = await collect(new CodexBackendProvider().stream(baseRequest()))
+      const usage = events.find((e) => e.kind === 'usage')
+      if (usage?.kind !== 'usage') throw new Error('no usage event')
+      expect(usage.cacheReadReported).toBe(reported)
+
+      const tracker = new OptimizationTracker('prefix')
+      tracker.observe({
+        kind: 'usage',
+        step: 1,
+        turn: usage.usage,
+        cumulative: emptyUsage(),
+        cacheReadReported: usage.cacheReadReported,
+      })
+      expect(tracker.snapshot(null).cache.unreportedInputTokens).toBe(reported ? 0 : 100)
+    })
+  }
 
   test('fails closed when the backend answers as a different model family', async () => {
     globalThis.fetch = (async () =>

@@ -29,10 +29,11 @@ export interface ReplOptions {
 }
 
 export async function runRepl(options: ReplOptions): Promise<number> {
-  const shim = await tryLoadKeytar()
+  const nonInteractive = !!options.prompt && !process.stdin.isTTY
+  const shim = nonInteractive && process.env.XDG_CONFIG_HOME ? null : await tryLoadKeytar()
   if (!(await hasAnyLlmCredential(homedir(), shim))) {
-    const result = await runFirstRunFlow(makeDefaultFirstRunDeps(undefined, shim))
-    if (result.kind === 'cancelled') {
+    const result = nonInteractive ? undefined : await runFirstRunFlow(makeDefaultFirstRunDeps(undefined, shim))
+    if (!result || result.kind === 'cancelled') {
       process.stderr.write(
         'orchentra needs at least one LLM provider configured.\n' +
           'Run `orchentra reauth` to walk the setup again, or sign in directly:\n' +
@@ -93,7 +94,7 @@ export async function runRepl(options: ReplOptions): Promise<number> {
   }
 
   if (options.prompt) {
-    return runOneShot(cli, options.prompt, () => cliCtx.close())
+    return runOneShot(cli, options.prompt, () => cliCtx.close(), cliCtx.executionProfile)
   }
 
   const { branch, workspaceStatus } = readGitSummary(options.cwd)

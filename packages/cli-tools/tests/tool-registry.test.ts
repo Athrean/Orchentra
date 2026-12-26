@@ -270,6 +270,10 @@ describe('BUILTIN_TOOLS', () => {
     expect(names.has('diagnostics')).toBe(true)
   })
 
+  test('registers the pty tool as admin-level', () => {
+    expect(BUILTIN_TOOLS.find((t) => t.name === 'pty')?.level).toBe('admin')
+  })
+
   test('does not advertise placeholder task or cron tools', () => {
     const names = new Set(BUILTIN_TOOLS.map((tool) => tool.name))
     for (const removed of [

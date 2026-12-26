@@ -20,12 +20,14 @@ import { getActiveTerseMode, getSessionsDirForWorkspace } from './session-config
 import { BrowserSessionManager } from '@orchentra/cli-browser'
 import {
   BUILTIN_TOOLS,
+  closeAllPtySessions,
   contextTools,
   rlmExecuteTool,
   DefaultToolRegistry,
   McpManager,
   DEFAULT_MCP_DEFER_TOKENS,
   applyModelProfile,
+  MINIMAL_TOOLS,
   createAgentTool,
   createSkillTool,
   resolveAgentRoles,
@@ -82,6 +84,8 @@ export async function createCliContext(options: CliContextOptions): Promise<CliC
   let extensionCatalog = await loadExtensionCatalog(options.cwd, extensionStore)
   const agentRoles = { ...(await resolveAgentRoles(options.cwd)), ...extensionCatalog.agents }
   const tools = buildToolRegistry(agentRoles, config.featureConfig.subagents, executionProfile)
+  // Minimal takes no MCP servers, skills or sub-agents: each one adds schema.
+  const minimal = executionProfile === 'minimal'
   const resolveNestedModel: ModelResolver = (raw: string) => {
     const model = resolveModelAlias(raw, userAliases)
     if (!isKnownModel(model)) {
@@ -107,10 +111,12 @@ export async function createCliContext(options: CliContextOptions): Promise<CliC
   const resolvedTerseMode = getActiveTerseMode() ?? config.featureConfig.terseMode
   const rawMcp = (config.merged as Record<string, unknown>).mcp
   const mcpRaw = (): unknown => ({
-    servers: {
-      ...((rawMcp as { servers?: Record<string, unknown> } | undefined)?.servers ?? {}),
-      ...extensionCatalog.servers,
-    },
+    servers: minimal
+      ? {}
+      : {
+          ...((rawMcp as { servers?: Record<string, unknown> } | undefined)?.servers ?? {}),
+          ...extensionCatalog.servers,
+        },
   })
   let mcpManager = McpManager.fromRaw(mcpRaw(), {
     onLog: (level, message) => {
@@ -124,7 +130,7 @@ export async function createCliContext(options: CliContextOptions): Promise<CliC
     deferOverTokens: DEFAULT_MCP_DEFER_TOKENS,
     estimateTokens: defaultEstimator,
   })
-  tools.register(createSkillTool(extensionCatalog.skills))
+  if (!minimal) tools.register(createSkillTool(extensionCatalog.skills))
   const sessionId = randomUUID()
 
   const sharedState: SharedToolState = {
@@ -198,21 +204,24 @@ export async function createCliContext(options: CliContextOptions): Promise<CliC
       })
       await mcpManager.connectAll()
       mcpManager.registerInto(tools, { deferOverTokens: DEFAULT_MCP_DEFER_TOKENS, estimateTokens: defaultEstimator })
-      tools.register(createSkillTool(extensionCatalog.skills))
-      tools.register(
-        createAgentTool(
-          { ...(await resolveAgentRoles(cli.getCwd())), ...extensionCatalog.agents },
-          config.featureConfig.subagents,
-        ),
-      )
+      if (!minimal) {
+        tools.register(createSkillTool(extensionCatalog.skills))
+        tools.register(
+          createAgentTool(
+            { ...(await resolveAgentRoles(cli.getCwd())), ...extensionCatalog.agents },
+            config.featureConfig.subagents,
+          ),
+        )
+      }
       hookRunner.setExtensionHooks(extensionCatalog.hooks)
       return { skills: extensionCatalog.skills, errors: extensionCatalog.errors }
     },
     async close(): Promise<void> {
       // Tear down the browser (no zombie Chromium) and any background dev
-      // servers before the session ends — no zombies.
+      // servers and pty shells before the session ends — no zombies.
       await sharedState.browser?.shutdown()
       await sharedState.processSupervisor?.shutdown()
+      await closeAllPtySessions()
       await cli.persistSession()
       await mcpManager.shutdown()
     },
@@ -224,6 +233,7 @@ export function buildToolRegistry(
   caps: SubagentCaps,
   executionProfile: ExecutionProfile,
 ): DefaultToolRegistry {
+  if (executionProfile === 'minimal') return new DefaultToolRegistry(MINIMAL_TOOLS)
   // The dynamic `agent` tool (built over the merged roles) overrides the static
   // one baked into BUILTIN_TOOLS — same tool name, so the registry Map dedups.
   return new DefaultToolRegistry([

@@ -19,6 +19,7 @@ export {
   validateSed,
   validatePaths,
   classifyCommand,
+  commandMutatesWorkspace,
   validateCommand,
 } from './bash-validation'
 
@@ -50,11 +51,13 @@ export {
 
 export { DefaultToolRegistry, BUILTIN_TOOLS } from './tool-registry'
 export { bashTool } from './tools/bash-tool'
+export { ptyTool } from './tools/pty-tool'
+export { closeAllPtySessions } from './tools/pty-session'
 export { fileReadTool } from './tools/file-read-tool'
 export { fileWriteTool } from './tools/file-write-tool'
 export { fileEditTool } from './tools/file-edit-tool'
 export { filePatchTool } from './tools/file-patch-tool'
-export { applyModelProfile } from './profile-tools'
+export { applyModelProfile, MINIMAL_TOOLS } from './profile-tools'
 export { globTool } from './tools/glob-tool'
 export { grepTool } from './tools/grep-tool'
 export { diagnosticsTool } from './tools/diagnostics-tool'

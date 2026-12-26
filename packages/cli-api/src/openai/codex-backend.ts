@@ -36,6 +36,8 @@ export interface CodexBackendConfig {
 
 export class CodexBackendProvider implements Provider {
   private readonly url: string
+  // One id per provider: the backend only reuses its prompt cache while the key stays the same.
+  private readonly sessionId = randomId()
 
   constructor(config: CodexBackendConfig = {}) {
     this.url = config.baseUrl ?? CODEX_BACKEND_URL
@@ -50,15 +52,14 @@ export class CodexBackendProvider implements Provider {
       )
     }
 
-    const sessionId = randomId()
-    const body = buildResponsesRequest(request, sessionId)
+    const body = buildResponsesRequest(request, this.sessionId)
 
     // Auth-expiry retry: fire once; on 401 force-refresh the token and retry.
-    let response = await this.post(body, auth.accessToken, auth.accountId, sessionId, request.signal)
+    let response = await this.post(body, auth.accessToken, auth.accountId, request.signal)
     if (response.status === 401) {
       const refreshed = await resolveCodexBackendAuth({ forceRefresh: true })
       if (refreshed && refreshed.accessToken !== auth.accessToken) {
-        response = await this.post(body, refreshed.accessToken, refreshed.accountId, sessionId, request.signal)
+        response = await this.post(body, refreshed.accessToken, refreshed.accountId, request.signal)
       }
     }
 
@@ -79,7 +80,6 @@ export class CodexBackendProvider implements Provider {
     body: Record<string, unknown>,
     accessToken: string,
     accountId: string | undefined,
-    sessionId: string,
     signal: AbortSignal | undefined,
   ): Promise<Response> {
     const headers: Record<string, string> = {
@@ -88,7 +88,7 @@ export class CodexBackendProvider implements Provider {
       Authorization: `Bearer ${accessToken}`,
       'OpenAI-Beta': OPENAI_BETA,
       originator: ORIGINATOR,
-      session_id: sessionId,
+      session_id: this.sessionId,
       'User-Agent': USER_AGENT,
     }
     if (accountId) headers['chatgpt-account-id'] = accountId
@@ -105,7 +105,6 @@ function buildResponsesRequest(request: ProviderRequest, sessionId: string): Rec
     input: request.messages.flatMap(toResponsesInputItems),
     stream: true,
     store: false,
-    // Stable per-session key so the backend can reuse its prompt cache.
     prompt_cache_key: sessionId,
   }
   if (instructions.length > 0) body.instructions = instructions
@@ -185,6 +184,7 @@ async function* consumeResponsesStream(
   let sawToolCall = false
   let stopReason: StopReason = 'end_turn'
   let usage = emptyUsage()
+  let cacheReadReported = false
   let provenanceChecked = false
 
   try {
@@ -206,7 +206,8 @@ async function* consumeResponsesStream(
             }
             if (event.type === 'response.completed') {
               const resp = event.response as Record<string, unknown> | undefined
-              usage = readUsage(resp?.usage) ?? usage
+              const read = readUsage(resp?.usage)
+              if (read) ({ usage, cacheReadReported } = read)
               if (
                 readString((resp?.incomplete_details as Record<string, unknown> | undefined)?.reason) ===
                 'max_output_tokens'
@@ -285,7 +286,7 @@ async function* consumeResponsesStream(
     }
 
     if (sawToolCall && stopReason === 'end_turn') stopReason = 'tool_use'
-    yield { kind: 'usage', usage }
+    yield { kind: 'usage', usage, cacheReadReported }
     yield { kind: 'finish', stopReason }
   } finally {
     reader.releaseLock()
@@ -313,15 +314,21 @@ interface StreamUsage {
   cacheCreationTokens: number
 }
 
-function readUsage(raw: unknown): StreamUsage | null {
+function readUsage(raw: unknown): { usage: StreamUsage; cacheReadReported: boolean } | null {
   if (!raw || typeof raw !== 'object') return null
   const u = raw as Record<string, unknown>
   const details = u.input_tokens_details as Record<string, unknown> | undefined
+  const cached = readNumber(details?.cached_tokens)
+  const cacheReadTokens = cached ?? 0
   return {
-    inputTokens: readNumber(u.input_tokens) ?? 0,
-    outputTokens: readNumber(u.output_tokens) ?? 0,
-    cacheReadTokens: readNumber(details?.cached_tokens) ?? 0,
-    cacheCreationTokens: 0,
+    cacheReadReported: cached !== undefined,
+    usage: {
+      // Cached input is reported inside `input_tokens`; Orchentra stores disjoint categories.
+      inputTokens: Math.max(0, (readNumber(u.input_tokens) ?? 0) - cacheReadTokens),
+      outputTokens: readNumber(u.output_tokens) ?? 0,
+      cacheReadTokens,
+      cacheCreationTokens: 0,
+    },
   }
 }
 
