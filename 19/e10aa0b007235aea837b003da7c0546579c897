@@ -1,0 +1,21 @@
+packages/cli-core/src/runtime/conversation.ts
+  s_1e04b9b57a733f::t_4adada9eb7ba76 103-107,136-137,156
+packages/cli-core/src/runtime/rlm-session.ts
+  s_1e04b9b57a733f::t_8b6dd137bd836f 104-109,114-115,118-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "19e10aa0b007235aea837b003da7c0546579c897",
+  "prompts": {},
+  "sessions": {
+    "s_1e04b9b57a733f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "968da0bd-a929-4edd-a352-14a9fbf669e6",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
