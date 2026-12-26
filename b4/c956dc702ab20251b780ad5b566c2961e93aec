@@ -1,0 +1,126 @@
+packages/cli-core/src/runtime/rlm-session.ts
+  s_819b6e09f1e743::t_800fa55ecc9f8b 1,4-12,14-25,47-189
+  s_2c11235f7e7fce::t_7faafa00c4e088 2-3,13,26-46
+packages/cli-core/src/runtime/index.ts
+  s_819b6e09f1e743::t_9abeaf9612b8e7 243
+packages/cli-core/src/runtime/nested-model-runs.ts
+  s_819b6e09f1e743::t_024be146082438 1-310
+apps/cli/src/live-cli-history.ts
+  s_d7577c8355b3df::t_2fb185c73f483b 194-209
+  s_d7577c8355b3df::t_17617665d4a7dc 1-193,210-225
+packages/cli-core/src/runtime/conversation.ts
+  s_819b6e09f1e743::t_07de2aa84b6ddf 1-15,18,110,113,116-120,200,213,280-285,311,332,354,360-361,365-370,380,388,393,426,429,441,443-447,451,453-460,464-465,468-469,474,486-487,495,499-501
+  s_2c11235f7e7fce::t_0c1ed2eff606c4 17,20,165-166,168
+  s_819b6e09f1e743::t_c6e8fabb252964 107-109
+  s_2c11235f7e7fce::t_6e0b3010fa29c4 164
+  s_819b6e09f1e743::t_6efc3559421ceb 502-504
+  s_8b2ee0e0485eaa::t_3cecd0cce7fc37 29,45,104-106,135,159-162,177,194
+apps/cli/src/live-cli-interaction.ts
+  s_d7577c8355b3df::t_e77ed88648733d 1-34,38-42,44-62,64-73,75-77,79-214
+  s_52ed187d3d4910::t_ff67a84ab2d625 35-37,43,63,74,78
+packages/cli-core/src/runtime/provider-turn.ts
+  s_819b6e09f1e743::t_1cbcdcc59789bf 1-103
+apps/cli/src/live-cli.ts
+  s_d7577c8355b3df::t_4df64cf9d2d34f 55,350,572
+  s_d7577c8355b3df::t_ae6e97a38837e9 5,27,54,59-68,95-111,114,141-142
+  s_d7577c8355b3df::t_3227e6a27187ff 139,155,215,257,275-276,287,343,547
+  s_8b2ee0e0485eaa::t_1629d361574524 439,441,516,525,529,556
+packages/cli-core/src/runtime/completion-step.ts
+  s_2c11235f7e7fce::t_4dbedf42be4c9e 3,91
+  s_819b6e09f1e743::t_2640a91980b41e 1-2,4-90,92-121
+apps/cli/src/live-cli-session.ts
+  s_52ed187d3d4910::t_f1ac5b668106b4 83
+  s_d7577c8355b3df::t_8674580669ece3 1-82,84-395
+packages/cli-core/src/permissions/child-permissions.ts
+  s_2c11235f7e7fce::t_47873d9670f108 2-3
+  s_8b2ee0e0485eaa::t_8c3db4d59d25e2 6-15
+packages/cli-core/src/runtime/tool-dispatch.ts
+  s_10c81b47b2d8e0::t_edca8601e16221 39,41,103
+  s_242875b9d778e9::t_be2696cab2421b 178-179
+  s_819b6e09f1e743::t_72f92595e64560 1-38,40,42-102,104-177,180-268,270,272
+  s_8b2ee0e0485eaa::t_4d3aa1685d9e9e 269,271
+packages/cli-core/src/runtime/tool-step.ts
+  s_1568c62e86a974::t_ca8696ca4a3741 4,22,28
+  s_10c81b47b2d8e0::t_6af21dfa3e55dd 71,78
+  s_819b6e09f1e743::t_6971fa6de6da49 1-3,5-21,23-26,29-34,36-38,41-70,72-77,79-123,125-132
+  s_242875b9d778e9::t_50da06d09ed6fe 27,35,39-40,124
+packages/cli-core/src/runtime/conversation-types.ts
+  s_819b6e09f1e743::t_1c4a5a182d97cd 1-15,17-51,53-153
+  s_2c11235f7e7fce::t_c0c4ed8a65b58f 16,52
+packages/cli-core/src/runtime/budget.ts
+  s_819b6e09f1e743::t_451d9551a72bb0 1,29-34
+packages/cli-core/src/runtime/run-trace.ts
+  s_819b6e09f1e743::t_ffff0dce66fd3b 1-249
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b4c956dc702ab20251b780ad5b566c2961e93aec",
+  "prompts": {},
+  "sessions": {
+    "s_10c81b47b2d8e0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e84fc976-c0bd-4931-9a0c-4a6514d6e1eb",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_1568c62e86a974": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "80a141aa-d3b5-40a0-8bf7-06598f1a0811",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_242875b9d778e9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "35e0b54a-acfe-486b-848c-144494224a0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_2c11235f7e7fce": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bff70403-b00e-4ddf-b323-3349d0e07ade",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_52ed187d3d4910": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9bd2e1dc-38fd-4735-9fbc-dd9bbd29a9df",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_819b6e09f1e743": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d7ff89a7-5bbb-4858-ba45-eccd666317eb",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_8b2ee0e0485eaa": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "af3d5e4b-05ae-4187-976a-027f8874d7dd",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_d7577c8355b3df": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b71d7613-d5ec-499c-a1ee-ccfa4f04dae3",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
