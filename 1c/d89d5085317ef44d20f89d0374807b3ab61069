@@ -1,0 +1,23 @@
+apps/cli/src/auth/credential-check.ts
+  s_1dee26ade86b69::t_f3d49fb7fa411d 6
+apps/cli/tests/credential-check.test.ts
+  s_1dee26ade86b69::t_6a5fb2bec07728 31-38,70-78
+apps/cli/tests/execution-profile-wire.test.ts
+  s_1dee26ade86b69::t_718cb9ece91e17 49,95-107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1cd89d5085317ef44d20f89d0374807b3ab61069",
+  "prompts": {},
+  "sessions": {
+    "s_1dee26ade86b69": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "102f30ba-822a-4614-a044-ebcdbc4bcb50",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
