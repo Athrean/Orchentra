@@ -1,0 +1,23 @@
+apps/cli/src/tui/components/ReasoningBlock.tsx
+  s_6f1653cb54c8ca::t_da0b2947366f9d 32-35
+apps/cli/tests/reasoning.test.tsx
+  s_6f1653cb54c8ca::t_08116a0db7cdf4 90,92-93
+apps/cli/tests/tui/render-purity.test.tsx
+  s_6f1653cb54c8ca::t_f9339557bab82f 45-60,71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cc71f79f362ab150c2bc280cb19434a9f90e554e",
+  "prompts": {},
+  "sessions": {
+    "s_6f1653cb54c8ca": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "38fbdbf5-8aae-4181-920e-fff2c354c711",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
