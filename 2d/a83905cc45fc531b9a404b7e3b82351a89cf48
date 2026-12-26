@@ -1,0 +1,49 @@
+README.md
+  s_171911cc70f069::t_5e0ab9983f7059 128
+apps/cli/src/one-shot.ts
+  s_171911cc70f069::t_ced6bba756c944 1,13-18,21-23
+apps/cli/src/repl.ts
+  s_171911cc70f069::t_f82d41fce681fe 97
+apps/cli/tests/execution-profile-wire.test.ts
+  s_171911cc70f069::t_004763e68934b4 10,29,53-62
+apps/cli/tests/one-shot-exit.test.ts
+  s_171911cc70f069::t_5464d094691371 134-146
+packages/cli-api/src/credential-store.ts
+  s_171911cc70f069::t_46761cd0a100de 5-14,169-171
+packages/cli-api/src/openai/codex-backend.ts
+  s_171911cc70f069::t_5981c068f56c88 39-40,55,58,62,91
+packages/cli-api/tests/codex-backend.test.ts
+  s_171911cc70f069::t_9d230f9eeb9e59 108-126
+packages/cli-api/tests/credential-store.test.ts
+  s_171911cc70f069::t_7812cd244f1294 2,4,43-53
+packages/cli-core/src/evals/tbench-adapter.ts
+  s_171911cc70f069::t_7e989b8766b09f 3,7,29-31,159,294-298
+packages/cli-core/src/sandbox/macos-profile.ts
+  s_171911cc70f069::t_685e2e16d73553 20-21
+packages/cli-core/tests/sandbox-macos-profile.test.ts
+  s_171911cc70f069::t_3ad559d6ca9c38 87-102
+packages/cli-core/tests/tbench-adapter.test.ts
+  s_171911cc70f069::t_dd3830a2e2a4a3 198-274
+packages/cli-tools/src/tools/pty-tool.ts
+  s_171911cc70f069::t_4c87a444387105 89-91,105-106,108-110
+packages/cli-tools/tests/pty-tool.test.ts
+  s_171911cc70f069::t_6234f282482ef8 2,64-94
+scripts/tbench-smoke.ts
+  s_171911cc70f069::t_8e3bff526d8d56 1,5-6,15-19,24,27-30,43-51,53-54,66-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2da83905cc45fc531b9a404b7e3b82351a89cf48",
+  "prompts": {},
+  "sessions": {
+    "s_171911cc70f069": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d3f277ae-4ab5-4177-9a1e-02e865120e08",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
