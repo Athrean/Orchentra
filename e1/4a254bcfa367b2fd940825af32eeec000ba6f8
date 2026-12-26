@@ -1,0 +1,27 @@
+packages/cli-core/src/index.ts
+  s_8bfa4af53ce41a::t_6eb15ccc6ebd26 5
+packages/cli-tools/src/index.ts
+  s_8bfa4af53ce41a::t_fe165201f6e187 53-54
+packages/cli-tools/src/tools/pty-session.ts
+  s_8bfa4af53ce41a::t_b65e737225ae85 1-238
+packages/cli-tools/src/tools/pty-tool.ts
+  s_8bfa4af53ce41a::t_5a6cb40384a77f 1-112
+packages/cli-tools/tests/pty-tool.test.ts
+  s_8bfa4af53ce41a::t_03ac7cbf69fd46 1-121
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e14a254bcfa367b2fd940825af32eeec000ba6f8",
+  "prompts": {},
+  "sessions": {
+    "s_8bfa4af53ce41a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "cd1b7289-3b40-4aaf-9fca-a84cb53e96e2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
