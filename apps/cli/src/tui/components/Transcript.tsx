@@ -3,6 +3,7 @@ import { Box, Static } from 'ink'
 import type { TranscriptRow } from '../types'
 import { WelcomeBanner, type BannerOptions } from '../../render/banner'
 import { useNow } from '../use-now'
+import { THEME } from '../theme'
 import { TranscriptRowView } from '../transcript/TranscriptRowView'
 
 export { splitPreviewLines, summarizeToolArgs, TranscriptRowView } from '../transcript/TranscriptRowView'
@@ -73,7 +74,13 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
       </Static>
       {live.map((row) => (
         <Box key={row.id} flexDirection="column" marginBottom={1}>
-          <TranscriptRowView row={row} streaming dim={isOldTool(row, now)} />
+          <TranscriptRowView
+            row={row}
+            streaming
+            dim={isOldTool(row, now)}
+            theme={THEME}
+            generation={props.generation}
+          />
         </Box>
       ))}
     </>

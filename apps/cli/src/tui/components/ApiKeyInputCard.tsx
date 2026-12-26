@@ -1,6 +1,8 @@
 import React from 'react'
 import { Box, Text } from 'ink'
 import { THEME } from '../theme'
+import { SPINNER } from '../figures'
+import { pickShimmer, useShimmer } from '../hooks/use-shimmer'
 import { API_KEY_PROVIDERS, type ApiKeyProvider } from '../../login/state-machine'
 
 export interface ApiKeyInputCardProps {
@@ -10,13 +12,11 @@ export interface ApiKeyInputCardProps {
   readonly saving: boolean
 }
 
-const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
-
 export function ApiKeyInputCard(props: ApiKeyInputCardProps): React.ReactElement {
   const row = API_KEY_PROVIDERS.find((r) => r.provider === props.provider)
   const label = row?.label ?? props.provider
   const masked = '*'.repeat(props.buffer.length)
-  const spinnerIdx = Math.floor(Date.now() / 100) % SPINNER.length
+  const spinner = pickShimmer(SPINNER, useShimmer({ active: props.saving, intervalMs: 100 }))
   return (
     <Box flexDirection="column" borderStyle="round" borderColor={THEME.brand} paddingX={1}>
       <Text color={THEME.brand} bold>
@@ -37,7 +37,7 @@ export function ApiKeyInputCard(props: ApiKeyInputCardProps): React.ReactElement
       ) : null}
       {props.saving ? (
         <Box marginTop={1}>
-          <Text color={THEME.accent}>{`${SPINNER[spinnerIdx]} saving…`}</Text>
+          <Text color={THEME.accent}>{`${spinner} saving…`}</Text>
         </Box>
       ) : null}
       <Box height={1} />

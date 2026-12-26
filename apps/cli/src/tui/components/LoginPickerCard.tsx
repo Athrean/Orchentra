@@ -8,7 +8,7 @@ import { ThirdPartyPickerCard } from './ThirdPartyPickerCard'
 import { AnthropicLoginCard } from './AnthropicLoginCard'
 import { CodexLoginCard } from './CodexLoginCard'
 import { AntigravityLoginCard } from './AntigravityLoginCard'
-import { spawn } from 'node:child_process'
+import { openInBrowser } from './login-shared'
 import { SIGN_IN_DEFAULT_MODEL } from '../../model-catalog'
 import {
   apiKeyProviderToCredentialKey,
@@ -38,7 +38,7 @@ export interface LoginPickerCardProps {
 }
 
 export function LoginPickerCard(props: LoginPickerCardProps): React.ReactElement {
-  const [state, setState] = useState<LoginState>(initialLoginState())
+  const [state, setState] = useState<LoginState>(initialLoginState)
   const [saving, setSaving] = useState(false)
 
   function dispatch(event: Parameters<typeof loginReducer>[1]): LoginState {
@@ -212,24 +212,6 @@ function SubscriptionPickerCard(props: { readonly cursor: number }): React.React
       <Text dimColor>↑/↓ to move · Enter to select · Esc to go back</Text>
     </Box>
   )
-}
-
-function openInBrowser(url: string): void {
-  const platform = process.platform
-  const cmd = platform === 'darwin' ? 'open' : platform === 'win32' ? 'start' : 'xdg-open'
-  try {
-    const child = spawn(cmd, platform === 'win32' ? ['', url] : [url], {
-      stdio: 'ignore',
-      detached: true,
-      shell: platform === 'win32',
-    })
-    child.on('error', () => {
-      /* docs URL still surfaces in the transcript note so the user can copy */
-    })
-    child.unref()
-  } catch {
-    /* ignore */
-  }
 }
 
 function renderTop(state: LoginState): React.ReactElement | null {

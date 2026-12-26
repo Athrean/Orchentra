@@ -1,4 +1,4 @@
-import React, { useRef } from 'react'
+import React, { useEffect, useState } from 'react'
 import { Box, Text } from 'ink'
 import { THEME } from '../theme'
 import type { ReasoningRow } from '../types'
@@ -24,25 +24,26 @@ export function ReasoningBlock(props: ReasoningBlockProps): React.ReactElement {
   const streaming = row.endedAt === null
   const verb = verbForId(row.id)
 
-  // Track the timestamp of the last text update. We don't have a real event
-  // here — instead, watch `row.text` across renders and snap the ref each
-  // time it changes. Initialised to `row.startedAt` so a row mounted with
-  // pre-existing stale text correctly reports as idle.
-  const lastUpdateRef = useRef<number>(row.startedAt)
-  const prevTextRef = useRef<string>(row.text)
-  if (prevTextRef.current !== row.text) {
-    prevTextRef.current = row.text
-    lastUpdateRef.current = Date.now()
-  }
-
   // Drive a re-render every ~150ms while streaming so the shimmer palette
   // advances and the elapsed-on-idle counter updates.
   const tick = useShimmer({ active: streaming })
 
-  const now = streaming ? Date.now() : (row.endedAt ?? Date.now())
+  // The clock and the last-delta stamp live in state so render stays pure.
+  // Both stamps start at `row.startedAt`, so the first frame depends on props
+  // alone; the effect then reads the wall clock and a row mounted with stale
+  // text reports as idle.
+  const [clock, setClock] = useState({ now: row.startedAt, text: row.text, textAt: row.startedAt })
+  useEffect(() => {
+    if (!streaming) return
+    const now = Date.now()
+    setClock((c) => ({ now, text: row.text, textAt: c.text === row.text ? c.textAt : now }))
+  }, [streaming, row.text, tick])
+
+  const now = row.endedAt ?? clock.now
   const elapsedMs = now - row.startedAt
   const elapsed = formatDuration(elapsedMs)
-  const idleMs = streaming ? now - lastUpdateRef.current : 0
+  // A delta the clock has not seen yet means the stream is not idle.
+  const idleMs = streaming && clock.text === row.text ? now - clock.textAt : 0
   const showIdleElapsed = streaming && idleMs > IDLE_REVEAL_MS
 
   if (!row.expanded) {

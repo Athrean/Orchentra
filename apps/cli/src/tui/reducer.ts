@@ -23,7 +23,7 @@ export function initialState(args: {
     queued: [],
     suggestions: emptySuggestions(),
     transcript: [],
-    turn: { state: 'idle', startedAt: null, elapsedMs: 0, tokens: emptyUsage(), verb: null },
+    turn: { state: 'idle', startedAt: null, tokens: emptyUsage(), verb: null },
     mode: args.mode,
     terseMode: args.terseMode ?? 'off',
     model: args.model,
@@ -373,7 +373,6 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
         turn: {
           state: 'running',
           startedAt: Date.now(),
-          elapsedMs: 0,
           tokens: state.turn.tokens,
           verb: pickVerb(),
         },
@@ -386,12 +385,8 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
       return {
         ...state,
         streamingRowId: null,
-        turn: { state: 'idle', startedAt: null, elapsedMs: 0, tokens: state.turn.tokens, verb: null },
+        turn: { state: 'idle', startedAt: null, tokens: state.turn.tokens, verb: null },
       }
-
-    case 'turn/tick':
-      if (state.turn.state === 'idle') return state
-      return { ...state, turn: { ...state.turn, elapsedMs: action.elapsedMs } }
 
     case 'verb/rotate':
       if (state.turn.state === 'idle') return state

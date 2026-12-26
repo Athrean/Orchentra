@@ -10,6 +10,7 @@ import { THEME } from '../theme'
 import { FIGURES } from '../figures'
 import type { TurnStatus } from '../types'
 import { ShimmerText } from '../components/ShimmerText'
+import { useNow } from '../use-now'
 
 export interface FooterContextStats {
   readonly estimatedTokens?: number
@@ -26,7 +27,6 @@ export interface FooterProps {
   readonly branch?: string
   readonly sessionId?: string
   readonly turn: TurnStatus
-  readonly spinnerFrame: number
   readonly exitHintActive: boolean
   /** Which exit key armed the hint, so the message names the right key. */
   readonly exitHintKey?: 'ctrl+c' | 'ctrl+d'
@@ -39,17 +39,7 @@ export function Footer(props: FooterProps): React.ReactElement {
   // While a turn is running, the only thing the footer needs to say is what
   // the agent is doing — the rest is noise. When idle, show a single compact
   // status line: model, cwd, branch, context, mode, terse, and cost.
-  if (props.turn.state !== 'idle') {
-    return (
-      <Box flexDirection="column" paddingX={1}>
-        <Box>
-          <StatusGlyph turn={props.turn} spinnerFrame={props.spinnerFrame} />
-          <Text>{'  '}</Text>
-          <StatusLabel turn={props.turn} spinnerFrame={props.spinnerFrame} />
-        </Box>
-      </Box>
-    )
-  }
+  if (props.turn.state !== 'idle') return <RunningStatus turn={props.turn} />
 
   const statusline = props.statusline ?? DEFAULT_STATUSLINE_CONFIG
   const segments = statusline.fields
@@ -117,15 +107,8 @@ function renderStatuslineField(field: StatuslineFieldId, props: FooterProps): st
       return usage.outputTokens > 0 ? `${formatNumber(usage.outputTokens)} out` : null
     case 'thread-id':
       return props.sessionId ? `session:${props.sessionId.slice(0, 8)}` : null
-    case 'five-hour-limit':
-    case 'pull-request-number':
-    case 'branch-changes':
-    case 'weekly-limit':
-    case 'fast-mode':
-    case 'raw-output':
-    case 'thread-title':
-    case 'workspace-headline':
-    case 'task-progress':
+    default:
+      // Fields marked `supported: false` in statusline.ts render nothing.
       return null
   }
 }
@@ -148,48 +131,32 @@ function renderCost(usage: UsageTotals, model: string): string | null {
   return parts.join(`  ${THEME.bullet}  `)
 }
 
-interface StatusInnerProps {
-  readonly turn: TurnStatus
-  readonly spinnerFrame: number
-}
-
-function StatusGlyph({ turn }: StatusInnerProps): React.ReactElement {
-  if (turn.state === 'idle') {
-    return (
-      <Text color={THEME.brand} bold>
-        {THEME.dot}
-      </Text>
-    )
-  }
-  const color = turn.state === 'cancelling' ? THEME.warn : THEME.brand
-  return (
-    <Text color={color} bold>
-      *
-    </Text>
-  )
-}
-
-function StatusLabel({ turn, spinnerFrame }: StatusInnerProps): React.ReactElement {
-  if (turn.state === 'idle') {
-    return <Text dimColor>ready</Text>
-  }
-  const elapsed = formatElapsed(turn.elapsedMs)
-  if (turn.state === 'cancelling') {
-    return (
-      <Text>
-        <ShimmerText text="cancelling…" frame={spinnerFrame} />
-        <Text dimColor>{`  ${elapsed}`}</Text>
-      </Text>
-    )
-  }
-  const label = `${turn.verb ?? 'Thinking'}…`
+/** Owns the 10 Hz clock, so only this line re-renders while a turn runs. */
+function RunningStatus({ turn }: { readonly turn: TurnStatus }): React.ReactElement {
+  const now = useNow(100)
+  const elapsedMs = Math.max(0, now - (turn.startedAt ?? now))
+  const frame = Math.floor(elapsedMs / 100)
+  const cancelling = turn.state === 'cancelling'
+  const elapsed = formatElapsed(elapsedMs)
   const upSegment = turn.tokens.inputTokens > 0 ? `  ↑${turn.tokens.inputTokens}` : ''
   const downSegment = turn.tokens.outputTokens > 0 ? `  ↓${turn.tokens.outputTokens}` : ''
   return (
-    <Text>
-      <ShimmerText text={label} frame={spinnerFrame} bold />
-      <Text dimColor>{`  ${elapsed}${upSegment}${downSegment}  (esc to interrupt)`}</Text>
-    </Text>
+    <Box paddingX={1}>
+      <Text color={cancelling ? THEME.warn : THEME.brand} bold>
+        *
+      </Text>
+      <Text>{'  '}</Text>
+      <Text>
+        <ShimmerText
+          text={cancelling ? 'cancelling…' : `${turn.verb ?? 'Thinking'}…`}
+          frame={frame}
+          bold={!cancelling}
+        />
+        <Text dimColor>
+          {cancelling ? `  ${elapsed}` : `  ${elapsed}${upSegment}${downSegment}  (esc to interrupt)`}
+        </Text>
+      </Text>
+    </Box>
   )
 }
 
@@ -220,8 +187,10 @@ function renderContextRemaining(stats: FooterContextStats | undefined): string |
   return `ctx ${remaining}% left`
 }
 
+const NUMBER_FORMAT = new Intl.NumberFormat('en-US')
+
 function formatNumber(value: number): string {
-  return new Intl.NumberFormat('en-US').format(Math.max(0, Math.round(value)))
+  return NUMBER_FORMAT.format(Math.max(0, Math.round(value)))
 }
 
 function formatCwd(cwd: string): string {

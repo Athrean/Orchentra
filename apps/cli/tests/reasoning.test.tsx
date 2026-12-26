@@ -87,8 +87,10 @@ describe('ReasoningBlock', () => {
     expect(out).toMatch(/\*\s+\w+\s+for\s+\d/)
   })
 
-  test('streaming row renders * <Verb>… <elapsed>', () => {
+  test('streaming row renders * <Verb>… <elapsed>', async () => {
     const { lastFrame } = render(<ReasoningBlock row={row({ endedAt: null, expanded: false })} />)
+    // The elapsed counter arrives with the first effect, not the first frame.
+    await Bun.sleep(50)
     const out = lastFrame() ?? ''
     expect(out).toMatch(/\*\s+\w+…\s+\d/)
   })

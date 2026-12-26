@@ -1,6 +1,7 @@
-import React from 'react'
+import React, { memo, useMemo } from 'react'
 import { Box, Text, useStdout } from 'ink'
 import { THEME } from '../theme'
+import type { Theme } from '../theme-registry'
 import { parseMarkdown, type Block, type TableBlock } from '../markdown/parse'
 import { tokenizeInline, type InlineToken } from '../markdown/inline'
 import { splitAtStreamBoundary } from '../markdown/stream'
@@ -21,29 +22,33 @@ export function MarkdownView(props: MarkdownViewProps): React.ReactElement {
   // Assistant markdown sits inside paddingX={1} plus a 2-col `● ` marker, so
   // the usable content width is the terminal minus that gutter.
   const available = Math.max(24, (stdout?.columns ?? 80) - 4)
-  if (props.streaming) {
-    const { safe, pending } = splitAtStreamBoundary(props.text)
-    const blocks = parseMarkdown(safe)
-    return (
-      <Box flexDirection="column">
-        {blocks.map((block, i) => (
-          <BlockView key={i} block={block} width={available} />
-        ))}
-        {pending.length > 0 ? <Text>{pending}</Text> : null}
-      </Box>
-    )
-  }
-  const blocks = parseMarkdown(props.text)
+  const { blocks, pending } = useMemo(() => {
+    const split = props.streaming ? splitAtStreamBoundary(props.text) : { safe: props.text, pending: '' }
+    return { blocks: parseMarkdown(split.safe), pending: split.pending }
+  }, [props.text, props.streaming])
   return (
     <Box flexDirection="column">
       {blocks.map((block, i) => (
-        <BlockView key={i} block={block} width={available} />
+        <BlockView key={i} block={block} width={available} theme={THEME} />
       ))}
+      {pending.length > 0 ? <Text>{pending}</Text> : null}
     </Box>
   )
 }
 
-function BlockView({ block, width }: { readonly block: Block; readonly width: number }): React.ReactElement {
+/**
+ * Memoized per block: `parseMarkdown` caches by input, so while only the
+ * pending tail grows, finished blocks keep their identity and skip inline
+ * lexing and table layout. `theme` is never read; it invalidates the memo.
+ */
+const BlockView = memo(function BlockView({
+  block,
+  width,
+}: {
+  readonly block: Block
+  readonly width: number
+  readonly theme: Theme
+}): React.ReactElement {
   switch (block.kind) {
     case 'heading': {
       const color =
@@ -106,7 +111,7 @@ function BlockView({ block, width }: { readonly block: Block; readonly width: nu
     case 'table':
       return <TableView block={block} width={width} />
   }
-}
+})
 
 function TableView({ block, width }: { readonly block: TableBlock; readonly width: number }): React.ReactElement {
   const widths = computeColumnWidths(block.headers, block.rows, width)

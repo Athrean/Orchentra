@@ -1,20 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Box, Text, useInput } from 'ink'
-import { spawn } from 'node:child_process'
 import { importCodexCliAuth, loginCodex } from '@orchentra/cli-api'
 import { THEME } from '../theme'
-
-const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+import { SPINNER } from '../figures'
+import { pickShimmer, useShimmer } from '../hooks/use-shimmer'
+import { openInBrowser, useFlashThenComplete, type LoginCardResult } from './login-shared'
 
 export interface CodexLoginCardProps {
-  readonly onComplete: (result: { ok: boolean; message: string; path?: string }) => void
+  readonly onComplete: (result: LoginCardResult) => void
 }
 
-type Phase = { kind: 'waiting' } | { kind: 'exchanging' } | { kind: 'done'; ok: boolean; message: string }
+type Phase = { kind: 'waiting' } | ({ kind: 'done' } & LoginCardResult)
 
 export function CodexLoginCard(props: CodexLoginCardProps): React.ReactElement {
   const [phase, setPhase] = useState<Phase>({ kind: 'waiting' })
-  const [spinnerFrame, setSpinnerFrame] = useState(0)
   const [authUrl, setAuthUrl] = useState<string | null>(null)
   const completedRef = useRef(false)
   const startedRef = useRef(false)
@@ -48,19 +47,13 @@ export function CodexLoginCard(props: CodexLoginCardProps): React.ReactElement {
       })
   }, [])
 
-  // Spinner while waiting / exchanging.
-  useEffect(() => {
-    if (phase.kind === 'done') return
-    const id = setInterval(() => setSpinnerFrame((f) => (f + 1) % SPINNER.length), 100)
-    return () => clearInterval(id)
-  }, [phase.kind])
+  const spinner = pickShimmer(SPINNER, useShimmer({ active: phase.kind !== 'done', intervalMs: 100 }))
+  useFlashThenComplete(phase.kind === 'done' ? phase : null, props.onComplete)
 
-  function finish(result: { ok: boolean; message: string; path?: string }): void {
+  function finish(result: LoginCardResult): void {
     if (completedRef.current) return
     completedRef.current = true
-    setPhase({ kind: 'done', ok: result.ok, message: result.message })
-    // Flash the terminal state briefly before dismissing the overlay.
-    setTimeout(() => props.onComplete(result), result.ok ? 600 : 1200)
+    setPhase({ kind: 'done', ...result })
   }
 
   useInput(
@@ -84,7 +77,7 @@ export function CodexLoginCard(props: CodexLoginCardProps): React.ReactElement {
         Sign in with ChatGPT Plus / Pro
       </Text>
       <Box height={1} />
-      {renderPhase(phase, spinnerFrame, authUrl)}
+      {renderPhase(phase, spinner, authUrl)}
       <Box height={1} />
       <Text dimColor>
         {phase.kind === 'done' ? (phase.ok ? 'Press Enter to continue' : 'Press Enter to dismiss') : '[q] cancel'}
@@ -93,7 +86,7 @@ export function CodexLoginCard(props: CodexLoginCardProps): React.ReactElement {
   )
 }
 
-function renderPhase(phase: Phase, spinnerFrame: number, authUrl: string | null): React.ReactElement {
+function renderPhase(phase: Phase, spinner: string, authUrl: string | null): React.ReactElement {
   if (phase.kind === 'done') {
     return (
       <Text>
@@ -105,29 +98,11 @@ function renderPhase(phase: Phase, spinnerFrame: number, authUrl: string | null)
   return (
     <Box flexDirection="column">
       <Text>
-        <Text color={THEME.accent}>{SPINNER[spinnerFrame]}</Text>{' '}
+        <Text color={THEME.accent}>{spinner}</Text>{' '}
         {authUrl ? 'Approve access in the browser…' : 'Opening browser to ChatGPT…'}
       </Text>
       <Text dimColor>We&apos;ll detect the redirect automatically — no code to paste.</Text>
       {authUrl ? <Text dimColor>{`If the browser didn't open: ${authUrl}`}</Text> : null}
     </Box>
   )
-}
-
-function openInBrowser(url: string): void {
-  const platform = process.platform
-  const cmd = platform === 'darwin' ? 'open' : platform === 'win32' ? 'start' : 'xdg-open'
-  try {
-    const child = spawn(cmd, platform === 'win32' ? ['', url] : [url], {
-      stdio: 'ignore',
-      detached: true,
-      shell: platform === 'win32',
-    })
-    child.on('error', () => {
-      /* ignore — user can copy URL manually */
-    })
-    child.unref()
-  } catch {
-    /* ignore */
-  }
 }

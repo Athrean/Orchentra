@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Box, useApp, useInput, usePaste, useStdin, useStdout } from 'ink'
 import { randomUUID } from 'node:crypto'
 import type { AskUserRequest, PermissionMode, RuntimeEvent } from '@orchentra/cli-core'
@@ -62,7 +62,9 @@ export function Tui(props: TuiProps): React.ReactElement {
   // Keep a ref to current state for handlers that need fresh values without
   // re-binding `useInput` on every keystroke.
   const stateRef = useRef(state)
-  stateRef.current = state
+  useLayoutEffect(() => {
+    stateRef.current = state
+  }, [state])
 
   const shellHistoryRef = useRef<string[]>([])
 
@@ -185,18 +187,6 @@ export function Tui(props: TuiProps): React.ReactElement {
     }
     // Runs once on mount; the gate only applies to the directory the CLI opened in.
   }, [])
-
-  // Spinner & elapsed timer ticker.
-  const [spinnerFrame, setSpinnerFrame] = useState(0)
-  useEffect(() => {
-    if (state.turn.state === 'idle') return
-    const startedAt = state.turn.startedAt ?? Date.now()
-    const id = setInterval(() => {
-      setSpinnerFrame((f) => f + 1)
-      dispatch({ type: 'turn/tick', elapsedMs: Date.now() - startedAt })
-    }, 100)
-    return () => clearInterval(id)
-  }, [state.turn.state, state.turn.startedAt])
 
   // Rotate the loading verb every ~8s while a turn runs so long reasoning
   // loops feel alive instead of stuck on a single word.
@@ -455,7 +445,6 @@ export function Tui(props: TuiProps): React.ReactElement {
           branch={props.branch}
           sessionId={cli.getSessionId()}
           turn={state.turn}
-          spinnerFrame={spinnerFrame}
           exitHintActive={state.exitHintUntil !== null}
           exitHintKey={state.exitHintKey ?? undefined}
           contextStats={cli.getContextStats?.()}

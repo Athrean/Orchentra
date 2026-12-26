@@ -17,8 +17,7 @@ const IDLE: TurnStatus = {
 function makeRunning(over: Partial<Extract<TurnStatus, { state: 'running' }>> = {}): TurnStatus {
   return {
     state: 'running',
-    startedAt: 0,
-    elapsedMs: 39_000,
+    startedAt: Date.now() - 39_000,
     verb: 'Crystallising',
     tokens: { inputTokens: 1234, outputTokens: 754 },
     ...over,
@@ -39,7 +38,6 @@ describe('Footer — running', () => {
         terseMode="off"
         cwd="/tmp"
         turn={makeRunning()}
-        spinnerFrame={0}
         exitHintActive={false}
       />,
     )
@@ -56,7 +54,6 @@ describe('Footer — running', () => {
         terseMode="off"
         cwd="/tmp"
         turn={turn}
-        spinnerFrame={0}
         exitHintActive={false}
       />,
     )
@@ -64,6 +61,23 @@ describe('Footer — running', () => {
     expect(out).toContain('↓754')
     expect(out).not.toContain('↑0')
     expect(out).toContain('(esc to interrupt)')
+  })
+
+  test('advances the elapsed time on its own clock, with no parent re-render', async () => {
+    const { lastFrame, unmount } = render(
+      <Footer
+        model="claude-opus-4-7"
+        mode="workspace-write"
+        terseMode="off"
+        cwd="/tmp"
+        turn={makeRunning({ startedAt: Date.now() })}
+        exitHintActive={false}
+      />,
+    )
+    const first = strip(lastFrame() ?? '')
+    await Bun.sleep(350)
+    expect(strip(lastFrame() ?? '')).not.toBe(first)
+    unmount()
   })
 })
 
@@ -77,7 +91,6 @@ describe('Footer — idle', () => {
         cwd="/tmp"
         branch="main"
         turn={IDLE}
-        spinnerFrame={0}
         exitHintActive={false}
       />,
     )
@@ -97,7 +110,6 @@ describe('Footer — idle', () => {
         effort="medium"
         cwd="/tmp"
         turn={IDLE}
-        spinnerFrame={0}
         exitHintActive={false}
         statusline={{ useThemeColors: true, fields: ['model', 'model-with-reasoning'] }}
       />,
@@ -116,7 +128,6 @@ describe('Footer — idle', () => {
         terseMode="off"
         cwd="/Users/rushout/Desktop/Orchentra"
         turn={IDLE}
-        spinnerFrame={0}
         exitHintActive={false}
         contextStats={{ estimatedTokens: 50_000, contextWindowTokens: 200_000, compactThresholdRatio: 0.8 }}
       />,
@@ -134,7 +145,6 @@ describe('Footer — idle', () => {
         terseMode="off"
         cwd="/tmp"
         turn={IDLE}
-        spinnerFrame={0}
         exitHintActive={false}
       />,
     )
@@ -144,15 +154,7 @@ describe('Footer — idle', () => {
 
   test('shows that allow mode skips permission prompts', () => {
     const { lastFrame } = render(
-      <Footer
-        model="claude-opus-4-7"
-        mode="allow"
-        terseMode="off"
-        cwd="/tmp"
-        turn={IDLE}
-        spinnerFrame={0}
-        exitHintActive={false}
-      />,
+      <Footer model="claude-opus-4-7" mode="allow" terseMode="off" cwd="/tmp" turn={IDLE} exitHintActive={false} />,
     )
     const out = strip(lastFrame() ?? '')
     expect(out).toContain('allow ⚠ skip permissions')
@@ -166,7 +168,6 @@ describe('Footer — idle', () => {
         terseMode="off"
         cwd="/tmp"
         turn={IDLE}
-        spinnerFrame={0}
         exitHintActive
         exitHintKey="ctrl+d"
       />,
@@ -180,7 +181,6 @@ describe('Footer — idle', () => {
         terseMode="off"
         cwd="/tmp"
         turn={IDLE}
-        spinnerFrame={0}
         exitHintActive
         exitHintKey="ctrl+c"
       />,
@@ -196,7 +196,6 @@ describe('Footer — idle', () => {
         terseMode="full"
         cwd="/tmp"
         turn={IDLE}
-        spinnerFrame={0}
         exitHintActive={false}
       />,
     )
@@ -214,7 +213,6 @@ describe('Footer — background tasks', () => {
         terseMode="off"
         cwd="/tmp"
         turn={IDLE}
-        spinnerFrame={0}
         exitHintActive={false}
         tasks={[makeTask('running'), makeTask('pending'), makeTask('completed')]}
       />,
@@ -231,7 +229,6 @@ describe('Footer — background tasks', () => {
         terseMode="off"
         cwd="/tmp"
         turn={IDLE}
-        spinnerFrame={0}
         exitHintActive={false}
         tasks={[makeTask('running')]}
       />,
@@ -249,7 +246,6 @@ describe('Footer — background tasks', () => {
         terseMode="off"
         cwd="/tmp"
         turn={IDLE}
-        spinnerFrame={0}
         exitHintActive={false}
         tasks={[makeTask('completed'), makeTask('failed'), makeTask('cancelled')]}
       />,
@@ -267,7 +263,6 @@ describe('Footer — background tasks', () => {
         terseMode="off"
         cwd="/tmp"
         turn={IDLE}
-        spinnerFrame={0}
         exitHintActive={false}
         tasks={[]}
       />,
@@ -281,7 +276,6 @@ describe('Footer — background tasks', () => {
         terseMode="off"
         cwd="/tmp"
         turn={IDLE}
-        spinnerFrame={0}
         exitHintActive={false}
       />,
     )

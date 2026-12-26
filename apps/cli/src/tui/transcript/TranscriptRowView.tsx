@@ -1,8 +1,9 @@
-import React from 'react'
+import React, { memo } from 'react'
 import { Box, Text } from 'ink'
 import { formatUsd, pricingForModel, type UsageTotals } from '@orchentra/cli-core'
 import { BRAND_GREEN, type TranscriptRow } from '../types'
 import { THEME } from '../theme'
+import type { Theme } from '../theme-registry'
 import { FIGURES } from '../figures'
 import { completionVerbForId } from '../components/loading-verbs'
 import { CardSections } from '../components/CardSections'
@@ -22,9 +23,13 @@ interface RowProps {
    * recent active call.
    */
   readonly dim?: boolean
+  // Never read: `THEME` and the terminal width are globals sampled at render,
+  // so these exist to invalidate the memo after `/theme` or a resize.
+  readonly theme?: Theme
+  readonly generation?: React.Key
 }
 
-export function TranscriptRowView(props: RowProps): React.ReactElement {
+export const TranscriptRowView = memo(function TranscriptRowView(props: RowProps): React.ReactElement {
   const { row, dim } = props
   switch (row.kind) {
     case 'user':
@@ -172,7 +177,7 @@ export function TranscriptRowView(props: RowProps): React.ReactElement {
         </Box>
       )
   }
-}
+})
 
 function truncate(text: string, max: number): string {
   if (text.length <= max) return text

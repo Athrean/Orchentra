@@ -88,7 +88,6 @@ export interface PasteChip {
 export interface TurnStatus {
   readonly state: 'idle' | 'running' | 'cancelling'
   readonly startedAt: number | null
-  readonly elapsedMs: number
   readonly tokens: UsageTotals
   /** Whimsical present-continuous verb shown in the footer for this turn. */
   readonly verb: string | null
@@ -235,7 +234,6 @@ export type TuiAction =
   | { type: 'turn/start' }
   | { type: 'turn/cancelling' }
   | { type: 'turn/end' }
-  | { type: 'turn/tick'; elapsedMs: number }
   | { type: 'verb/rotate'; verb: string }
   | { type: 'tokens/set'; usage: UsageTotals }
   | { type: 'mode/cycle' }

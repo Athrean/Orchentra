@@ -1,6 +1,7 @@
 import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
 import { userPaths } from '@orchentra/cli-core'
 import { dirname, join } from 'node:path'
+import { SPINNER } from './figures'
 
 /**
  * A `Theme` is the runtime-switchable replacement for the legacy `THEME`
@@ -40,8 +41,6 @@ export interface Theme {
   readonly rule: string
   readonly spinner: readonly string[]
 }
-
-const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'] as const
 
 const GLYPHS = {
   prompt: '›',
