@@ -1,0 +1,25 @@
+packages/cli-core/src/runtime/completion-step.ts
+  s_f80eecd9f46239::t_812bd79f9b6232 1-153
+packages/cli-core/src/runtime/conversation-types.ts
+  s_f80eecd9f46239::t_a45f100551c77d 155-157
+packages/cli-core/src/runtime/conversation.ts
+  s_f80eecd9f46239::t_dd3a97fd6ca460 3,7-8,11,14-16,102-105,130,146,152,165,224,245,267,272-277,287,295,300,333,336
+packages/cli-core/src/runtime/tool-step.ts
+  s_f80eecd9f46239::t_9a2f5e908d6e09 1-118
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f7ab451b8471672fd4810cd7be70ed3dcbd12605",
+  "prompts": {},
+  "sessions": {
+    "s_f80eecd9f46239": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "015be298-8385-415a-9736-e908ba59f285",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
