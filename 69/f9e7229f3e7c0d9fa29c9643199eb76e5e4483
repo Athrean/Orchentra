@@ -1,0 +1,39 @@
+apps/cli/src/args.ts
+  s_d19de8268b2f37::t_591566194c420f 23-24,27,91,187,232,234,237,268
+apps/cli/src/live-cli-factory.ts
+  s_d19de8268b2f37::t_568f6d13b21e99 53-54,111
+apps/cli/src/repl.ts
+  s_d19de8268b2f37::t_80c31144bd061c 24
+apps/cli/tests/live-cli-factory.test.ts
+  s_d19de8268b2f37::t_787a6f00e194cc 1-6,32-95
+packages/cli-core/src/runtime/conversation.ts
+  s_d19de8268b2f37::t_40cca02a68f00b 21,429-440,442-477,479-488,490-491
+packages/cli-core/src/runtime/parallel-reads.ts
+  s_d19de8268b2f37::t_9ec1ea57f69601 1-73
+packages/cli-core/src/runtime/tool-dispatch.ts
+  s_d19de8268b2f37::t_5b3f76a7e98098 28-31,43,45,70-84,122,199-221
+packages/cli-core/src/runtime/tool-step.ts
+  s_d19de8268b2f37::t_806f0ea77e7250 7,16-17,30,38,42-43,127
+packages/cli-core/tests/parallel-reads.test.ts
+  s_d19de8268b2f37::t_f6fa454a6c3dae 1-324
+packages/cli-tools/src/tools/subagent-roles.ts
+  s_d19de8268b2f37::t_7d385add2f2d4c 1-7,111
+packages/cli-tools/tests/subagent-roles.test.ts
+  s_d19de8268b2f37::t_d2aed915e352f4 3-4,48-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "69f9e7229f3e7c0d9fa29c9643199eb76e5e4483",
+  "prompts": {},
+  "sessions": {
+    "s_d19de8268b2f37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "941fbf12-fdef-4096-898f-d853e4889719",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
