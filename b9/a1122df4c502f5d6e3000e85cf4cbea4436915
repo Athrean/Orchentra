@@ -1,0 +1,21 @@
+packages/cli-api/src/openai/codex-backend.ts
+  s_b116bb855c8600::t_7da557524a8368 319,321-322,324
+packages/cli-api/tests/codex-backend.test.ts
+  s_b116bb855c8600::t_9a24a86e14b001 175,181-201
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b9a1122df4c502f5d6e3000e85cf4cbea4436915",
+  "prompts": {},
+  "sessions": {
+    "s_b116bb855c8600": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "68f6099e-bee7-4767-87ad-0f0543257678",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
