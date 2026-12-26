@@ -4,6 +4,7 @@ import type { Emit } from './conversation-types'
 import type { RuntimeEvent, SpanAttributeValue, ToolCall, ToolResultPayload } from './events'
 import type { ChatMessage } from './provider'
 import { classifyRecovery } from './recovery'
+import type { StartedToolCall } from './parallel-reads'
 import type { RlmSession } from './rlm-session'
 import { incrementRetry, recordToolResult, resultMutatesWorkspace, type RunState } from './run-state'
 import { maybeStoreToolResult, runProviderTool, type ToolDispatchHost } from './tool-dispatch'
@@ -12,6 +13,8 @@ import { persistOriginalToolOutput, toolResultPath } from './tool-output-recover
 
 interface ToolStep {
   call: ToolCall
+  /** Set when the call is already running as part of a parallel batch. */
+  started?: StartedToolCall
   stepSpanId: string
   /** Appended to in place. */
   messages: ChatMessage[]
@@ -24,7 +27,7 @@ export async function* runToolStep(
   host: ToolDispatchHost,
   run: Pick<RlmSession, 'recordDetachedEffects'>,
   emit: Emit,
-  { call, stepSpanId, messages, budget, runState }: ToolStep,
+  { call, started, stepSpanId, messages, budget, runState }: ToolStep,
 ): AsyncGenerator<RuntimeEvent, { runState: RunState; result: ToolResultPayload }> {
   const toolSpanId = host.newId()
   yield* emit({
@@ -32,11 +35,12 @@ export async function* runToolStep(
     spanId: toolSpanId,
     parentSpanId: stepSpanId,
     name: 'tool_call',
-    startedAt: host.now(),
+    startedAt: started?.startedAt ?? host.now(),
     attributes: { tool: call.name, tool_call_id: call.id },
   })
   runState = run.recordDetachedEffects(host, runState)
-  const { payload: result, permission } = await runProviderTool(host, call, budget)
+  const early = await started?.outcome
+  const { payload: result, permission } = early ?? (await runProviderTool(host, call, budget))
   if (call.name !== 'rlm_execute' && resultMutatesWorkspace(result)) {
     host.programEnvironment()?.noteWorkspaceMutation()
   }
@@ -120,7 +124,7 @@ export async function* runToolStep(
   const end: RuntimeEvent = {
     kind: 'span_end',
     spanId: toolSpanId,
-    endedAt: host.now(),
+    endedAt: early?.endedAt ?? host.now(),
     status: result.isError ? 'error' : 'ok',
     attributes: endAttrs,
   }

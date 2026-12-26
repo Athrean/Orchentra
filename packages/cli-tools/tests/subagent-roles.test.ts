@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { PermissionMode, ToolContext, ToolRegistry } from '@orchentra/cli-core'
+import { isParallelSafe } from '@orchentra/cli-core'
+import { DefaultToolRegistry } from '../src/tool-registry'
 import { resolveSubagentRole, restrictRegistry } from '../src/tools/subagent-roles'
 
 function fakeRegistry(entries: Record<string, PermissionMode>): ToolRegistry {
@@ -41,6 +43,17 @@ describe('restrictRegistry', () => {
     const tools = { ...fakeRegistry({ pty: 'danger-full-access' }), pendingInput: () => ['git pu'] }
     const restricted = restrictRegistry(tools, resolveSubagentRole('reviewer').role!)
     expect(restricted.pendingInput?.('pty', {}, ctx)).toEqual(['git pu'])
+  })
+
+  test('forwards scheduling, so a sub-agent can overlap its reads', () => {
+    const restricted = restrictRegistry(new DefaultToolRegistry(), resolveSubagentRole('explorer').role!)
+    expect(isParallelSafe(restricted.scheduling!('read_file'))).toBe(true)
+    expect(isParallelSafe(restricted.scheduling!('bash'))).toBe(false)
+  })
+
+  test('treats every tool as serial when the wrapped registry has no scheduling facts', () => {
+    const restricted = restrictRegistry(fakeRegistry(entries), resolveSubagentRole('explorer').role!)
+    expect(isParallelSafe(restricted.scheduling!('read_file'))).toBe(false)
   })
 
   const entries: Record<string, PermissionMode> = {

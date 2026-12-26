@@ -49,7 +49,8 @@ export type ModelResolver = (raw: string) => ResolvedModel
 
 export interface CliContextOptions {
   readonly model: string
-  readonly permissionMode: PermissionMode
+  /** An explicit choice, which outranks settings. */
+  readonly permissionMode?: PermissionMode
   readonly cwd: string
   readonly executionProfile?: ExecutionProfile
   /** Overrides the configured per-turn output cap (experiment harnesses). */
@@ -107,7 +108,7 @@ export async function createCliContext(options: CliContextOptions): Promise<CliC
 
   const rawModel = config.featureConfig.model ?? options.model
   const initial = resolveModel(rawModel)
-  const resolvedPermissionMode = config.featureConfig.permissionMode ?? options.permissionMode
+  const resolvedPermissionMode = options.permissionMode ?? config.featureConfig.permissionMode ?? 'workspace-write'
   const resolvedTerseMode = getActiveTerseMode() ?? config.featureConfig.terseMode
   const rawMcp = (config.merged as Record<string, unknown>).mcp
   const mcpRaw = (): unknown => ({

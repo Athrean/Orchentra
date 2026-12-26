@@ -18,6 +18,7 @@ import { formatUntrustedReference } from './system-prompt'
 import type { ToolDispatchHost } from './tool-dispatch'
 import { runTurn, type TurnResult } from './provider-turn'
 import { contextManifest, RlmSession, untrustedReferenceSeed } from './rlm-session'
+import { startParallelReads, type ParallelBatch } from './parallel-reads'
 import { runToolStep } from './tool-step'
 import { appendCompactionNote, compactionNotesPath, renderCompactionNote } from './compaction-notes'
 import { maybeCompact, runCompletionGate } from './completion-step'
@@ -425,52 +426,69 @@ export class ConversationRuntime {
         return
       }
 
-      for (let callIndex = 0; callIndex < turn.toolCalls.length; callIndex++) {
-        const call = turn.toolCalls[callIndex]!
-        if (runState.state !== 'EXECUTE') {
-          runState = transitionRunState(runState, 'EXECUTE', this.now())
-          yield* this.emit({ kind: 'run_state', state: runState })
-        }
-        const check = loopDetector.record(call)
-        if (check.looping) {
-          // Break the loop: seal history with error results for this and any
-          // remaining calls (a dangling tool_use without a tool result would
-          // fail the next provider request), then end the run.
-          for (const skipped of turn.toolCalls.slice(callIndex)) {
-            const content = `loop detected: ${skipped.name} not executed — this call's signature repeated ${check.count}x recently; run stopped`
-            messages.push({ role: 'tool', content, toolCallId: skipped.id })
-            yield* this.emit({ kind: 'tool_result', result: { id: skipped.id, content, isError: true } })
+      // A looping call ends the run, so nothing from it onwards may start early.
+      const checks = turn.toolCalls.map((call) => loopDetector.record(call))
+      const loopIndex = checks.findIndex((check) => check.looping)
+      const runnable = loopIndex < 0 ? turn.toolCalls : turn.toolCalls.slice(0, loopIndex)
+      let batch: ParallelBatch | undefined
+
+      try {
+        for (let callIndex = 0; callIndex < turn.toolCalls.length; callIndex++) {
+          const call = turn.toolCalls[callIndex]!
+          if (runState.state !== 'EXECUTE') {
+            runState = transitionRunState(runState, 'EXECUTE', this.now())
+            yield* this.emit({ kind: 'run_state', state: runState })
           }
-          yield* this.emit({
-            kind: 'loop_detected',
-            toolName: call.name,
-            signature: check.signature,
-            count: check.count,
+          const check = checks[callIndex]!
+          if (check.looping) {
+            // Break the loop: seal history with error results for this and any
+            // remaining calls (a dangling tool_use without a tool result would
+            // fail the next provider request), then end the run.
+            for (const skipped of turn.toolCalls.slice(callIndex)) {
+              const content = `loop detected: ${skipped.name} not executed — this call's signature repeated ${check.count}x recently; run stopped`
+              messages.push({ role: 'tool', content, toolCallId: skipped.id })
+              yield* this.emit({ kind: 'tool_result', result: { id: skipped.id, content, isError: true } })
+            }
+            yield* this.emit({
+              kind: 'loop_detected',
+              toolName: call.name,
+              signature: check.signature,
+              count: check.count,
+            })
+            yield* this.emit({
+              kind: 'span_end',
+              spanId: stepSpanId,
+              endedAt: this.now(),
+              status: 'error',
+              attributes: { loop_signature: check.signature, tool: call.name },
+            })
+            yield* done('loop_detected')
+            return
+          }
+          if (!batch?.started.length) {
+            batch = await startParallelReads(this.toolHost(), runnable.slice(callIndex), budget)
+          }
+          const step = yield* runToolStep(this.toolHost(), this.rlm, emit, {
+            call,
+            started: batch?.started.shift(),
+            stepSpanId,
+            messages,
+            budget,
+            runState,
           })
-          yield* this.emit({
-            kind: 'span_end',
-            spanId: stepSpanId,
-            endedAt: this.now(),
-            status: 'error',
-            attributes: { loop_signature: check.signature, tool: call.name },
-          })
-          yield* done('loop_detected')
-          return
+          runState = step.runState
+          // A refused or blocked command returns an error with no data: it never ran.
+          if (
+            (call.name === 'bash' || call.name === 'pty') &&
+            (!step.result.isError || step.result.data !== undefined)
+          ) {
+            unverifiedEdit = false
+          } else if (resultMutatesWorkspace(step.result)) {
+            unverifiedEdit = true
+          }
         }
-        const step = yield* runToolStep(this.toolHost(), this.rlm, emit, {
-          call,
-          stepSpanId,
-          messages,
-          budget,
-          runState,
-        })
-        runState = step.runState
-        // A refused or blocked command returns an error with no data: it never ran.
-        if ((call.name === 'bash' || call.name === 'pty') && (!step.result.isError || step.result.data !== undefined)) {
-          unverifiedEdit = false
-        } else if (resultMutatesWorkspace(step.result)) {
-          unverifiedEdit = true
-        }
+      } finally {
+        await batch?.close()
       }
 
       yield* this.emit({

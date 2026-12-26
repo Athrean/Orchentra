@@ -19,10 +19,11 @@ export type CliAction =
       kind: 'prompt'
       prompt: string
       model: string
-      permissionMode: PermissionMode
+      /** Set only by an explicit flag, so that settings can fill the gap. */
+      permissionMode?: PermissionMode
       executionProfile?: ExecutionProfile
     }
-  | { kind: 'repl'; model: string; permissionMode: PermissionMode; executionProfile?: ExecutionProfile }
+  | { kind: 'repl'; model: string; permissionMode?: PermissionMode; executionProfile?: ExecutionProfile }
   | { kind: 'resume'; sessionPath: string }
   | { kind: 'session-replay'; idOrLatest: string }
   | {
@@ -86,7 +87,7 @@ const VALID_PERMISSION_MODES: PermissionMode[] = [
 export function parseArgs(argv: string[]): CliAction {
   const args = argv.slice(2)
   if (args.length === 0) {
-    return { kind: 'repl', model: defaultModel(), permissionMode: 'workspace-write' }
+    return { kind: 'repl', model: defaultModel() }
   }
 
   const first = args[0]
@@ -182,7 +183,7 @@ export function parseArgs(argv: string[]): CliAction {
   }
 
   let model = defaultModel()
-  let permissionMode: PermissionMode = 'workspace-write'
+  let permissionMode: PermissionMode | undefined
   let prompt = ''
   let resumePath: string | undefined
   let executionProfile: ExecutionProfile | undefined
@@ -227,11 +228,12 @@ export function parseArgs(argv: string[]): CliAction {
     return { kind: 'resume', sessionPath: resumePath }
   }
 
+  const overrides = { ...(permissionMode ? { permissionMode } : {}), ...(executionProfile ? { executionProfile } : {}) }
   if (prompt.length > 0) {
-    return { kind: 'prompt', prompt, model, permissionMode, ...(executionProfile ? { executionProfile } : {}) }
+    return { kind: 'prompt', prompt, model, ...overrides }
   }
 
-  return { kind: 'repl', model, permissionMode, ...(executionProfile ? { executionProfile } : {}) }
+  return { kind: 'repl', model, ...overrides }
 }
 
 export function renderHelp(): string {
@@ -262,7 +264,7 @@ USAGE
 FLAGS
   -p, --prompt <text>                 One-shot prompt (non-interactive)
   -m, --model <model>                 Model to use (overrides saved default)
-      --permission-mode <mode>        Permission mode: read-only, workspace-write, danger-full-access (or full-access)
+      --permission-mode <mode>        Permission mode: read-only, workspace-write, danger-full-access (or full-access); overrides settings
       --dangerously-skip-permissions  Shortcut for --permission-mode allow
       --execution-profile <profile>   Inference profile: direct (default), rlm (experimental), or minimal (core tools only)
       --resume <path>                 Resume a previous session

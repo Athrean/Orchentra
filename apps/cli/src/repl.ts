@@ -22,7 +22,7 @@ import { gitDiscoveryEnv } from '@orchentra/cli-core'
 
 export interface ReplOptions {
   model: string
-  permissionMode: PermissionMode
+  permissionMode?: PermissionMode
   cwd: string
   prompt?: string
   executionProfile?: ExecutionProfile

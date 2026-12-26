@@ -25,6 +25,10 @@ export async function runProviderTool(
   call: ToolCall,
   budget: RuntimeBudget,
 ): Promise<{ payload: ToolResultPayload; permission?: PermissionDecisionEvent }> {
+  // Checked here so that neither a queued read nor a later serial call starts after an abort.
+  if (host.deps.signal?.aborted) {
+    return { payload: { id: call.id, content: `aborted before ${call.name} started`, isError: true } }
+  }
   const binding = host.speculativeTools()?.bind(call.id, call.name, call.input) ?? null
   if (!binding) await host.speculativeTools()?.retainOnly()
   host.setSpeculativeBinding(binding)
@@ -36,14 +40,9 @@ export async function runProviderTool(
   }
 }
 
-async function runTool(
-  host: ToolDispatchHost,
-  call: ToolCall,
-  budget: RuntimeBudget,
-  options: { nonInteractivePermission?: boolean } = {},
-): Promise<{ payload: ToolResultPayload; permission?: PermissionDecisionEvent }> {
+function toolContext(host: ToolDispatchHost, call: ToolCall, budget: RuntimeBudget): ToolContext {
   const recoveryDir = verifiedRecoveryDir(toolResultPath(host.config.cwd, host.config.sessionId, call.id))
-  const ctx: ToolContext = {
+  return {
     sessionId: host.config.sessionId,
     cwd: host.config.cwd,
     // Trimmed results point the model at this session's recovery files, so the
@@ -68,6 +67,21 @@ async function runTool(
     programEnvironment: host.programEnvironment() ?? undefined,
     signal: host.deps.signal,
   }
+}
+
+/** The call as permission checks must see it: with any input still waiting in its session. */
+function withPendingInput(host: ToolDispatchHost, call: ToolCall, ctx: ToolContext): ToolCall {
+  ctx.pendingInput = host.deps.tools.pendingInput?.(call.name, call.input, ctx) ?? []
+  return ctx.pendingInput.length > 0 ? { ...call, pendingInput: ctx.pendingInput } : call
+}
+
+async function runTool(
+  host: ToolDispatchHost,
+  call: ToolCall,
+  budget: RuntimeBudget,
+  options: { nonInteractivePermission?: boolean } = {},
+): Promise<{ payload: ToolResultPayload; permission?: PermissionDecisionEvent }> {
+  const ctx = toolContext(host, call, budget)
 
   if (host.deps.sharedState?.planMode && !PLAN_MODE_ALLOWED_TOOLS.has(call.name)) {
     return {
@@ -105,9 +119,7 @@ async function runTool(
             reason: hookReason ?? 'denied by pre-tool hook',
           }
         : undefined
-    ctx.pendingInput = host.deps.tools.pendingInput?.(call.name, call.input, ctx) ?? []
-    const checked = ctx.pendingInput.length > 0 ? { ...call, pendingInput: ctx.pendingInput } : call
-    const decision = await host.deps.enforcer.enforce(checked, {
+    const decision = await host.deps.enforcer.enforce(withPendingInput(host, call, ctx), {
       mode: host.deps.permissionMode,
       askUser: options.nonInteractivePermission ? async () => 'deny' : host.deps.enforcerAskUser,
       store: host.deps.enforcerStore,
@@ -182,6 +194,29 @@ async function runTool(
 
     return { payload: { id: call.id, content: message, isError: true }, permission }
   }
+}
+
+/**
+ * Whether the permission check would let this call through silently. A dry run:
+ * nobody is prompted or notified, and `runTool` still makes the real decision.
+ */
+export async function allowedWithoutPrompt(
+  host: ToolDispatchHost,
+  call: ToolCall,
+  budget: RuntimeBudget,
+): Promise<boolean> {
+  const { deps, config } = host
+  if (!deps.enforcer || !deps.enforcerAskUser || !deps.permissionMode) return true
+  const checked = withPendingInput(host, call, toolContext(host, call, budget))
+  const decision = await deps.enforcer.enforce(checked, {
+    mode: deps.permissionMode,
+    askUser: async () => 'deny',
+    store: deps.enforcerStore,
+    policy: deps.enforcerPolicy,
+    toolRequirements: deps.enforcerToolRequirements,
+    workspaceRoot: config.cwd,
+  })
+  return decision.kind === 'allow'
 }
 
 export async function maybeStoreToolResult(
