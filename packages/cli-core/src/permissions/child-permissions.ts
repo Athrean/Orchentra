@@ -1,18 +1,18 @@
-import type { ConversationDeps } from '../runtime/conversation'
 import type { HookRunner } from '../runtime/hooks'
+import type { AskUser, Enforcer, EnforcerContext } from './enforcer'
+import type { PermissionStore } from './store'
 
 /** The enforcement inputs of a runtime; the permission mode travels separately. */
-export type PermissionDeps = Pick<
-  ConversationDeps,
-  | 'enforcer'
-  | 'enforcerAskUser'
-  | 'enforcerStore'
-  | 'enforcerNotifyDeny'
-  | 'enforcerPolicy'
-  | 'enforcerNotifyPolicy'
-  | 'enforcerToolRequirements'
-  | 'hookRunner'
->
+export interface PermissionDeps {
+  enforcer?: Enforcer
+  enforcerAskUser?: AskUser
+  enforcerStore?: PermissionStore
+  enforcerNotifyDeny?: EnforcerContext['notifyDeny']
+  enforcerPolicy?: EnforcerContext['policy']
+  enforcerNotifyPolicy?: EnforcerContext['notifyPolicy']
+  enforcerToolRequirements?: EnforcerContext['toolRequirements']
+  hookRunner?: HookRunner
+}
 
 /**
  * A parent's enforcement in the form its sub-agents run under: the same rules,

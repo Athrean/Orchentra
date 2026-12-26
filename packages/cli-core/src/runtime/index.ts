@@ -240,7 +240,7 @@ export { shouldCompact, compact, compactWithSummary, estimateMessagesTokens, def
 export type { ToolOutputBudgetResult } from './tool-output-budget'
 export { budgetToolOutput, DEFAULT_TOOL_OUTPUT_BUDGET_CHARS } from './tool-output-budget'
 
-export type { ConversationConfig, ConversationDeps, RunInput } from './conversation'
+export type { ConversationConfig, ConversationDeps, RunInput, RuntimeHost } from './conversation'
 export { ConversationRuntime } from './conversation'
 
 export type {

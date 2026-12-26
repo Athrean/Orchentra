@@ -1,4 +1,4 @@
-import { type UsageTotals, addUsage, emptyUsage, totalTokens } from './events'
+import { type DoneReason, type UsageTotals, addUsage, emptyUsage, totalTokens } from './events'
 import { estimatedCostUsd } from './usage'
 
 export interface BudgetConfig {
@@ -24,6 +24,12 @@ export interface BudgetState {
 export interface CostWarning {
   costUsd: number
   thresholdUsd: number
+}
+
+export function exhaustionReason(by: BudgetState['exhaustedBy']): DoneReason {
+  if (by === 'steps') return 'max_steps'
+  if (by === 'cost') return 'cost_exhausted'
+  return 'budget_exhausted'
 }
 
 export class RuntimeBudget {
