@@ -1,0 +1,55 @@
+.github/workflows/ci.yml
+  s_5b4a489b7b4487::t_bafae9325b9884 48-60
+package.json
+  s_db7e998a8fd9d6::t_33aeb66874f4e6 19
+  s_b0a536d26d1aaf::t_ef011fc2c9843c 13,40
+verify/tla/turn-model.tla.ts
+  s_db7e998a8fd9d6::t_67ed66be95be80 1-229
+bun.lock
+  s_b0a536d26d1aaf::t_946ce6731d59ae 16,300-337,986
+  s_d19de8268b2f37::t_b434684b34ca51 987
+verify/tla/pool-model.tla.ts
+  s_db7e998a8fd9d6::t_f95d77106d25e0 1-110
+.oxlintrc.json
+  s_b0a536d26d1aaf::t_6613c8109d15c6 1-10
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a7951a919749ebcc1e5eecdcf2c8a806efbff32c",
+  "prompts": {},
+  "sessions": {
+    "s_5b4a489b7b4487": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "36e32c1c-dfe3-4e20-84e9-d49899c0006e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_b0a536d26d1aaf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1722a18c-0e2c-40f5-9e20-95b2a6dbc182",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_d19de8268b2f37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "941fbf12-fdef-4096-898f-d853e4889719",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_db7e998a8fd9d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "69409621-525d-4e7a-8d52-e39bab953afc",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
