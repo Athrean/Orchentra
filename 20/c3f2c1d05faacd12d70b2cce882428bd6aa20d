@@ -1,0 +1,25 @@
+packages/cli-core/src/runtime/conversation.ts
+  s_86114c0a56401c::t_3fcf5078ec17e3 23,1053,1059
+packages/cli-core/src/runtime/tool-output-recovery.ts
+  s_86114c0a56401c::t_79ef099c020769 1-2,5,22-27,40-57,61-62
+packages/cli-core/tests/conversation.test.ts
+  s_86114c0a56401c::t_06adfec208f30d 19-20,22,1000-1016
+packages/cli-core/tests/tool-output-recovery.test.ts
+  s_86114c0a56401c::t_96231930e6ffd9 2-3,5,8-11,16-18,25-33,37-41,46,49,67-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "20c3f2c1d05faacd12d70b2cce882428bd6aa20d",
+  "prompts": {},
+  "sessions": {
+    "s_86114c0a56401c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c3ec9c59-688c-4295-9ab3-4ef42619b044",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
