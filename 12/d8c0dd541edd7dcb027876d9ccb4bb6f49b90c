@@ -1,0 +1,73 @@
+apps/cli/src/repl.ts
+  s_242875b9d778e9::t_42393c57b97573 25
+packages/cli-core/tests/parallel-reads.test.ts
+  s_69d255a1b56b6f::t_cefa30f6e9e03e 1-48,50-52,55-76,85-246
+  s_10c81b47b2d8e0::t_5a191231078517 49,53-54,77-84,247-324
+packages/cli-core/src/runtime/tool-dispatch.ts
+  s_10c81b47b2d8e0::t_edca8601e16221 28-31,43,45,70-84,203-207,210-211,220
+  s_242875b9d778e9::t_be2696cab2421b 199-202,208-209,212-219
+  s_d19de8268b2f37::t_434f5ded93f5d5 122,221
+packages/cli-tools/tests/subagent-roles.test.ts
+  s_242875b9d778e9::t_926ec77d577e17 3-4,48-57
+  s_d19de8268b2f37::t_bd9bb1cac62c0e 58
+apps/cli/tests/live-cli-factory.test.ts
+  s_242875b9d778e9::t_ebf353c1c329c1 1-6,32-94
+  s_d19de8268b2f37::t_b97d88df8c8a37 95
+packages/cli-tools/src/tools/subagent-roles.ts
+  s_242875b9d778e9::t_735c8f605b1604 1-7,111
+packages/cli-core/src/runtime/tool-step.ts
+  s_242875b9d778e9::t_50da06d09ed6fe 7,16-17
+  s_d19de8268b2f37::t_90acacf77a643e 30,38,42-43,127
+apps/cli/src/args.ts
+  s_10c81b47b2d8e0::t_8bbcf23c2ccdd1 267
+  s_242875b9d778e9::t_e0d2c33719f30e 22-23,26,90,186,231,233,236
+packages/cli-core/src/runtime/parallel-reads.ts
+  s_10c81b47b2d8e0::t_1a487df4e24a31 14-20,25,31,34,37,41-58,60-64
+  s_242875b9d778e9::t_b613cdaec0cde3 1-13,21-24,26-30,32-33,35-36,38-40,59,65-73
+apps/cli/src/live-cli-factory.ts
+  s_242875b9d778e9::t_dd7d3aea37f067 52-53,111
+packages/cli-core/src/runtime/conversation.ts
+  s_242875b9d778e9::t_76e6800e116425 429-432,434
+  s_10c81b47b2d8e0::t_986f751961d668 433,435-440,442-477,479-488,490-491
+  s_d19de8268b2f37::t_c0f948b29534a9 21
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "12d8c0dd541edd7dcb027876d9ccb4bb6f49b90c",
+  "prompts": {},
+  "sessions": {
+    "s_10c81b47b2d8e0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e84fc976-c0bd-4931-9a0c-4a6514d6e1eb",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_242875b9d778e9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "35e0b54a-acfe-486b-848c-144494224a0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_69d255a1b56b6f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b2eb4faf-b2e6-4693-b6f0-b174362147e1",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_d19de8268b2f37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "941fbf12-fdef-4096-898f-d853e4889719",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
