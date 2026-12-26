@@ -1,0 +1,25 @@
+.oxlintrc.json
+  s_b0a536d26d1aaf::t_6613c8109d15c6 1-10
+bun.lock
+  s_b0a536d26d1aaf::t_946ce6731d59ae 16,300-337,986-987
+package.json
+  s_b0a536d26d1aaf::t_ef011fc2c9843c 13,39
+packages/cli-api/tests/gemini-code-assist.test.ts
+  s_b0a536d26d1aaf::t_ce129a7309d804 82
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8e6b2f394a4efb90eabf63d6eb33f077c599588a",
+  "prompts": {},
+  "sessions": {
+    "s_b0a536d26d1aaf": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1722a18c-0e2c-40f5-9e20-95b2a6dbc182",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
