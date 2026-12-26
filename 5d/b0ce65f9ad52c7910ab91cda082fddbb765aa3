@@ -1,0 +1,31 @@
+apps/cli/tests/execution-profile-wire.test.ts
+  s_1dee26ade86b69::t_f627a0a20356e7 2,81-93
+packages/cli-core/src/runtime/index.ts
+  s_1dee26ade86b69::t_66c513372cfe64 313
+packages/cli-core/src/runtime/run-process.ts
+  s_1dee26ade86b69::t_382beb427677b9 118-129
+packages/cli-tools/src/tools/git-tools.ts
+  s_1dee26ade86b69::t_50168a68b42b0e 2,10-11,32,65,95
+packages/cli-tools/src/tools/worktree-writers.ts
+  s_1dee26ade86b69::t_963f2e2e98c5d5 4,29
+packages/cli-tools/tests/git-tools.test.ts
+  s_1dee26ade86b69::t_1548fa1618f53f 159-170
+packages/cli-tools/tests/worktree-writers.test.ts
+  s_1dee26ade86b69::t_efa0886d09ab04 81-92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5db0ce65f9ad52c7910ab91cda082fddbb765aa3",
+  "prompts": {},
+  "sessions": {
+    "s_1dee26ade86b69": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "102f30ba-822a-4614-a044-ebcdbc4bcb50",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
