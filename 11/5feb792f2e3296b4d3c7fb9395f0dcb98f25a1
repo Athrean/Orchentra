@@ -1,0 +1,39 @@
+apps/cli/src/live-cli.ts
+  s_69d255a1b56b6f::t_4cecb7e0a660d8 45,426-429
+apps/cli/tests/execution-profile-wire.test.ts
+  s_69d255a1b56b6f::t_302abc44551210 9-13,15-20,26,66-80
+packages/cli-core/src/runtime/execution-profile.ts
+  s_69d255a1b56b6f::t_02eb77ac08b97d 40-48,54,56
+packages/cli-core/src/runtime/tool-output-budget.ts
+  s_69d255a1b56b6f::t_5c4838c668ba2c 17-20,23-28,33,36-37,66-68
+packages/cli-core/src/runtime/tool-step.ts
+  s_69d255a1b56b6f::t_b16764fec1551e 70,77
+packages/cli-core/tests/tool-output-budget.test.ts
+  s_69d255a1b56b6f::t_c4ea895da6951d 73-103
+packages/cli-tools/src/file-ops.ts
+  s_69d255a1b56b6f::t_57e4f9354ca6fc 375-379,398-426,478
+packages/cli-tools/src/profile-tools.ts
+  s_69d255a1b56b6f::t_e9e7492ab9c924 12-50,57-58
+packages/cli-tools/tests/file-ops.test.ts
+  s_69d255a1b56b6f::t_32e8c1a6d477a5 132,137-143,145-194
+packages/cli-tools/tests/lean-tool-profile.test.ts
+  s_69d255a1b56b6f::t_d9ca6322563ddb 8,56-82,110
+packages/cli-tools/tests/tool-output-recovery.test.ts
+  s_69d255a1b56b6f::t_6405e381137488 14,48,90-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "115feb792f2e3296b4d3c7fb9395f0dcb98f25a1",
+  "prompts": {},
+  "sessions": {
+    "s_69d255a1b56b6f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b2eb4faf-b2e6-4693-b6f0-b174362147e1",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
