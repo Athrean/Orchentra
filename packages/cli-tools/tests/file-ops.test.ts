@@ -129,17 +129,69 @@ describe('editFile', () => {
     await Bun.write(path, original)
 
     await expect(editFile(path, 'setup()\n\treturn curentValue\ncleanup()', 'replacement', false)).rejects.toThrow(
-      /old_string not found.*line 4: setup\(\)/,
+      /old_string not found.*line 4/,
     )
     expect(await Bun.file(path).text()).toBe(original)
   })
 
-  test('shortens long mismatch snippets', async () => {
-    const path = tempPath('edit-long-mismatch.txt')
-    await Bun.write(path, `heading\nconst target = ${'x'.repeat(200)}`)
-    await expect(editFile(path, 'const target = y', 'replacement', false)).rejects.toThrow(
-      /line 2: const target = x{1,120}…$/,
+  /** The numbered lines of the mismatch error, without the sentence above them. */
+  async function mismatchWindow(name: string, content: string, oldString: string): Promise<string[]> {
+    const path = tempPath(name)
+    await Bun.write(path, content)
+    const error = await editFile(path, oldString, 'replacement', false).then(
+      () => null,
+      (e: Error) => e,
     )
+    expect(error?.message).toContain('old_string not found')
+    return error!.message.split('\n').slice(1)
+  }
+
+  const numbered = Array.from({ length: 40 }, (_, i) => `\tvalue${i + 1} = compute(${i + 1})`)
+
+  test('a mismatch shows three exact lines either side, enough to retry without a read', async () => {
+    const shown = await mismatchWindow('edit-window.txt', numbered.join('\n'), '    value20 = compute(20)')
+    expect(shown).toEqual(numbered.slice(16, 23).map((line, i) => `${17 + i}|${line}`))
+
+    const path = tempPath('edit-window-retry.txt')
+    await Bun.write(path, numbered.join('\n'))
+    const line = shown[3]!.slice(shown[3]!.indexOf('|') + 1)
+    await editFile(path, line, '\tvalue20 = 0', false)
+    expect(await Bun.file(path).text()).toContain('\tvalue20 = 0\n')
+  })
+
+  test('the window centres on the first line that differs, not on the start of a long old_string', async () => {
+    const old = [...numbered.slice(4, 29), '\tvalue30 = wrong(30)', '\tvalue31 = compute(31)'].join('\n')
+    const shown = await mismatchWindow('edit-window-block.txt', numbered.join('\n'), old)
+    expect(shown[0]).toBe('27|\tvalue27 = compute(27)')
+    expect(shown).toContain('30|\tvalue30 = compute(30)')
+    expect(shown).toHaveLength(7)
+  })
+
+  test('the window stops at the edges of the file', async () => {
+    expect(await mismatchWindow('edit-window-top.txt', 'alpha one\nbeta\ngamma', 'alpha two')).toEqual([
+      '1|alpha one',
+      '2|beta',
+      '3|gamma',
+    ])
+    expect(await mismatchWindow('edit-window-empty.txt', '', 'anything')).toEqual(['1|'])
+    // old_string runs past the last line.
+    expect((await mismatchWindow('edit-window-end.txt', 'alpha\nbeta', 'alpha\nbeta\ngamma')).at(-1)).toBe('2|beta')
+  })
+
+  test('long lines are bounded, giving up the farthest neighbours first', async () => {
+    const wide = Array.from({ length: 9 }, (_, i) => `row${i + 1} ${'x'.repeat(150)}`)
+    const shown = await mismatchWindow('edit-window-wide.txt', wide.join('\n'), 'row5 y')
+    expect(shown.join('\n').length).toBeLessThanOrEqual(600)
+    expect(shown.map((line) => line.split('|')[0])).toEqual(['4', '5', '6'])
+
+    const single = await mismatchWindow(
+      'edit-long-mismatch.txt',
+      `heading\nconst target = ${'x'.repeat(5000)}`,
+      'const target = y',
+    )
+    expect(single).toHaveLength(1)
+    expect(single[0]).toMatch(/^2\|const target = x+…$/)
+    expect(single[0]!.length).toBeLessThanOrEqual(600)
   })
 
   test('rejects an ambiguous old_string instead of silently replacing the first occurrence', async () => {

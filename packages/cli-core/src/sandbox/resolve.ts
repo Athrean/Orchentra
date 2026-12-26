@@ -16,7 +16,9 @@ export interface SandboxRequestOverrides {
 
 export interface SandboxCapabilityProbe {
   namespaceSupported(): boolean
-  filesystemSupported?(): boolean
+  filesystemSupported?(cwd: string): boolean
+  /** Why `filesystemSupported` said no, when there is more to say than that it is unavailable. */
+  filesystemFallbackReason?(): string | undefined
   containerEnvironment(): ContainerEnvironment
 }
 
@@ -39,7 +41,7 @@ export function resolveSandboxStatusForRequest(
   const namespaceSupported = probe.namespaceSupported()
   const networkSupported = namespaceSupported
   const filesystemRequested = request.enabled && request.filesystem_mode !== 'off'
-  const filesystemActive = filesystemRequested && (probe.filesystemSupported?.() ?? false)
+  const filesystemActive = filesystemRequested && (probe.filesystemSupported?.(cwd) ?? false)
   const fallbackReasons: string[] = []
 
   if (request.enabled && request.namespace_restrictions && !namespaceSupported) {
@@ -49,7 +51,8 @@ export function resolveSandboxStatusForRequest(
     fallbackReasons.push('network isolation unavailable (requires Linux with `unshare`)')
   }
   if (filesystemRequested && !filesystemActive) {
-    fallbackReasons.push('filesystem isolation unavailable')
+    const reason = probe.filesystemFallbackReason?.()
+    fallbackReasons.push(`filesystem isolation unavailable${reason ? `: ${reason}` : ''}`)
   }
   if (request.enabled && request.filesystem_mode === 'allow-list' && request.allowed_mounts.length === 0) {
     fallbackReasons.push('filesystem allow-list requested without configured mounts')

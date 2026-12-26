@@ -2,7 +2,12 @@ import { afterEach, beforeEach, expect, test } from 'bun:test'
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadTerminalBenchTask, runTerminalBenchSmoke, type TerminalBenchTrajectory } from '../src/evals'
+import {
+  buildTerminalBenchInvocation,
+  loadTerminalBenchTask,
+  runTerminalBenchSmoke,
+  type TerminalBenchTrajectory,
+} from '../src/evals'
 
 let root: string
 let workdir: string
@@ -25,7 +30,7 @@ beforeEach(async () => {
     const mode = process.env.SMOKE_MODE
     if (mode === 'startup-error') process.exit(1)
     if (process.env.ORCHENTRA_MODEL || process.env.DOTENV_ONLY || !process.env.HOME?.includes('orchentra-tbench-') ||
-        args[args.indexOf('--permission-mode') + 1] !== 'workspace-write' ||
+        args[args.indexOf('--permission-mode') + 1] !== 'full-access' ||
         args[args.indexOf('--model') + 1] !== 'fixture-model') process.exit(2)
     const usage = { inputTokens: 10, outputTokens: 3, cacheReadTokens: 4, cacheCreationTokens: 2 }
     const reason = mode ?? 'stop'
@@ -87,6 +92,17 @@ test('loads Terminal-Bench YAML, Markdown with Harbor timeouts, and a JSON fixtu
 
 const task = { id: 'smoke', instruction: '-p is literal\n$(exit 1)', timeoutSec: 3, verifierTimeoutSec: 1 }
 const checkAnswer = ['sh', '-c', 'test "$(cat answer.txt)" = 42']
+
+test.each([
+  [undefined, 'full-access'],
+  ['full-access', 'full-access'],
+  ['danger-full-access', 'danger-full-access'],
+  ['workspace-write', 'workspace-write'],
+  ['read-only', 'read-only'],
+] as const)('permission mode %s is passed to the CLI as %s', (permissionMode, expected) => {
+  const { cmd } = buildTerminalBenchInvocation(task, { command, workdir, outputDir, permissionMode }, root)
+  expect(cmd.slice(command.length)).toEqual(['--permission-mode', expected, '-p', task.instruction])
+})
 
 function runSmoke(mode?: string, verifier?: string[], timeoutSec = task.timeoutSec): Promise<TerminalBenchTrajectory> {
   return runTerminalBenchSmoke(
@@ -187,7 +203,7 @@ test('the real CLI smoke entry point exits headlessly with an isolated credentia
   await writeFile(fixture, JSON.stringify(task))
   const script = join(import.meta.dir, '../../../scripts/tbench-smoke.ts')
   const child = Bun.spawn(
-    [process.execPath, '--no-env-file', script, fixture, workdir, outputDir, '--permission-mode', 'danger-full-access'],
+    [process.execPath, '--no-env-file', script, fixture, workdir, outputDir, '--permission-mode', 'full-access'],
     { env: { PATH: process.env.PATH ?? '/usr/bin:/bin' }, stdin: 'ignore' },
   )
   expect(await child.exited).toBe(1)
@@ -273,15 +289,16 @@ test('the smoke entry point forwards the execution profile and the local login',
 }, 30_000)
 
 test.each([
-  { mode: 'default permissions', permissionMode: undefined, shellWrites: false },
-  { mode: 'danger-full-access', permissionMode: 'danger-full-access' as const, shellWrites: true },
+  { mode: 'default permissions', permissionMode: undefined, shellWrites: true },
+  { mode: 'full-access', permissionMode: 'full-access' as const, shellWrites: true },
+  { mode: 'workspace-write', permissionMode: 'workspace-write' as const, shellWrites: false },
 ])(
   'runs the real headless CLI with $mode for a shell write',
   async ({ permissionMode, shellWrites }) => {
     const cli = join(import.meta.dir, '../../../apps/cli/src/main.ts')
     const preload = join(root, 'provider.ts')
     const providerUrl = 'http://127.0.0.1:1/v1'
-    const shellCommand = 'echo 42 > answer.txt'
+    const shellCommand = 'echo 42 > answer.txt; echo "$HOME" > home.txt'
     // Stub the provider's HTTP response inside the child so the CLI and shell run without a network listener.
     await writeFile(
       preload,
@@ -329,7 +346,12 @@ test.each([
     )
     const answer = Bun.file(join(workdir, 'answer.txt'))
     expect(await answer.exists()).toBe(shellWrites)
-    if (shellWrites) expect(await answer.text()).toBe('42\n')
+    if (shellWrites) {
+      expect(await answer.text()).toBe('42\n')
+      // A sandboxed command would report its sandbox status and be given a home inside the workspace.
+      expect(JSON.stringify(result.steps)).not.toContain('[sandbox')
+      expect(await Bun.file(join(workdir, 'home.txt')).text()).not.toContain('.sandbox-home')
+    }
   },
   15_000,
 )

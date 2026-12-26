@@ -4,8 +4,8 @@ import {
   buildSystemPrompt,
   executionProfilePrompt,
   resolveExecutionProfile,
-  spinePrompt,
   type ModelProfile,
+  type ToolDefinition,
 } from '@orchentra/cli-core'
 import { BUILTIN_TOOLS, DefaultToolRegistry } from '../src/tool-registry'
 import { applyModelProfile, MINIMAL_TOOLS } from '../src/profile-tools'
@@ -53,6 +53,33 @@ describe('minimal tool profile', () => {
   })
 })
 
+describe('minimal tool schemas', () => {
+  interface Schema {
+    properties: Record<string, unknown>
+    required: string[]
+  }
+  const tool = (tools: ToolDefinition[], name: string): ToolDefinition => tools.find((t) => t.name === name)!
+  const schema = (tools: ToolDefinition[], name: string): Schema => tool(tools, name).inputSchema as unknown as Schema
+
+  test('trim bash and pty without changing what they run or the default profile', () => {
+    for (const name of ['bash', 'pty']) {
+      const [lean, full] = [tool(MINIMAL_TOOLS, name), tool(BUILTIN_TOOLS, name)]
+      expect(lean.execute).toBe(full.execute)
+      expect(lean.level).toBe(full.level)
+      expect(schema(MINIMAL_TOOLS, name).required).toEqual(schema(BUILTIN_TOOLS, name).required)
+    }
+    expect(Object.keys(schema(MINIMAL_TOOLS, 'pty').properties)).toEqual(
+      Object.keys(schema(BUILTIN_TOOLS, 'pty').properties),
+    )
+    expect(schema(BUILTIN_TOOLS, 'bash').properties).toHaveProperty('description')
+    expect(schema(MINIMAL_TOOLS, 'bash').properties).not.toHaveProperty('description')
+  })
+
+  test('bash states the timeout unit', () => {
+    expect(JSON.stringify(schema(MINIMAL_TOOLS, 'bash').properties.timeout)).toContain('Seconds')
+  })
+})
+
 describe('byte-stable prefix', () => {
   test('tool order does not depend on registration order', () => {
     expect(wire(new DefaultToolRegistry([...BUILTIN_TOOLS].reverse()))).toBe(wire(new DefaultToolRegistry()))
@@ -80,7 +107,7 @@ describe('byte-stable prefix', () => {
   test('static system prompt is identical across turns with different run state', () => {
     const turn = (state: string): string =>
       buildSystemPrompt({
-        staticParts: [agentSystemPrompt('minimal'), spinePrompt({ taskFocus: 'runtime agent' })],
+        staticParts: [agentSystemPrompt('minimal')],
         trustedDynamicParts: [state],
       }).static
     expect(turn('CURRENT SESSION GOAL: a')).toBe(turn('CURRENT SESSION GOAL: b'))

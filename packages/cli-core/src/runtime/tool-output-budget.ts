@@ -14,17 +14,27 @@ export interface ToolOutputBudgetResult {
 // (errors/summaries cluster at the ends) with a visible marker; the full result
 // still flows to the display + session log, so nothing is lost.
 //
+// A failed result gives most of its budget to the tail: bash puts stderr last, and
+// stack traces and test summaries end the output. Its tail is cut at the exact
+// budget, since snapping to a newline can drop the end of a long error line.
+//
 // Char budget is a ~chars/4 token proxy — swap in a real tokenizer only if
 // attribution accuracy ever matters more than the zero-dep simplicity.
-export function budgetToolOutput(content: string, maxChars: number, recoveryPath?: string): ToolOutputBudgetResult {
+export function budgetToolOutput(
+  content: string,
+  maxChars: number,
+  recoveryPath?: string,
+  failed = false,
+): ToolOutputBudgetResult {
   const originalChars = content.length
   if (maxChars <= 0 || originalChars <= maxChars) {
     return { content, trimmed: false, originalChars, keptChars: originalChars }
   }
-  const headChars = Math.ceil(maxChars / 2)
+  const headChars = Math.ceil(maxChars / (failed ? 4 : 2))
   const tailChars = maxChars - headChars
   const headEnd = headCut(content, headChars)
-  const tailStart = tailCut(content, originalChars - tailChars)
+  const tailIdeal = originalChars - tailChars
+  const tailStart = failed ? safeTailStart(content, tailIdeal) : tailCut(content, tailIdeal)
   const head = content.slice(0, headEnd)
   const tail = content.slice(tailStart)
   const dropped = originalChars - head.length - tail.length
@@ -53,7 +63,9 @@ function tailCut(content: string, ideal: number): number {
   if (ideal >= content.length) return content.length
   if (content[ideal - 1] === '\n') return ideal
   const newline = content.indexOf('\n', ideal)
-  if (newline >= 0 && newline < content.length - 1) return newline + 1
+  // Snapping past one very long line would throw away most of the tail.
+  const nearby = newline - ideal <= (content.length - ideal) / 2
+  if (newline >= 0 && newline < content.length - 1 && nearby) return newline + 1
   return safeTailStart(content, ideal)
 }
 

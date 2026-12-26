@@ -11,6 +11,7 @@ import {
   type ToolDefinition,
 } from '@orchentra/cli-core'
 import { agentTool } from '../src/tools/agent-tool'
+import { bashTool } from '../src/tools/bash-tool'
 import { fileReadTool } from '../src/tools/file-read-tool'
 import { grepTool } from '../src/tools/grep-tool'
 import { DefaultToolRegistry } from '../src'
@@ -44,7 +45,7 @@ async function run(provider: Provider, toolOutputBudgetChars?: number): Promise<
       },
       {
         provider,
-        tools: new DefaultToolRegistry([build, fileReadTool, grepTool, agentTool]),
+        tools: new DefaultToolRegistry([build, bashTool, fileReadTool, grepTool, agentTool]),
         systemPrompt: buildSystemPrompt({ staticParts: ['root'], dynamicParts: [] }),
         traceSink: { append: () => {}, finalize: () => {} },
         permissionMode: 'danger-full-access',
@@ -84,6 +85,31 @@ test('the model can page and search the full output at the path in the trim mark
   expect(results[1]).toBe('log line 3000\nlog line 3001')
   expect(results[2]).toContain('log line 3210')
   expect(results[3]).toContain('escapes workspace boundary')
+})
+
+test('a failed command keeps its whole stderr trace and stays recoverable in full', async () => {
+  let results: string[] = []
+  const command =
+    "seq -f 'compiled %g' 1 4000; echo 'TypeError: boom' >&2; seq -f '    at frame (src/app.ts:%g)' 1 450 >&2; exit 3"
+  await run({
+    async *stream(request) {
+      results = toolResults(request.messages)
+      const path = /on (\S+\.txt) or grep/.exec(results[0] ?? '')?.[1]
+      const calls = [
+        { name: 'bash', input: { command } },
+        { name: 'grep_search', input: { pattern: '^compiled 2000$', path, output_mode: 'content' } },
+      ]
+      const call = calls[results.length]
+      if (call) yield { kind: 'tool-use', call: { ...call, id: `call-${results.length}` } }
+      yield { kind: 'finish', stopReason: call ? 'tool_use' : 'end_turn' }
+    },
+  })
+  expect(results[0]).toStartWith('exit code 3\ncompiled 1\n')
+  expect(results[0]).toContain('TypeError: boom\n    at frame (src/app.ts:1)\n')
+  expect(results[0]).toContain('    at frame (src/app.ts:450)\n')
+  expect(results[0]).not.toContain('compiled 2000\n')
+  expect(results[0]!.length).toBeLessThan(24_500)
+  expect(results[1]).toContain('compiled 2000')
 })
 
 for (const [budget, trimmed] of [

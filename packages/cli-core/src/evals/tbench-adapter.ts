@@ -24,8 +24,11 @@ export interface TerminalBenchSmokeOptions {
   /** CLI executable and any launcher arguments, e.g. ['bun', '--no-env-file', '/repo/apps/cli/src/main.ts']. */
   command: string[]
   model?: string
-  /** Defaults to workspace-write. Opt into danger-full-access for unattended mutating shell commands. */
-  permissionMode?: ResolvedPermissionMode
+  /**
+   * Defaults to full-access, because nobody can approve a shell command in a headless run. Commands then
+   * run without a sandbox, so run the trial in a container or choose a stricter mode.
+   */
+  permissionMode?: ResolvedPermissionMode | 'full-access'
   executionProfile?: ExecutionProfile
   /** Saved logins to expose to the agent. Linked, not copied, so a token refreshed during the run is kept. */
   credentialsFile?: string
@@ -154,7 +157,7 @@ export function buildTerminalBenchInvocation(
 ): { cmd: string[]; cwd: string; timeoutMs: number; env: Record<string, string> } {
   if (!task.instruction.trim() || !options.command[0])
     throw new Error('Terminal-Bench requires an instruction and CLI command')
-  const cmd = [...options.command, '--permission-mode', options.permissionMode ?? 'workspace-write']
+  const cmd = [...options.command, '--permission-mode', options.permissionMode ?? 'full-access']
   if (options.model) cmd.push('--model', options.model)
   if (options.executionProfile) cmd.push('--execution-profile', options.executionProfile)
   cmd.push('-p', task.instruction)

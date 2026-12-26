@@ -1,5 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, relative } from 'node:path'
 import { wrapBashCommand } from '../src/sandbox'
@@ -148,9 +158,9 @@ describe('Landlock helper discovery', () => {
     return path
   }
 
-  function wrapWith(bin: string): NonNullable<ReturnType<typeof wrapBashCommand>> {
+  function wrapWith(bin: string, cwd = '/workspace'): NonNullable<ReturnType<typeof wrapBashCommand>> {
     process.env.ORCHENTRA_SANDBOX_BIN = bin
-    return wrapBashCommand('echo ok', '/workspace', {
+    return wrapBashCommand('echo ok', cwd, {
       config: defaultSandboxConfig(),
       overrides: { namespace_restrictions: false },
     })!
@@ -182,5 +192,114 @@ describe('Landlock helper discovery', () => {
     expect(status.active).toBe(false)
     expect(status.fallback_reason).toContain('filesystem isolation unavailable')
     expect(command).toBeNull()
+  })
+
+  describe('on the workspace filesystem', () => {
+    const reason = 'Landlock unsupported on workspace filesystem'
+    // Its own mount on both Linux and macOS, so its device differs from the temporary directory's.
+    const otherMount = '/dev'
+    let workspace: string
+
+    beforeEach(() => {
+      workspace = join(realpathSync(dir), 'workspace')
+      mkdirSync(workspace)
+    })
+
+    /** Accepts the kernel trial run, then runs `onWorkspace` for each trial run with a workspace, whose path is $4. */
+    function helperRunning(onWorkspace: string): string {
+      const path = join(dir, 'orchentra-sandbox')
+      const script = `#!/bin/sh\n[ "$3" = --rw ] || exit 0\necho "$4" >> '${join(dir, 'probed')}'\n${onWorkspace}\n`
+      writeFileSync(path, script, { mode: 0o755 })
+      return path
+    }
+    const probed = (): string[] => readFileSync(join(dir, 'probed'), 'utf8').trim().split('\n')
+    const runCommand = 'while [ "$1" != -- ]; do shift; done; shift; exec "$@"'
+
+    test('mount that works under Landlock → active, and the trial run leaves nothing behind', () => {
+      const bin = helperRunning(runCommand)
+      const { command, status } = wrapWith(bin, workspace)
+      expect(status.filesystem_active).toBe(true)
+      expect(status.fallback_reason).toBeUndefined()
+      expect(command?.program).toBe(bin)
+      expect(probed()).toEqual([workspace])
+      expect(readdirSync(workspace)).toEqual([])
+    })
+
+    test('mount that denies access under Landlock → inactive with the reason, and not wrapped', () => {
+      const { command, status } = wrapWith(helperRunning('exit 2'), workspace)
+      expect(status.filesystem_active).toBe(false)
+      expect(status.active).toBe(false)
+      expect(status.fallback_reason).toContain(reason)
+      expect(command).toBeNull()
+      expect(readdirSync(workspace)).toEqual([])
+    })
+
+    test('the answer is kept per device', () => {
+      const sibling = join(dir, 'sibling')
+      mkdirSync(sibling)
+      const bin = helperRunning(`[ "$4" = ${otherMount} ]`)
+      const active = (cwd: string): boolean => wrapWith(bin, cwd).status.filesystem_active
+      expect([workspace, sibling, otherMount, workspace, otherMount].map(active)).toEqual([
+        false,
+        false,
+        true,
+        false,
+        true,
+      ])
+      expect(probed()).toEqual([workspace, otherMount])
+    })
+
+    test('a symlinked workspace is tried by its real path, since the helper ignores symlinks', () => {
+      const link = join(dir, 'link')
+      symlinkSync(workspace, link)
+      wrapWith(helperRunning(runCommand), link)
+      expect(probed()).toEqual([workspace])
+    })
+
+    test.each([
+      ['the workspace is unusable without Landlock too', 'rm -rf "$4"; exit 2'],
+      ['the helper could not apply the sandbox', 'exit 125'],
+      ['the helper was killed', 'kill -9 $$'],
+    ])('stays active when %s', (_, onWorkspace) => {
+      const { command, status } = wrapWith(helperRunning(onWorkspace), workspace)
+      expect(status.filesystem_active).toBe(true)
+      expect(command).not.toBeNull()
+    })
+
+    // Exercises the real helper: set ORCHENTRA_SANDBOX_TEST_BIN, and ORCHENTRA_SANDBOX_TEST_BIND_MOUNT to
+    // a directory shared from a macOS or Windows host.
+    const realHelper = process.env.ORCHENTRA_SANDBOX_TEST_BIN
+    const run = (command: string, cwd: string): { exitCode: number; stdout: string; active: boolean } => {
+      process.env.ORCHENTRA_SANDBOX_BIN = realHelper
+      const wrapped = wrapBashCommand(command, cwd, {
+        config: defaultSandboxConfig(),
+        overrides: { namespace_restrictions: false },
+      })!
+      const argv = wrapped.command ? [wrapped.command.program, ...wrapped.command.args] : ['sh', '-c', command]
+      const { exitCode, stdout } = Bun.spawnSync(argv, { cwd })
+      return { exitCode, stdout: stdout.toString(), active: wrapped.status.filesystem_active }
+    }
+
+    test.skipIf(!realHelper)('real helper: native filesystem stays confined', () => {
+      const outside = mkdtempSync('/opt/orchentra-outside-')
+      try {
+        expect(run('echo hi > file && ls .', workspace)).toEqual({ exitCode: 0, stdout: 'file\n', active: true })
+        expect(run(`echo x > ${outside}/file`, workspace)).toMatchObject({ active: true, exitCode: expect.any(Number) })
+        expect(existsSync(join(outside, 'file'))).toBe(false)
+      } finally {
+        rmSync(outside, { recursive: true, force: true })
+      }
+    })
+
+    const bindMount = process.env.ORCHENTRA_SANDBOX_TEST_BIND_MOUNT
+    test.skipIf(!realHelper || !bindMount)('real helper: a host bind mount is reported and stays usable', () => {
+      const cwd = mkdtempSync(join(bindMount!, 'orchentra-mount-'))
+      try {
+        expect(run('echo hi > file && ls .', cwd)).toEqual({ exitCode: 0, stdout: 'file\n', active: false })
+        expect(wrapWith(realHelper!, cwd).status.fallback_reason).toContain(reason)
+      } finally {
+        rmSync(cwd, { recursive: true, force: true })
+      }
+    })
   })
 })

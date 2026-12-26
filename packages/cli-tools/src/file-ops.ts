@@ -372,7 +372,11 @@ function lineSimilarity(expected: string, candidate: string): number {
   return (prefix + suffix) / Math.max(expected.length, candidate.length)
 }
 
-function closestEditLine(content: string, oldString: string): string {
+const EDIT_WINDOW_LINES = 3
+const EDIT_WINDOW_CHARS = 600
+
+/** Where `oldString` nearly matches, with enough exact text around it to correct the edit without a read. */
+function closestEditWindow(content: string, oldString: string): string {
   const normalizeWhitespace = (line: string): string => line.trim().replace(/\s+/g, ' ')
   const lines = content.split('\n')
   const candidates = lines.map(normalizeWhitespace)
@@ -391,9 +395,35 @@ function closestEditLine(content: string, oldString: string): string {
     }
   }
 
-  const line = lines[bestIndex]!.trim()
-  const snippet = line.length > 120 ? `${line.slice(0, 119)}…` : line || '(empty line)'
-  return `line ${bestIndex + 1}: ${snippet}`
+  // Centre on the first line that differs: the start of a long old_string is often right.
+  const expected = oldString.replace(/^(?:[^\S\n]*\n)+/, '').split('\n')
+  const differing = expected.findIndex((line, offset) => {
+    const actual = lines[bestIndex + offset]
+    if (actual === undefined) return true
+    if (offset === 0) return !actual.endsWith(line)
+    return offset === expected.length - 1 ? !actual.startsWith(line) : actual !== line
+  })
+  const focus = Math.min(bestIndex + Math.max(differing, 0), lines.length - 1)
+
+  const numbered = (index: number): string => `${index + 1}|${lines[index]}`
+  let start = Math.max(0, focus - EDIT_WINDOW_LINES)
+  let end = Math.min(lines.length - 1, focus + EDIT_WINDOW_LINES)
+  const shown = lines.slice(start, end + 1).map((_, offset) => numbered(start + offset))
+  while (shown.length > 1 && shown.join('\n').length > EDIT_WINDOW_CHARS) {
+    if (focus - start > end - focus) {
+      shown.shift()
+      start++
+    } else {
+      shown.pop()
+      end--
+    }
+  }
+  let window = shown.join('\n')
+  if (window.length > EDIT_WINDOW_CHARS) {
+    // Do not leave half of a surrogate pair at the cut.
+    window = `${window.slice(0, EDIT_WINDOW_CHARS - 1).replace(/[\uD800-\uDBFF]$/, '')}…`
+  }
+  return `line ${bestIndex + 1}, first difference at line ${focus + 1} (shown as number|text):\n${window}`
 }
 
 function originalEditParts(original: string, parts: string[], matchLength: number): string[] {
@@ -445,7 +475,7 @@ export async function editFile(
   const parts = normalizedFile.split(oldText)
   const occurrences = parts.length - 1
   if (occurrences < 1) {
-    throw new Error(`old_string not found in file; closest match at ${closestEditLine(normalizedFile, oldText)}`)
+    throw new Error(`old_string not found in file; closest match at ${closestEditWindow(normalizedFile, oldText)}`)
   }
   if (occurrences > 1 && !replaceAll) {
     throw new Error(

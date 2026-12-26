@@ -6,16 +6,24 @@ import { join, resolve } from 'node:path'
 const ENTRY = resolve(import.meta.dir, '../src/main.ts')
 const MINIMAL = ['bash', 'edit_file', 'glob_search', 'grep_search', 'pty', 'read_file', 'write_file']
 
-/** Run the real entry point against a fake provider; returns the tool names of every request it received. */
+interface WireRequest {
+  messages: { role: string; content: string }[]
+  tools: { function: { name: string } }[]
+}
+
 async function toolsSent(dir: string, args: string[], env: Record<string, string> = {}): Promise<string[][]> {
-  const sent: string[][] = []
+  return (await requestsSent(dir, args, env)).map((body) => body.tools.map((t) => t.function.name))
+}
+
+/** Run the real entry point against a fake provider; returns every request body it received. */
+async function requestsSent(dir: string, args: string[], env: Record<string, string> = {}): Promise<WireRequest[]> {
+  const sent: WireRequest[] = []
   const chunk = (delta: object, finish: string | null): string =>
     `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish }] })}\n\n`
   const server = Bun.serve({
     port: 0,
     async fetch(req) {
-      const body = (await req.json()) as { tools: { function: { name: string } }[] }
-      sent.push(body.tools.map((t) => t.function.name))
+      sent.push((await req.json()) as WireRequest)
       return new Response(chunk({ content: 'ok' }, null) + chunk({}, 'stop') + 'data: [DONE]\n\n', {
         headers: { 'content-type': 'text/event-stream' },
       })
@@ -52,6 +60,21 @@ test('--execution-profile minimal reaches the provider request in one-shot mode'
     const sent = await toolsSent(dir, ['-p', 'say ok', '--execution-profile', 'minimal'])
     // One request: a completion gate would have sent the unverified answer back.
     expect(sent).toEqual([MINIMAL])
+  })
+}, 30_000)
+
+test('minimal sends a compact prefix that is byte-identical across processes', async () => {
+  await withTempDir(async (dir) => {
+    const prefix = async (profile: string, env?: Record<string, string>): Promise<string> => {
+      const [first] = await requestsSent(dir, ['-p', 'say ok', '--execution-profile', profile], env)
+      const system = first!.messages.filter((m) => m.role === 'system').map((m) => m.content)
+      return system.join('\n') + JSON.stringify(first!.tools)
+    }
+    const minimal = await prefix('minimal')
+    expect(minimal.length).toBeLessThan(3_500)
+    expect(minimal).not.toMatch(/ORCHENTRA SPINE|budget controls|sub-?agent|MCP|github_/i)
+    expect(await prefix('minimal')).toBe(minimal)
+    expect(await prefix('direct')).toContain('ORCHENTRA SPINE')
   })
 }, 30_000)
 

@@ -131,6 +131,10 @@ export class RuntimeBudget {
     return this.steps
   }
 
+  get remainingSteps(): number {
+    return this.limits.maxSteps - this.steps
+  }
+
   get currentUsage(): UsageTotals {
     return this.usage
   }

@@ -108,6 +108,11 @@ describe('parseArgs', () => {
     }
   })
 
+  test('--permission-mode full-access is short for danger-full-access', () => {
+    const action = parseArgs(['node', 'orchentra', '--permission-mode', 'full-access', '-p', 'hi'])
+    expect(action).toMatchObject({ kind: 'prompt', permissionMode: 'danger-full-access' })
+  })
+
   test('--dangerously-skip-permissions sets allow mode', () => {
     const action = parseArgs(['node', 'orchentra', '--dangerously-skip-permissions', '-p', 'hi'])
     expect(action.kind).toBe('prompt')

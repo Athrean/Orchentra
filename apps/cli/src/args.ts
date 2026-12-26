@@ -196,7 +196,8 @@ export function parseArgs(argv: string[]): CliAction {
     } else if (arg.startsWith('--model=')) {
       model = arg.slice('--model='.length)
     } else if (arg === '--permission-mode') {
-      const val = args[++i]
+      const flag = args[++i]
+      const val = flag === 'full-access' ? 'danger-full-access' : flag
       if (!val || !VALID_PERMISSION_MODES.includes(val as PermissionMode)) {
         throw new Error(`invalid permission mode: ${val}. valid: ${VALID_PERMISSION_MODES.join(', ')}`)
       }
@@ -261,7 +262,7 @@ USAGE
 FLAGS
   -p, --prompt <text>                 One-shot prompt (non-interactive)
   -m, --model <model>                 Model to use (overrides saved default)
-      --permission-mode <mode>        Permission mode: read-only, workspace-write, danger-full-access
+      --permission-mode <mode>        Permission mode: read-only, workspace-write, danger-full-access (or full-access)
       --dangerously-skip-permissions  Shortcut for --permission-mode allow
       --execution-profile <profile>   Inference profile: direct (default), rlm (experimental), or minimal (core tools only)
       --resume <path>                 Resume a previous session

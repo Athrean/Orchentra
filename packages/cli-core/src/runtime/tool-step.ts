@@ -1,7 +1,7 @@
 import type { RuntimeBudget } from './budget'
 import { SNAPSHOT_CONTENT_MARKER, supersedeSnapshots } from './browser-context'
 import type { Emit } from './conversation-types'
-import type { RuntimeEvent, SpanAttributeValue, ToolCall } from './events'
+import type { RuntimeEvent, SpanAttributeValue, ToolCall, ToolResultPayload } from './events'
 import type { ChatMessage } from './provider'
 import { classifyRecovery } from './recovery'
 import type { RlmSession } from './rlm-session'
@@ -19,13 +19,13 @@ interface ToolStep {
   runState: RunState
 }
 
-/** Runs one tool call of a turn and returns the run state after its result. */
+/** Runs one tool call of a turn and returns its result and the run state after it. */
 export async function* runToolStep(
   host: ToolDispatchHost,
   run: Pick<RlmSession, 'recordDetachedEffects'>,
   emit: Emit,
   { call, stepSpanId, messages, budget, runState }: ToolStep,
-): AsyncGenerator<RuntimeEvent, RunState> {
+): AsyncGenerator<RuntimeEvent, { runState: RunState; result: ToolResultPayload }> {
   const toolSpanId = host.newId()
   yield* emit({
     kind: 'span_start',
@@ -67,14 +67,14 @@ export async function* runToolStep(
       : result.content
   const recoveryPath = toolResultPath(host.config.cwd, host.config.sessionId, call.id)
   const maxChars = host.config.toolOutputBudgetChars ?? DEFAULT_TOOL_OUTPUT_BUDGET_CHARS
-  let budgeted = budgetToolOutput(providerContent, maxChars, recoveryPath)
+  let budgeted = budgetToolOutput(providerContent, maxChars, recoveryPath, result.isError)
   if (budgeted.trimmed) {
     const persist = host.deps.persistToolOutput ?? persistOriginalToolOutput
     try {
       await persist(recoveryPath, result.content)
     } catch {
       // Disk full or read-only: the run goes on without a recovery file.
-      budgeted = budgetToolOutput(providerContent, maxChars)
+      budgeted = budgetToolOutput(providerContent, maxChars, undefined, result.isError)
     }
   }
   messages.push({
@@ -128,5 +128,5 @@ export async function* runToolStep(
     end.error = result.content
   }
   yield* emit(end)
-  return runState
+  return { runState, result }
 }

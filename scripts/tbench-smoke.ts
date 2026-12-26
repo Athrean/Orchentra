@@ -25,7 +25,7 @@ async function main(args: string[]): Promise<number> {
   if (!taskPath || !workdir || !outputDir || positionals.length > 4 || verifier?.length === 0) {
     process.stderr.write(
       'Usage: bun --no-env-file scripts/tbench-smoke.ts TASK WORKSPACE OUTPUT [MODEL] [--permission-mode MODE] [--execution-profile PROFILE] [--use-local-login] [-- VERIFIER [ARG ...]]\n' +
-        'Permission modes are read-only, workspace-write (default), and danger-full-access.\n' +
+        'Permission modes are read-only, workspace-write, and full-access (default). full-access runs any command without a sandbox, so use it in a container.\n' +
         `Execution profiles are ${EXECUTION_PROFILES.join(', ')}.\n` +
         '--use-local-login uses the logins saved by `orchentra login` instead of API keys from the environment. The agent can read them, so use it only with tasks you trust.\n',
     )
@@ -35,6 +35,7 @@ async function main(args: string[]): Promise<number> {
     permissionMode !== undefined &&
     permissionMode !== 'read-only' &&
     permissionMode !== 'workspace-write' &&
+    permissionMode !== 'full-access' &&
     permissionMode !== 'danger-full-access'
   ) {
     process.stderr.write(`Invalid permission mode ${permissionMode}\n`)

@@ -1665,3 +1665,77 @@ test('a turn truncated by max_output_tokens reports truncation, not a clean stop
   expect(done?.kind === 'done' && done.reason).toBe('max_output_tokens')
   expect(events.some((event) => event.kind === 'run_state' && event.state === 'DONE')).toBe(false)
 })
+
+describe('minimal profile post-edit verification nudge', () => {
+  const tools: ToolRegistry = {
+    list: () => [],
+    has: () => true,
+    execute: async (name, input): Promise<ToolResult> => {
+      if (name === 'write_file') {
+        return { content: 'ok', isError: false, artifacts: [{ uri: '/tmp/a.ts', kind: 'file', action: 'modified' }] }
+      }
+      // A refused command carries no exit data: the shell never ran.
+      if ((input as { refused?: boolean }).refused) return { content: 'blocked', isError: true }
+      return { content: 'ok', isError: false }
+    },
+  }
+
+  /** Each entry is one model turn: a tool name to call, or 'stop' to answer. */
+  async function play(
+    script: string[],
+    overrides: Partial<ConversationConfig> = {},
+  ): Promise<{ done: RuntimeEvent | undefined; nudges: number }> {
+    const turns = script.map((step, i): ProviderStreamEvent[] => {
+      if (step === 'stop') return [{ kind: 'finish', stopReason: 'end_turn' }]
+      const [name, flag] = step.split(':')
+      return [
+        { kind: 'tool-use', call: { id: `c${i}`, name: name!, input: flag ? { refused: true } : {} } },
+        { kind: 'finish', stopReason: 'tool_use' },
+      ]
+    })
+    const config = makeConfig({ executionProfile: 'minimal', ...overrides })
+    const runtime = new ConversationRuntime(config, makeDeps(fakeProvider(turns), tools))
+    const events = await collect(runtime, 'do the task')
+    const done = events.find((e) => e.kind === 'done')
+    return {
+      done,
+      nudges: runtime.getFinalMessages().filter((m) => m.role === 'user' && m.content.startsWith('You edited files'))
+        .length,
+    }
+  }
+
+  test('nudges an unverified edit once, then finishes after bash', async () => {
+    const run = await play(['write_file', 'stop', 'bash', 'stop'])
+    expect(run.nudges).toBe(1)
+    expect(run.done).toMatchObject({ reason: 'stop', steps: 4 })
+  })
+
+  test('adds no turn when a shell command followed the edit', async () => {
+    for (const shell of ['bash', 'pty']) {
+      const run = await play(['write_file', shell, 'stop'])
+      expect(run.nudges).toBe(0)
+      expect(run.done).toMatchObject({ reason: 'stop', steps: 3 })
+    }
+  })
+
+  test('never nudges twice', async () => {
+    const run = await play(['write_file', 'stop', 'write_file', 'stop'])
+    expect(run.nudges).toBe(1)
+    expect(run.done).toMatchObject({ reason: 'stop', steps: 4 })
+  })
+
+  test('leaves read-only turns and other profiles alone', async () => {
+    expect((await play(['read_file', 'stop'])).done).toMatchObject({ reason: 'stop', steps: 2 })
+    expect((await play(['write_file', 'stop'], { executionProfile: 'direct' })).nudges).toBe(0)
+  })
+
+  test('a refused shell command does not count as verification', async () => {
+    expect((await play(['write_file', 'bash:refused', 'stop', 'stop'])).nudges).toBe(1)
+  })
+
+  test('does not spend the last steps of the budget on a nudge', async () => {
+    const run = await play(['write_file', 'stop'], { budget: { maxSteps: 4, maxTokens: 100000 } })
+    expect(run.nudges).toBe(0)
+    expect(run.done).toMatchObject({ reason: 'stop' })
+  })
+})

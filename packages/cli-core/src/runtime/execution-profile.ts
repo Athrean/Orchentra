@@ -37,15 +37,23 @@ export function resolveExecutionProfile(input: {
   return input.configured ?? 'direct'
 }
 
+/** The whole static prompt of `minimal`: it replaces the spine prompt instead of preceding it. */
+const MINIMAL_SYSTEM_PROMPT = [
+  'You are Orchentra, a terminal coding agent. Complete the task with the available tools.',
+  '- Read only what you need.',
+  '- Make the smallest change that fully solves the task, reusing existing code and dependencies.',
+  '- After editing, run a relevant check and fix what fails before you finish.',
+  '- Be concise, but never shorten code, commands, paths, errors, security warnings or destructive-action confirmations.',
+].join('\n')
+
 /**
  * Head of the root system prompt. It sits in the cached prefix, so it depends on
  * the profile alone: nothing per-turn belongs here.
  */
 export function agentSystemPrompt(profile: ExecutionProfile): string {
-  const identity = 'You are Orchentra, a terminal AI coding agent focused on efficient, verifiable software work. '
-  if (profile === 'minimal') return `${identity}Help with code, tests, and local debugging.`
+  if (profile === 'minimal') return MINIMAL_SYSTEM_PROMPT
   return (
-    identity +
+    'You are Orchentra, a terminal AI coding agent focused on efficient, verifiable software work. ' +
     'Help with code, tests, pull-request review, GitHub issues/PRs, and local debugging. ' +
     'When asked about GitHub issues, pull requests, or pasted github.com URLs, ' +
     'always use github_list_issues, github_get_issue, github_list_pulls, github_get_pull, ' +

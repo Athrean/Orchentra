@@ -1,4 +1,4 @@
-import { existsSync } from 'node:fs'
+import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { detectContainerEnvironment } from './container'
@@ -66,6 +66,58 @@ function landlockHelper(): string | null {
   return cachedHelper
 }
 
+// Opens the workspace for reading and a new file for writing, using only shell builtins: anything looked
+// up on PATH could be planted to fail. `command` makes a failed redirection an ordinary failure.
+const WORKSPACE_ACCESS = 'command : < "$1" && { [ -z "$2" ] || command : > "$2/confined"; }'
+
+const landlockByDevice = new Map<number, boolean>()
+/**
+ * Whether files on the filesystem holding `cwd` stay usable under Landlock. Some
+ * mounts, such as directories Docker Desktop shares from the host, deny every
+ * open even where the rules allow it.
+ */
+function landlockWorksOn(helper: string, cwd: string): boolean {
+  let workspace: string
+  let device: number
+  try {
+    // The helper ignores symlinks, which would look like a denial.
+    workspace = realpathSync(cwd)
+    device = statSync(workspace).dev
+  } catch {
+    return true
+  }
+  let works = landlockByDevice.get(device)
+  if (works === undefined) {
+    works = probeWorkspaceAccess(helper, workspace)
+    landlockByDevice.set(device, works)
+  }
+  return works
+}
+
+function probeWorkspaceAccess(helper: string, cwd: string): boolean {
+  let scratch = ''
+  try {
+    scratch = mkdtempSync(join(cwd, '.sandbox-probe-'))
+  } catch {
+    // Read-only workspace: only reads can be checked.
+  }
+  try {
+    const args = ['--ro', '/', '--rw', cwd, '--', '/bin/sh', '-c', WORKSPACE_ACCESS, 'sh', cwd, scratch]
+    const { status } = spawnSync(helper, args, { stdio: 'ignore' })
+    // 125 and a missing status mean the check never ran, which says nothing about the filesystem.
+    if (status === 0 || status === 125 || status === null) return true
+    // Blame Landlock only if the same access works without it. Otherwise a sandboxed
+    // command could turn the sandbox off by leaving the workspace unusable.
+    readdirSync(cwd)
+    if (scratch) writeFileSync(join(scratch, 'unconfined'), '')
+    return false
+  } catch {
+    return true
+  } finally {
+    if (scratch) rmSync(scratch, { recursive: true, force: true })
+  }
+}
+
 let cachedNamespaceWorks: boolean | undefined
 function unshareUserNamespaceWorks(): boolean {
   if (cachedNamespaceWorks !== undefined) return cachedNamespaceWorks
@@ -79,7 +131,12 @@ export function linuxCapabilityProbe(): SandboxCapabilityProbe {
   return {
     namespaceSupported: () => unshareUserNamespaceWorks(),
     // Only Landlock restricts writes; the mount namespace inherits the host mounts as they are.
-    filesystemSupported: () => landlockHelper() !== null,
+    filesystemSupported: (cwd) => {
+      const helper = landlockHelper()
+      return helper !== null && landlockWorksOn(helper, cwd)
+    },
+    filesystemFallbackReason: () =>
+      landlockHelper() === null ? undefined : 'Landlock unsupported on workspace filesystem',
     containerEnvironment: () => detectContainerEnvironment(),
   }
 }
@@ -87,4 +144,5 @@ export function linuxCapabilityProbe(): SandboxCapabilityProbe {
 export function resetLinuxCapabilityCache(): void {
   cachedNamespaceWorks = undefined
   cachedHelper = undefined
+  landlockByDevice.clear()
 }

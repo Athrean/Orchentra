@@ -42,6 +42,7 @@ import {
   agentSystemPrompt,
   profileFor,
   spinePrompt,
+  terseModePrompt,
   PatternStore,
   embedText,
   childPermissionDeps,
@@ -422,7 +423,10 @@ export class LiveCli extends LiveCliSession implements SessionControl {
     const systemPrompt: SystemPrompt = buildSystemPrompt({
       staticParts: [
         agentSystemPrompt(this.executionProfile),
-        spinePrompt({ terseMode: this.terseMode, budget: this.getBudgetControls(), taskFocus: 'runtime agent' }),
+        // The minimal prompt already covers the spine rules that apply to it.
+        this.executionProfile === 'minimal'
+          ? terseModePrompt(this.terseMode)
+          : spinePrompt({ terseMode: this.terseMode, budget: this.getBudgetControls(), taskFocus: 'runtime agent' }),
         // Per-family specialization (M5): empty string for every family until
         // a counter-justified profile ships a fragment.
         profileFor(this.model, activeProfileMode()).systemPromptFragment ?? '',
