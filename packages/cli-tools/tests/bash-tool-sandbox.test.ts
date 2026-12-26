@@ -17,7 +17,7 @@ describe('resolveBashSpawn', () => {
     // tool schema; even a stray extra property must not reach a direct spawn.
     const input = { command: 'echo ok', dangerously_disable_sandbox: true } as unknown as { command: string }
     const r = resolveBashSpawn(input, { cwd: '/Users/dev/proj' })
-    expect(r.program).toBe('sandbox-exec')
+    expect(r.program).toBe('/usr/bin/sandbox-exec')
     expect(r.sandboxStatus?.enabled).toBe(true)
   })
 
@@ -31,7 +31,7 @@ describe('resolveBashSpawn', () => {
   test('on darwin, default → wraps via sandbox-exec', () => {
     if (process.platform !== 'darwin') return
     const r = resolveBashSpawn({ command: 'echo ok' }, { cwd: '/Users/dev/proj' })
-    expect(r.program).toBe('sandbox-exec')
+    expect(r.program).toBe('/usr/bin/sandbox-exec')
     expect(r.args[0]).toBe('-p')
     expect(r.args[1]).toContain('(deny default)')
     expect(r.sandboxStatus?.enabled).toBe(true)
@@ -61,12 +61,12 @@ describe('resolveBashSpawn', () => {
   test('permissionMode = workspace-write → sandbox still applies', () => {
     if (process.platform !== 'darwin') return
     const r = resolveBashSpawn({ command: 'echo ok' }, { cwd: '/Users/dev/proj', permissionMode: 'workspace-write' })
-    expect(r.program).toBe('sandbox-exec')
+    expect(r.program).toBe('/usr/bin/sandbox-exec')
   })
 
   test('permissionMode = read-only → sandbox still applies', () => {
     if (process.platform !== 'darwin') return
     const r = resolveBashSpawn({ command: 'echo ok' }, { cwd: '/Users/dev/proj', permissionMode: 'read-only' })
-    expect(r.program).toBe('sandbox-exec')
+    expect(r.program).toBe('/usr/bin/sandbox-exec')
   })
 })

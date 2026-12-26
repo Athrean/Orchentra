@@ -5,6 +5,7 @@ import { defaultSandboxConfig } from '../src/sandbox/types'
 
 const probe = {
   namespaceSupported: () => false,
+  filesystemSupported: () => true,
   containerEnvironment: () => ({ in_container: false, markers: [] }),
 }
 
@@ -80,6 +81,22 @@ describe('buildMacosSandboxProfile — workspace-only mode', () => {
     const p = buildMacosSandboxProfile('/Users/dev/proj', statusFor({}))
     expect(p).toContain('(allow file-write* (subpath "/Users/dev/proj/.sandbox-home"))')
     expect(p).toContain('(allow file-write* (subpath "/Users/dev/proj/.sandbox-tmp"))')
+  })
+})
+
+describe('buildMacosSandboxProfile — /dev/null', () => {
+  test('allows writes to /dev/null and to no other device', () => {
+    const p = buildMacosSandboxProfile('/Users/dev/proj', statusFor({}))
+    expect(p).toContain('(allow file-write* (literal "/dev/null"))')
+    expect(p.match(/"\/dev[^"]*"/g)).toEqual(['"/dev/null"'])
+  })
+
+  test.skipIf(process.platform !== 'darwin')('sandboxed git and shell redirects can open /dev/null', () => {
+    const profile = buildMacosSandboxProfile('/Users/dev/proj', statusFor({}))
+    const script = 'echo x > /dev/null && git --version 2> /dev/null'
+    const res = Bun.spawnSync(['/usr/bin/sandbox-exec', '-p', profile, 'sh', '-c', script])
+    expect(res.stderr.toString()).toBe('')
+    expect(res.exitCode).toBe(0)
   })
 })
 

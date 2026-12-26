@@ -3,8 +3,9 @@ import { buildMacosSandboxCommand, macosCapabilityProbe } from '../src/sandbox/m
 import { resolveRequest, resolveSandboxStatusForRequest } from '../src/sandbox/resolve'
 import { defaultSandboxConfig } from '../src/sandbox/types'
 
-const linuxLikeProbe = {
-  namespaceSupported: () => true,
+const probe = {
+  namespaceSupported: () => false,
+  filesystemSupported: () => true,
   containerEnvironment: () => ({ in_container: false, markers: [] }),
 }
 
@@ -12,7 +13,7 @@ function statusFor(
   overrides: Parameters<typeof resolveRequest>[1],
   cwd = '/Users/dev/proj',
 ): ReturnType<typeof resolveSandboxStatusForRequest> {
-  return resolveSandboxStatusForRequest(resolveRequest(defaultSandboxConfig(), overrides), cwd, linuxLikeProbe)
+  return resolveSandboxStatusForRequest(resolveRequest(defaultSandboxConfig(), overrides), cwd, probe)
 }
 
 describe('buildMacosSandboxCommand', () => {
@@ -32,7 +33,7 @@ describe('buildMacosSandboxCommand', () => {
   test('enabled + workspace-only → returns sandbox-exec command', () => {
     const cmd = buildMacosSandboxCommand('echo ok', '/Users/dev/proj', statusFor({}))
     expect(cmd).not.toBeNull()
-    expect(cmd?.program).toBe('sandbox-exec')
+    expect(cmd?.program).toBe('/usr/bin/sandbox-exec')
   })
 
   test('args: -p <profile> sh -lc <cmd>', () => {
