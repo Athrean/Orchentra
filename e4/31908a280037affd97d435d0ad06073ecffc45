@@ -1,0 +1,19 @@
+packages/cli-tools/src/file-ops.ts
+  s_d5ad31918e398c::t_96cff04db64035 282-347,356-357,359,369-373,381-386
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e431908a280037affd97d435d0ad06073ecffc45",
+  "prompts": {},
+  "sessions": {
+    "s_d5ad31918e398c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a2b1e5-22fa-72a2-852c-1cbdd87e838b",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
