@@ -1,0 +1,25 @@
+packages/cli-core/src/runtime/conversation.ts
+  s_de51c561bfbb96::t_a6810e49bc35c6 866,873
+packages/cli-core/src/runtime/tool-output-budget.ts
+  s_de51c561bfbb96::t_2b335f96159b20 17-19,22-27,32,64-66
+packages/cli-core/tests/tool-output-budget.test.ts
+  s_de51c561bfbb96::t_29153c7c8a7693 73-94
+packages/cli-tools/tests/tool-output-recovery.test.ts
+  s_de51c561bfbb96::t_ff845403c77c14 14,48,90-114
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "392e5187972098e834fd6de064971cc26c0f03eb",
+  "prompts": {},
+  "sessions": {
+    "s_de51c561bfbb96": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6f9ceaa6-0168-4c74-a4eb-257fc24defcd",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
