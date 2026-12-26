@@ -1,0 +1,23 @@
+apps/cli/src/auth/first-run-flow.ts
+  s_c5a32c492f7305::t_454cb25942e3e2 188
+apps/cli/src/repl.ts
+  s_c5a32c492f7305::t_470c9f3f596c74 105-106
+apps/cli/tests/execution-profile-wire.test.ts
+  s_c5a32c492f7305::t_93727e1afe15ba 20-25,42,179-208
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e3ed774d91b562fdd0cffcc67cabf7007afa936e",
+  "prompts": {},
+  "sessions": {
+    "s_c5a32c492f7305": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "20c4351c-cd77-4be9-8339-78b97160c421",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
