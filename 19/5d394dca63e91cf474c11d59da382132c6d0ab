@@ -1,0 +1,27 @@
+packages/cli-core/src/permissions/child-permissions.ts
+  s_2c11235f7e7fce::t_47873d9670f108 2-3,6-15
+packages/cli-core/src/runtime/completion-step.ts
+  s_2c11235f7e7fce::t_4dbedf42be4c9e 3,91
+packages/cli-core/src/runtime/conversation-types.ts
+  s_2c11235f7e7fce::t_c0c4ed8a65b58f 16,52
+packages/cli-core/src/runtime/conversation.ts
+  s_2c11235f7e7fce::t_0c1ed2eff606c4 10-11,14,16-17,135-156,159-181,213-229,231-238
+packages/cli-core/src/runtime/rlm-session.ts
+  s_2c11235f7e7fce::t_7faafa00c4e088 2-3,13,26-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "195d394dca63e91cf474c11d59da382132c6d0ab",
+  "prompts": {},
+  "sessions": {
+    "s_2c11235f7e7fce": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "bff70403-b00e-4ddf-b323-3349d0e07ade",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
