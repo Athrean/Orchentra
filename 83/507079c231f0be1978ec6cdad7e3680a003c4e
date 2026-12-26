@@ -1,0 +1,44 @@
+packages/cli-core/src/runtime/completion-policy.ts
+  h_0e3d6b6eb02b89 107,118,124-126,129
+packages/cli-core/src/runtime/conversation.ts
+  h_0e3d6b6eb02b89 13,1100,1348-1349,1382-1401,1427-1428
+packages/cli-core/src/runtime/events.ts
+  h_0e3d6b6eb02b89 47-62,79-84
+packages/cli-core/src/runtime/index.ts
+  h_0e3d6b6eb02b89 7,432
+packages/cli-core/src/runtime/model-functions.ts
+  h_0e3d6b6eb02b89 2,67-70,83-84,347-348
+packages/cli-core/src/runtime/program-environment.ts
+  h_0e3d6b6eb02b89 12,14,64-65,72-73,99-102,105,126,164,183,192,196,199-202,209-236,466-473,519-534,702
+packages/cli-core/src/runtime/run-state.ts
+  h_0e3d6b6eb02b89 1,91-123,218-262,269-274
+packages/cli-core/src/runtime/tools.ts
+  h_0e3d6b6eb02b89 4,165-166
+packages/cli-core/src/runtime/trace-to-spec.ts
+  h_0e3d6b6eb02b89 30-32,39-42,45,48
+packages/cli-core/tests/completion-gate.test.ts
+  h_0e3d6b6eb02b89 449,453-484
+packages/cli-core/tests/model-functions.test.ts
+  h_0e3d6b6eb02b89 190-216
+packages/cli-core/tests/program-environment.test.ts
+  h_0e3d6b6eb02b89 142-205
+packages/cli-tools/src/bash-validation.ts
+  h_0e3d6b6eb02b89 527-955,958-1218,1221-1259,1262-1288,1290-1300,1302-1308,1310-1315,1317-1365,1368-1468
+packages/cli-tools/src/tools/rlm-execute-tool.ts
+  h_0e3d6b6eb02b89 3-4,14-23,50,53-58
+packages/cli-tools/tests/rlm-execute-tool.test.ts
+  h_0e3d6b6eb02b89 7,9,412-602
+packages/cli-tools/tests/typed-tool-results.test.ts
+  h_0e3d6b6eb02b89 134-151
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "83507079c231f0be1978ec6cdad7e3680a003c4e",
+  "prompts": {},
+  "humans": {
+    "h_0e3d6b6eb02b89": {
+      "author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
