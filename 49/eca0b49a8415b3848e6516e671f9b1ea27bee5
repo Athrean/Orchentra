@@ -1,0 +1,21 @@
+packages/cli-core/src/runtime/tool-output-budget.ts
+  s_db429dbc6be728::t_74f8ec5423433d 18-19,36-37
+packages/cli-core/tests/tool-output-budget.test.ts
+  s_db429dbc6be728::t_2c7e5f34883bb7 93-101
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "49eca0b49a8415b3848e6516e671f9b1ea27bee5",
+  "prompts": {},
+  "sessions": {
+    "s_db429dbc6be728": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c754d1b9-a177-436e-ad9c-81cc74817ba8",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
