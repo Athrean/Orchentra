@@ -1,0 +1,39 @@
+packages/cli-core/src/runtime/conversation.ts
+  s_242875b9d778e9::t_76e6800e116425 21,429-434,441,467-469,472
+packages/cli-core/src/runtime/parallel-reads.ts
+  s_242875b9d778e9::t_b613cdaec0cde3 1-48
+packages/cli-core/src/runtime/tool-dispatch.ts
+  s_242875b9d778e9::t_be2696cab2421b 187-204
+packages/cli-core/src/runtime/tool-step.ts
+  s_242875b9d778e9::t_50da06d09ed6fe 7,16-17,30,38,42-43,127
+packages/cli-core/tests/parallel-reads.test.ts
+  s_69d255a1b56b6f::t_cefa30f6e9e03e 1-238
+packages/cli-tools/src/tools/subagent-roles.ts
+  s_242875b9d778e9::t_735c8f605b1604 1-7,111
+packages/cli-tools/tests/subagent-roles.test.ts
+  s_242875b9d778e9::t_926ec77d577e17 3-4,48-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6bf9d6bb74150cba0548ae4407b655273fb9fa4b",
+  "prompts": {},
+  "sessions": {
+    "s_242875b9d778e9": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "35e0b54a-acfe-486b-848c-144494224a0a",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_69d255a1b56b6f": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b2eb4faf-b2e6-4693-b6f0-b174362147e1",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
