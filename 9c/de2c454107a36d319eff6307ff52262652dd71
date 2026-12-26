@@ -1,0 +1,21 @@
+crates/orchentra-sandbox/src/main.rs
+  s_40b00cfdd3fb0a::t_12e0f844f79b10 17-18,23,41,95,107,118-142,144-151,165,173-182,283-284,288,290
+crates/orchentra-sandbox/tests/confinement.rs
+  s_40b00cfdd3fb0a::t_a90a8233b8edcf 6,108-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9cde2c454107a36d319eff6307ff52262652dd71",
+  "prompts": {},
+  "sessions": {
+    "s_40b00cfdd3fb0a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c7b2ba0a-3540-441d-bdde-4815a4b1970e",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
