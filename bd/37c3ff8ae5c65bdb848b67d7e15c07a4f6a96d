@@ -1,0 +1,41 @@
+README.md
+  s_0db9d9f94b1306::t_cc78c118992a6c 128
+apps/cli/src/args.ts
+  s_0db9d9f94b1306::t_12eed84b635a6c 266,436
+apps/cli/src/live-cli-factory.ts
+  s_0db9d9f94b1306::t_f0fe0a71abab5b 29,86-87,113-118,132,206-214,234
+apps/cli/src/live-cli.ts
+  s_0db9d9f94b1306::t_a526d46ff320c2 67,851
+apps/cli/tests/live-cli-factory.test.ts
+  s_0db9d9f94b1306::t_71e9e718848194 19-26
+packages/cli-core/src/runtime/config.ts
+  s_0db9d9f94b1306::t_8a711a9ff5f845 149-151
+packages/cli-core/src/runtime/execution-profile.ts
+  s_0db9d9f94b1306::t_e8a09e95186287 3-7,40-56,59
+packages/cli-core/src/runtime/index.ts
+  s_0db9d9f94b1306::t_687ac1e78d6ee4 138
+packages/cli-tools/src/index.ts
+  s_0db9d9f94b1306::t_4b86af3ac605eb 57
+packages/cli-tools/src/profile-tools.ts
+  s_0db9d9f94b1306::t_61d997cb644d6a 1,5-16
+packages/cli-tools/src/tool-registry.ts
+  s_0db9d9f94b1306::t_52e75730ae230e 83-85
+packages/cli-tools/tests/lean-tool-profile.test.ts
+  s_0db9d9f94b1306::t_a2693f631f4ed9 1-66
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bd37c3ff8ae5c65bdb848b67d7e15c07a4f6a96d",
+  "prompts": {},
+  "sessions": {
+    "s_0db9d9f94b1306": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e568ec61-41be-474e-902c-92cab97d9acd",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
