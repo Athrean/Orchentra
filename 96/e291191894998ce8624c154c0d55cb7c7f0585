@@ -1,0 +1,51 @@
+apps/cli/src/live-cli-factory.ts
+  s_79915d5ab8ab86::t_891e0486c01ba9 23,214,217
+packages/cli-core/src/index.ts
+  s_79915d5ab8ab86::t_862aa9f1d42cf7 6
+packages/cli-core/src/permissions/enforcer.ts
+  s_79915d5ab8ab86::t_a0f0f4ae7afcce 7,98-108,162-165
+packages/cli-core/src/permissions/policy.ts
+  s_79915d5ab8ab86::t_5ffd7b76597466 3,34-38,41-43,48-52
+packages/cli-core/src/permissions/shell-input.ts
+  s_79915d5ab8ab86::t_d0ca04f7230b2d 1-45
+packages/cli-core/src/runtime/conversation.ts
+  s_79915d5ab8ab86::t_36422644b6fc7a 1052-1054
+packages/cli-core/src/runtime/events.ts
+  s_79915d5ab8ab86::t_842c41c9ad8033 19-20
+packages/cli-core/src/runtime/tools.ts
+  s_79915d5ab8ab86::t_479a0915e2618a 142-143,209-214,224-225
+packages/cli-core/tests/enforcer.test.ts
+  s_79915d5ab8ab86::t_20141100cff1cd 937-989
+packages/cli-core/tests/policy.test.ts
+  s_79915d5ab8ab86::t_9aaf68808b6883 218-270
+packages/cli-tools/src/tool-registry.ts
+  s_79915d5ab8ab86::t_528f69d779f2f1 14,36,104-107
+packages/cli-tools/src/tools/pty-session.ts
+  s_79915d5ab8ab86::t_5696a4e5cddd4c 2-8,66-71,140,148,244-247
+packages/cli-tools/src/tools/pty-tool.ts
+  s_79915d5ab8ab86::t_da06d73c7d10c0 1-7,48,91-98
+packages/cli-tools/src/tools/subagent-roles.ts
+  s_79915d5ab8ab86::t_2d17d4886b9fdf 105
+packages/cli-tools/tests/pty-tool.test.ts
+  s_79915d5ab8ab86::t_af851273d17d44 5-16,237-327
+packages/cli-tools/tests/subagent-roles.test.ts
+  s_79915d5ab8ab86::t_a0c75303ee00c9 40-45
+packages/cli-tools/tests/tool-registry.test.ts
+  s_79915d5ab8ab86::t_353b1aec7e43d4 273-276
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "96e291191894998ce8624c154c0d55cb7c7f0585",
+  "prompts": {},
+  "sessions": {
+    "s_79915d5ab8ab86": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c03693ab-308f-4fa2-a0fc-7284798e906d",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
