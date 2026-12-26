@@ -1,0 +1,23 @@
+packages/cli-core/src/runtime/budget.ts
+  s_b9727c04cec95c::t_b3d93527c5929a 1,29-34
+packages/cli-core/src/runtime/conversation.ts
+  s_b9727c04cec95c::t_9fe14b88641f8b 2,36-37,46,170-171
+packages/cli-core/src/runtime/nested-model-runs.ts
+  s_b9727c04cec95c::t_b6649cd55f3bef 1-284
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "db33bb3c5b34173595a197c4bd676aa4fc6484a7",
+  "prompts": {},
+  "sessions": {
+    "s_b9727c04cec95c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9f380f68-d90d-4e4a-902d-7e485de30627",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
