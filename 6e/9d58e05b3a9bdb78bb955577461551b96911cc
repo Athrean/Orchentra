@@ -1,0 +1,21 @@
+packages/cli-core/src/permissions/child-permissions.ts
+  s_f39d89d36a1958::t_f380f66878e7e0 26-27,48,53-56
+packages/cli-tools/tests/subagent-permissions.test.ts
+  s_f39d89d36a1958::t_0f9eb121944e0b 59,99-110,234-248
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6e9d58e05b3a9bdb78bb955577461551b96911cc",
+  "prompts": {},
+  "sessions": {
+    "s_f39d89d36a1958": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7fe94416-6e14-4326-995c-72f5135df53f",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
