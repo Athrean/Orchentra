@@ -1,0 +1,25 @@
+apps/cli/src/args.ts
+  s_7666b3f38ebec8::t_7f882cc158e78f 2,286,288-294
+apps/cli/src/live-cli-factory.ts
+  s_7666b3f38ebec8::t_9a48d922c2959e 51,109
+apps/cli/tests/args.test.ts
+  s_7666b3f38ebec8::t_c64ed7cd291dfd 2,163-167,171
+apps/cli/tests/execution-profile-wire.test.ts
+  s_7666b3f38ebec8::t_2f0bdb45227526 10,35,38-45,97-108,111,124-171
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "c3ef0641fb4d5fd38a0c0a4bd2d12ceca58934f6",
+  "prompts": {},
+  "sessions": {
+    "s_7666b3f38ebec8": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "08550ac7-6a23-4948-9265-0f4482ec5fa2",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
