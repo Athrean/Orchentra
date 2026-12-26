@@ -1,0 +1,21 @@
+packages/cli-tools/src/tools/pty-tool.ts
+  s_db7e998a8fd9d6::t_0f1f0809baaa30 8,89-91,97,105-107,109-110
+packages/cli-tools/tests/pty-tool.test.ts
+  s_db7e998a8fd9d6::t_1122976f26dbb3 54-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f3cb61f0442f6eef9871ea71b114d67539f64bcf",
+  "prompts": {},
+  "sessions": {
+    "s_db7e998a8fd9d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "69409621-525d-4e7a-8d52-e39bab953afc",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
