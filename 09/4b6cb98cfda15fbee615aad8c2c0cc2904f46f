@@ -1,0 +1,29 @@
+apps/cli/src/args.ts
+  s_1827ed0aefe8b1::t_f0f238212ae9bd 2,288,290-296
+apps/cli/src/auth/first-run-flow.ts
+  s_1827ed0aefe8b1::t_21efc6766279ad 188
+apps/cli/src/live-cli-factory.ts
+  s_1827ed0aefe8b1::t_28fb39e01ff1a7 51,110
+apps/cli/src/repl.ts
+  s_1827ed0aefe8b1::t_8b2e3751856114 31-35,37,108-109
+apps/cli/tests/args.test.ts
+  s_1827ed0aefe8b1::t_a9cad4f3b45910 2,163-167,171
+apps/cli/tests/execution-profile-wire.test.ts
+  s_1827ed0aefe8b1::t_523536e60d0650 10,20-25,30-31,42,45-52,104-115,118,131-248
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "094b6cb98cfda15fbee615aad8c2c0cc2904f46f",
+  "prompts": {},
+  "sessions": {
+    "s_1827ed0aefe8b1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "78358d3d-97e5-4654-9fb2-d0b9ac620b17",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
