@@ -1,0 +1,21 @@
+apps/cli/src/main.ts
+  s_0db9d9f94b1306::t_5439c7bba30137 108,118
+apps/cli/tests/execution-profile-wire.test.ts
+  s_0db9d9f94b1306::t_ac32e1d0784769 1-44
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3972145e9196ba09dee8ee9418877677c4f10f61",
+  "prompts": {},
+  "sessions": {
+    "s_0db9d9f94b1306": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e568ec61-41be-474e-902c-92cab97d9acd",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
