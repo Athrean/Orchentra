@@ -1,0 +1,19 @@
+packages/cli-core/src/sandbox/linux.ts
+  s_5b0145fc33c714::t_c8c5c927565a18 39-40
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "eebebfd943698354823961d64fd7c860f50b290b",
+  "prompts": {},
+  "sessions": {
+    "s_5b0145fc33c714": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "31709e0c-b264-45de-a3c7-1cb34a42d312",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
