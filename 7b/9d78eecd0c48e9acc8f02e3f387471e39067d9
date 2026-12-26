@@ -1,0 +1,27 @@
+README.md
+  s_5c9b91dc368c4a::t_3a9d1ab3ecdf91 128
+apps/cli/src/one-shot.ts
+  s_5c9b91dc368c4a::t_34c1974d016cb3 1,13-18,21-23
+apps/cli/src/repl.ts
+  s_5c9b91dc368c4a::t_4b7354794415c2 97
+apps/cli/tests/execution-profile-wire.test.ts
+  s_5c9b91dc368c4a::t_9c72e39e29a52e 10,29,53-62
+apps/cli/tests/one-shot-exit.test.ts
+  s_5c9b91dc368c4a::t_fcc6a5ff8ffb97 134-146
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7b9d78eecd0c48e9acc8f02e3f387471e39067d9",
+  "prompts": {},
+  "sessions": {
+    "s_5c9b91dc368c4a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "edbea37f-0283-4c12-a63e-fa5c2c31204b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
