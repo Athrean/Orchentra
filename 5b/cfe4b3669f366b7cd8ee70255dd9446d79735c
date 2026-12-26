@@ -1,0 +1,21 @@
+packages/cli-core/src/runtime/tool-output-recovery.ts
+  s_cbd44028af9d30::t_d23dcb2015b71d 61-71
+packages/cli-core/tests/tool-output-recovery.test.ts
+  s_cbd44028af9d30::t_d199a733ba4f0d 94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5bcfe4b3669f366b7cd8ee70255dd9446d79735c",
+  "prompts": {},
+  "sessions": {
+    "s_cbd44028af9d30": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d3da2e54-40e6-4c39-9189-cdae07b8c735",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
