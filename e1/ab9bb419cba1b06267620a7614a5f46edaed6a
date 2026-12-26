@@ -1,0 +1,25 @@
+packages/cli-core/src/runtime/index.ts
+  s_8df244c207c2d7::t_5cca2e7037f404 368
+packages/cli-core/src/runtime/process-supervisor.ts
+  s_8df244c207c2d7::t_1d101368f91921 137-153,172-173
+packages/cli-tools/src/tools/bash-tool.ts
+  s_8df244c207c2d7::t_d63953a955e69c 4,23-30,137-138,140,142-143,164-230
+packages/cli-tools/tests/bash-tool-timeout.test.ts
+  s_8df244c207c2d7::t_6fe85b40725aff 1-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e1ab9bb419cba1b06267620a7614a5f46edaed6a",
+  "prompts": {},
+  "sessions": {
+    "s_8df244c207c2d7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6461ca1e-b824-4238-bab6-b1605808d94d",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
