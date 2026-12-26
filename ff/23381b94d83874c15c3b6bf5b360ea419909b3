@@ -1,0 +1,21 @@
+packages/cli-core/src/sandbox/resolve.ts
+  s_40b00cfdd3fb0a::t_eaf1f8342ffdc8 58-59,61,71,73
+packages/cli-core/tests/sandbox-resolve.test.ts
+  s_40b00cfdd3fb0a::t_6f0e8320a3eb45 122-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ff23381b94d83874c15c3b6bf5b360ea419909b3",
+  "prompts": {},
+  "sessions": {
+    "s_40b00cfdd3fb0a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c7b2ba0a-3540-441d-bdde-4815a4b1970e",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
