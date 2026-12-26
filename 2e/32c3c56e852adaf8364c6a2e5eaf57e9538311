@@ -1,0 +1,27 @@
+.github/workflows/ci.yml
+  s_5b4a489b7b4487::t_bafae9325b9884 48-60
+packages/cli-api/src/openai/codex-backend.ts
+  s_5b4a489b7b4487::t_6363858d529fd1 187,209-210,289,317,321-322,324-331
+packages/cli-api/tests/codex-backend.test.ts
+  s_5b4a489b7b4487::t_106b39c3d4e14d 5,202-237
+packages/cli-core/src/runtime/tool-output-recovery.ts
+  s_5b4a489b7b4487::t_30dc8e0263f785 2,72-74
+packages/cli-core/tests/tool-output-recovery.test.ts
+  s_5b4a489b7b4487::t_e081219d0956fa 3,81-110
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2e32c3c56e852adaf8364c6a2e5eaf57e9538311",
+  "prompts": {},
+  "sessions": {
+    "s_5b4a489b7b4487": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "36e32c1c-dfe3-4e20-84e9-d49899c0006e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
