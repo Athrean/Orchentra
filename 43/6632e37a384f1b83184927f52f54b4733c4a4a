@@ -1,0 +1,41 @@
+packages/cli-core/src/permissions/child-permissions.ts
+  s_819b6e09f1e743::t_50b752f7781c69 1
+packages/cli-core/src/runtime/budget.ts
+  s_819b6e09f1e743::t_451d9551a72bb0 1,29-34
+packages/cli-core/src/runtime/completion-step.ts
+  s_819b6e09f1e743::t_2640a91980b41e 1-154
+packages/cli-core/src/runtime/conversation-types.ts
+  s_819b6e09f1e743::t_1c4a5a182d97cd 1-162
+packages/cli-core/src/runtime/conversation.ts
+  s_819b6e09f1e743::t_07de2aa84b6ddf 1-18,27,43,102-108,111,114-118,133,136-137,150,156,169,212-217,243,264,286,292-293,297-302,312,320,325,358,361,373,375-379,383,385-392,396-397,400-401,406,418-419,427,431-436
+packages/cli-core/src/runtime/index.ts
+  s_819b6e09f1e743::t_9abeaf9612b8e7 243
+packages/cli-core/src/runtime/nested-model-runs.ts
+  s_819b6e09f1e743::t_024be146082438 1-310
+packages/cli-core/src/runtime/provider-turn.ts
+  s_819b6e09f1e743::t_1cbcdcc59789bf 1-103
+packages/cli-core/src/runtime/rlm-session.ts
+  s_819b6e09f1e743::t_800fa55ecc9f8b 1-232
+packages/cli-core/src/runtime/run-trace.ts
+  s_819b6e09f1e743::t_ffff0dce66fd3b 1-249
+packages/cli-core/src/runtime/tool-dispatch.ts
+  s_819b6e09f1e743::t_72f92595e64560 1-272
+packages/cli-core/src/runtime/tool-step.ts
+  s_819b6e09f1e743::t_6971fa6de6da49 1-132
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "436632e37a384f1b83184927f52f54b4733c4a4a",
+  "prompts": {},
+  "sessions": {
+    "s_819b6e09f1e743": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d7ff89a7-5bbb-4858-ba45-eccd666317eb",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
