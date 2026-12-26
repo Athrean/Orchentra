@@ -1,0 +1,36 @@
+packages/cli-core/src/runtime/completion-policy.ts
+  h_0e3d6b6eb02b89 19-22,35-36,47-48,52-53,77-90,94,99-130,133-134
+packages/cli-core/src/runtime/conversation.ts
+  h_0e3d6b6eb02b89 1098,1469-1471
+packages/cli-core/src/runtime/events.ts
+  h_0e3d6b6eb02b89 57-62
+packages/cli-core/src/runtime/program-environment.ts
+  h_0e3d6b6eb02b89 67-68,117,154,176,430
+packages/cli-core/src/runtime/run-state.ts
+  h_0e3d6b6eb02b89 24-25,34-35,91-95,185-205
+packages/cli-core/src/runtime/tools.ts
+  h_0e3d6b6eb02b89 163-164
+packages/cli-core/tests/completion-gate.test.ts
+  h_0e3d6b6eb02b89 234-518
+packages/cli-tools/src/bash-validation.ts
+  h_0e3d6b6eb02b89 521-602
+packages/cli-tools/src/index.ts
+  h_0e3d6b6eb02b89 22
+packages/cli-tools/src/tools/bash-tool.ts
+  h_0e3d6b6eb02b89 12,109,145,185
+packages/cli-tools/src/tools/rlm-execute-tool.ts
+  h_0e3d6b6eb02b89 41
+packages/cli-tools/tests/typed-tool-results.test.ts
+  h_0e3d6b6eb02b89 12,100-133
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1e8526f6d9b559ac4ab1a2163585372c25ccfe99",
+  "prompts": {},
+  "humans": {
+    "h_0e3d6b6eb02b89": {
+      "author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
