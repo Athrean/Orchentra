@@ -1,0 +1,21 @@
+apps/cli/src/live-cli-interaction.ts
+  s_52ed187d3d4910::t_ff67a84ab2d625 35-37,43,63,74,78
+apps/cli/src/live-cli-session.ts
+  s_52ed187d3d4910::t_f1ac5b668106b4 83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1d0582004674189b4413cffd02ce893af6a6ebbc",
+  "prompts": {},
+  "sessions": {
+    "s_52ed187d3d4910": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "9bd2e1dc-38fd-4735-9fbc-dd9bbd29a9df",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
