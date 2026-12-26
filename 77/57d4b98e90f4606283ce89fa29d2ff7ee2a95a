@@ -1,0 +1,19 @@
+packages/cli-tools/src/tools/worktree-writers.ts
+  s_f73d2a44021342::t_cfa7ab3cb8ac23 1,122-139,145-156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7757d4b98e90f4606283ce89fa29d2ff7ee2a95a",
+  "prompts": {},
+  "sessions": {
+    "s_f73d2a44021342": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b1e2-f1ad-78b2-bdd0-60814eba82b3",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
