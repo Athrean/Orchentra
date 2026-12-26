@@ -1,0 +1,21 @@
+apps/cli/src/live-cli-history.ts
+  s_d7577c8355b3df::t_17617665d4a7dc 1-209
+apps/cli/src/live-cli.ts
+  s_d7577c8355b3df::t_3227e6a27187ff 86,174,488,548,590,625-626,637,693,880,898,907
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "bdfcad540fb86476229f7c50c006ab3cba58a37c",
+  "prompts": {},
+  "sessions": {
+    "s_d7577c8355b3df": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "b71d7613-d5ec-499c-a1ee-ccfa4f04dae3",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
