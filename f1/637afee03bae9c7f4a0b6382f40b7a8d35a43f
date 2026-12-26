@@ -1,0 +1,23 @@
+packages/cli-core/src/evals/tbench-adapter.ts
+  s_5c9b91dc368c4a::t_2b6a868ce0e36a 3,7,29-31,159,294-298
+packages/cli-core/tests/tbench-adapter.test.ts
+  s_5c9b91dc368c4a::t_392ddc8b0cc9b1 198-274
+scripts/tbench-smoke.ts
+  s_5c9b91dc368c4a::t_26b869216ac48c 1,5-6,15-19,24,27-30,43-51,53-54,66-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f1637afee03bae9c7f4a0b6382f40b7a8d35a43f",
+  "prompts": {},
+  "sessions": {
+    "s_5c9b91dc368c4a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "edbea37f-0283-4c12-a63e-fa5c2c31204b",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
