@@ -1,0 +1,57 @@
+apps/cli/src/args.ts
+  s_10c81b47b2d8e0::t_8bbcf23c2ccdd1 200-201,267
+apps/cli/src/live-cli.ts
+  s_10c81b47b2d8e0::t_6c10f75ce9ae4d 45,426-429
+apps/cli/tests/args.test.ts
+  s_10c81b47b2d8e0::t_5d1ca1cc1cc060 111-115
+apps/cli/tests/execution-profile-wire.test.ts
+  s_10c81b47b2d8e0::t_c579c2b67007a1 9-13,15-20,26,66-80
+packages/cli-core/src/evals/tbench-adapter.ts
+  s_10c81b47b2d8e0::t_d1f1aad2a1c0b0 27-31,160
+packages/cli-core/src/runtime/execution-profile.ts
+  s_10c81b47b2d8e0::t_048c1568356718 40-48,54,56
+packages/cli-core/src/runtime/tool-output-budget.ts
+  s_10c81b47b2d8e0::t_be006d4fa68eae 17-20,23-28,33,36-37,66-68
+packages/cli-core/src/runtime/tool-step.ts
+  s_10c81b47b2d8e0::t_6af21dfa3e55dd 74,81
+packages/cli-core/src/sandbox/linux.ts
+  s_10c81b47b2d8e0::t_2bd42d02f79511 1,69-120,134-139,147
+packages/cli-core/src/sandbox/resolve.ts
+  s_10c81b47b2d8e0::t_3861bd439959b7 19-21,44,54-55
+packages/cli-core/tests/sandbox-linux.test.ts
+  s_10c81b47b2d8e0::t_39861970dac6ca 2-12,161,163,196-304
+packages/cli-core/tests/tbench-adapter.test.ts
+  s_10c81b47b2d8e0::t_a24dde58a91077 5-10,33,96-106,206,292-294,301,349-354
+packages/cli-core/tests/tool-output-budget.test.ts
+  s_10c81b47b2d8e0::t_ea1235d1252659 73-103
+packages/cli-tools/src/file-ops.ts
+  s_10c81b47b2d8e0::t_3583f92093a2a8 375-379,398-426,478
+packages/cli-tools/src/profile-tools.ts
+  s_10c81b47b2d8e0::t_5d7b24a1530d4c 12-50,57-58
+packages/cli-tools/tests/file-ops.test.ts
+  s_10c81b47b2d8e0::t_845f7185e09f01 132,137-143,145-194
+packages/cli-tools/tests/lean-tool-profile.test.ts
+  s_10c81b47b2d8e0::t_04916c3b44b188 8,56-82,110
+packages/cli-tools/tests/tool-output-recovery.test.ts
+  s_10c81b47b2d8e0::t_8aef083f861dc3 14,48,90-114
+scripts/tbench-smoke.ts
+  s_10c81b47b2d8e0::t_c34cacc9a26f70 28,38
+turbo.json
+  s_10c81b47b2d8e0::t_356da3bd6e9046 44-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "ffd7aa1bfa23714d517456ec3951575793a396bd",
+  "prompts": {},
+  "sessions": {
+    "s_10c81b47b2d8e0": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e84fc976-c0bd-4931-9a0c-4a6514d6e1eb",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
