@@ -1,0 +1,33 @@
+packages/cli-core/tests/sandbox-linux.test.ts
+  s_5b0145fc33c714::t_d16c7c14e1b9f7 1-6,95-177
+packages/cli-core/src/sandbox/macos-profile.ts
+  s_5b0145fc33c714::t_c8eb11c178c4f1 28
+packages/cli-core/src/sandbox/linux.ts
+  s_f51ebf58e691b5::t_ea7cad494c85d8 2,5,9-14,17-26,37-61,94-95,102
+turbo.json
+  s_5b0145fc33c714::t_95792c571c3398 42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "75b49a37119344235b68d75a40277d386552ce38",
+  "prompts": {},
+  "sessions": {
+    "s_5b0145fc33c714": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "31709e0c-b264-45de-a3c7-1cb34a42d312",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_f51ebf58e691b5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b214-6b1f-7a63-b8a2-ae341500ea07",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
