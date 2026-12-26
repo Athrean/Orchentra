@@ -1,0 +1,21 @@
+packages/cli-tools/src/file-ops.ts
+  s_6f1653cb54c8ca::t_451ed992454ec4 2,506-526,551,557
+packages/cli-tools/tests/file-ops.test.ts
+  s_6f1653cb54c8ca::t_04fae93b2f46b7 122-163
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "093cf8505c9f678ae71e39cd588474d5f079ddd7",
+  "prompts": {},
+  "sessions": {
+    "s_6f1653cb54c8ca": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "38fbdbf5-8aae-4181-920e-fff2c354c711",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
