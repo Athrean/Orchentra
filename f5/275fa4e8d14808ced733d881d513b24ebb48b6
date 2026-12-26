@@ -1,0 +1,39 @@
+packages/cli-core/src/evals/tbench-adapter.ts
+  s_8df244c207c2d7::t_c422e68ada3327 6,26-27,30,34,153,270-272,274,276,315
+packages/cli-core/tests/tbench-adapter.test.ts
+  s_6f1653cb54c8ca::t_88554844cb43b4 31,44,89,110,143-157,160,162-166,180,189-192,197-258
+scripts/tbench-smoke.ts
+  s_423948027ace75::t_aa326bf8dbbe0a 2,10-17,19-20,24-32,40-48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "f5275fa4e8d14808ced733d881d513b24ebb48b6",
+  "prompts": {},
+  "sessions": {
+    "s_423948027ace75": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2b1d8-d6f9-7260-aa53-23558d7cd8d5",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_6f1653cb54c8ca": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "38fbdbf5-8aae-4181-920e-fff2c354c711",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_8df244c207c2d7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6461ca1e-b824-4238-bab6-b1605808d94d",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
