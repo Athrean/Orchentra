@@ -1,0 +1,41 @@
+.gitignore
+  s_db7e998a8fd9d6::t_095457d757e7e0 3
+crates/orchentra-sandbox/Cargo.lock
+  s_db7e998a8fd9d6::t_e3dd586b317394 1-113
+crates/orchentra-sandbox/Cargo.toml
+  s_db7e998a8fd9d6::t_a420202bdecada 1-14
+crates/orchentra-sandbox/src/main.rs
+  s_db7e998a8fd9d6::t_333e4099022413 1-292
+crates/orchentra-sandbox/tests/confinement.rs
+  s_db7e998a8fd9d6::t_a25c5bfb5a7810 1-150
+packages/cli-core/src/sandbox/linux.ts
+  s_db7e998a8fd9d6::t_e55425d9b48d81 2,5,9-19,22-31,42-66,72-74,81-82,89
+packages/cli-core/src/sandbox/macos-profile.ts
+  s_db7e998a8fd9d6::t_edf8e9a7fc66de 28
+packages/cli-core/src/sandbox/resolve.ts
+  s_db7e998a8fd9d6::t_229d0151b7457c 58-59,61,71,73
+packages/cli-core/tests/sandbox-index.test.ts
+  s_db7e998a8fd9d6::t_d7817da5d9880e 28,32,34-36,38,41,45-54
+packages/cli-core/tests/sandbox-linux.test.ts
+  s_db7e998a8fd9d6::t_7d143388d4abf0 1-6,43,95-186
+packages/cli-core/tests/sandbox-resolve.test.ts
+  s_db7e998a8fd9d6::t_0e476e194eb0f4 122-133
+turbo.json
+  s_db7e998a8fd9d6::t_1292bad3034439 42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7ac8226cb0f7d7f91d66962880fdb0c064cf83be",
+  "prompts": {},
+  "sessions": {
+    "s_db7e998a8fd9d6": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "69409621-525d-4e7a-8d52-e39bab953afc",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
