@@ -1,0 +1,23 @@
+packages/cli-core/src/runtime/budget.ts
+  s_524ae1a75ac1c1::t_c1b58376f918c4 128-131
+packages/cli-core/src/runtime/conversation.ts
+  s_524ae1a75ac1c1::t_f0741bb9585c30 258-260,561-565,778-794,865-870
+packages/cli-core/tests/conversation.test.ts
+  s_524ae1a75ac1c1::t_beb19da4825be9 1668-1741
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "fb3887834859a4a3be7e8c9bf439249b3224c28d",
+  "prompts": {},
+  "sessions": {
+    "s_524ae1a75ac1c1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "eb834a6c-df6e-4121-b9d0-db74fd2afb64",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
