@@ -1,0 +1,47 @@
+packages/cli-core/src/runtime/compaction.ts
+  s_8df244c207c2d7::t_e4ed6acf2596a5 34-39,54,72,76-78,92-111,114-127,145-157,178,180-205,217,219,223-240,243-246,250-259,267-271,275-282
+packages/cli-core/src/runtime/tool-output-budget.ts
+  s_8df244c207c2d7::t_34ef8745f9851c 23-28,30-31,33,39-69
+packages/cli-core/src/runtime/tool-output-recovery.ts
+  s_8df244c207c2d7::t_c9bb4e9e1d10a6 2,5-19,22-32
+packages/cli-core/tests/compaction.test.ts
+  s_0a2b664d930c1d::t_71d319188df9ff 2-8,29-55,118-134,198-221
+packages/cli-core/tests/conversation.test.ts
+  s_8df244c207c2d7::t_1de940826522f3 23,809-811
+packages/cli-core/tests/tool-output-budget.test.ts
+  s_0a2b664d930c1d::t_066466c2b0ca29 50-87
+packages/cli-core/tests/tool-output-recovery.test.ts
+  s_51a56762e0191c::t_42680322701681 8,10-31,37,39,45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "6be6746aa99341d695c3dbcd874a528a54a637c9",
+  "prompts": {},
+  "sessions": {
+    "s_0a2b664d930c1d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "82438dab-28d6-4b0b-8146-9a7b0ed7b5a3",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_51a56762e0191c": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a2b1d9-2489-7b42-aa23-a30ca99a890d",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_8df244c207c2d7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6461ca1e-b824-4238-bab6-b1605808d94d",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
