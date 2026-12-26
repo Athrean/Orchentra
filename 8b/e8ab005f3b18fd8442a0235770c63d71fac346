@@ -1,0 +1,21 @@
+packages/cli-core/src/runtime/program-environment.ts
+  s_8df244c207c2d7::t_a11d29f78d46b7 38,41-46,212-219,259-262,273,275,279-280,282-286,288-291,293,295,297-299,324-328
+packages/cli-core/tests/program-environment.test.ts
+  s_8df244c207c2d7::t_45678626e698e2 19-39,420-517
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "8be8ab005f3b18fd8442a0235770c63d71fac346",
+  "prompts": {},
+  "sessions": {
+    "s_8df244c207c2d7": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "6461ca1e-b824-4238-bab6-b1605808d94d",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
