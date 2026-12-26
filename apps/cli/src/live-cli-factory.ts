@@ -48,6 +48,7 @@ export interface ResolvedModel {
 export type ModelResolver = (raw: string) => ResolvedModel
 
 export interface CliContextOptions {
+  /** The final choice: `parseArgs` has already weighed the flag against settings. */
   readonly model: string
   /** An explicit choice, which outranks settings. */
   readonly permissionMode?: PermissionMode
@@ -106,8 +107,7 @@ export async function createCliContext(options: CliContextOptions): Promise<CliC
     return resolved
   }
 
-  const rawModel = config.featureConfig.model ?? options.model
-  const initial = resolveModel(rawModel)
+  const initial = resolveModel(options.model)
   const resolvedPermissionMode = options.permissionMode ?? config.featureConfig.permissionMode ?? 'workspace-write'
   const resolvedTerseMode = getActiveTerseMode() ?? config.featureConfig.terseMode
   const rawMcp = (config.merged as Record<string, unknown>).mcp

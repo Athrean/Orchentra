@@ -8,7 +8,6 @@ import {
   type ProviderKey,
 } from '@orchentra/cli-api'
 import { promptSelect } from '../ui/select'
-import { renderBannerFrame } from '../render/banner'
 import { CLI_NAME, CLI_VERSION } from '../version'
 import { DEFAULT_MODEL_ID } from '../model-catalog'
 
@@ -186,6 +185,7 @@ export function makeDefaultFirstRunDeps(home?: string, shim?: KeychainShim | nul
 // sees flicker between steps.
 async function renderFirstRunBanner(): Promise<void> {
   process.stdout.write('\x1b[2J\x1b[H')
+  const { renderBannerFrame } = await import('../render/banner')
   const frame = await renderBannerFrame({
     cliName: CLI_NAME,
     cliVersion: CLI_VERSION,

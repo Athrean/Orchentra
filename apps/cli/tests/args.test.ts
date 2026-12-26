@@ -1,5 +1,5 @@
 import { test, expect, describe } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from '../src/args'
@@ -160,9 +160,15 @@ function withConfigHome(fn: () => void): void {
   delete process.env.ORCHENTRA_MODEL
   delete process.env.ORCHESTRA_MODEL
   process.env.XDG_CONFIG_HOME = dir
+  // An unusable model counts as unset, and hides any legacy settings in the real home directory.
+  mkdirSync(join(dir, 'orchentra'))
+  writeFileSync(join(dir, 'orchentra', 'settings.json'), JSON.stringify({ model: null }))
+  const prevCwd = process.cwd()
+  process.chdir(dir)
   try {
     fn()
   } finally {
+    process.chdir(prevCwd)
     if (prevConfig === undefined) delete process.env.XDG_CONFIG_HOME
     else process.env.XDG_CONFIG_HOME = prevConfig
     if (prevModel === undefined) delete process.env.ORCHENTRA_MODEL

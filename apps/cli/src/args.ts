@@ -1,4 +1,5 @@
 import {
+  ConfigLoader,
   isExecutionProfile,
   type ExecutionProfile,
   type LearningSplit,
@@ -284,8 +285,15 @@ FLAGS
 `
 }
 
+/** The model to use when no `--model` flag is given: settings first, then the environment and the saved default. */
 function defaultModel(): string {
-  return process.env.ORCHENTRA_MODEL ?? process.env.ORCHESTRA_MODEL ?? getDefaultModel() ?? DEFAULT_MODEL_ID
+  return (
+    ConfigLoader.defaultFor(process.cwd()).load().featureConfig.model ??
+    process.env.ORCHENTRA_MODEL ??
+    process.env.ORCHESTRA_MODEL ??
+    getDefaultModel() ??
+    DEFAULT_MODEL_ID
+  )
 }
 
 function parseSessionArgs(rest: string[]): CliAction {

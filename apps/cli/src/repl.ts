@@ -15,7 +15,6 @@ import {
 } from './commands/builtin/skills-adapter'
 import { isFirstRun, markWelcomed } from './render/first-run'
 import { runOneShot } from './one-shot'
-import { runTui } from './tui'
 import { hasAnyLlmCredential } from './auth/credential-check'
 import { runFirstRunFlow, makeDefaultFirstRunDeps } from './auth/first-run-flow'
 import { gitDiscoveryEnv } from '@orchentra/cli-core'
@@ -29,10 +28,13 @@ export interface ReplOptions {
 }
 
 export async function runRepl(options: ReplOptions): Promise<number> {
-  const nonInteractive = !!options.prompt && !process.stdin.isTTY
-  const shim = nonInteractive && process.env.XDG_CONFIG_HOME ? null : await tryLoadKeytar()
+  // A one-shot prompt never walks the user through setup, whatever stdin is.
+  const oneShot = !!options.prompt
+  // A terminal run still reads the keychain when XDG_CONFIG_HOME is set: the user's sign-ins live there.
+  const skipKeychain = oneShot && !process.stdin.isTTY && !!process.env.XDG_CONFIG_HOME
+  const shim = skipKeychain ? null : await tryLoadKeytar()
   if (!(await hasAnyLlmCredential(homedir(), shim))) {
-    const result = nonInteractive ? undefined : await runFirstRunFlow(makeDefaultFirstRunDeps(undefined, shim))
+    const result = oneShot ? undefined : await runFirstRunFlow(makeDefaultFirstRunDeps(undefined, shim))
     if (!result || result.kind === 'cancelled') {
       process.stderr.write(
         'orchentra needs at least one LLM provider configured.\n' +
@@ -103,6 +105,8 @@ export async function runRepl(options: ReplOptions): Promise<number> {
     markWelcomed()
   }
 
+  // Loaded here so that one-shot runs never pay for React and Ink.
+  const { runTui } = await import('./tui')
   await runTui({
     cli,
     registry,
