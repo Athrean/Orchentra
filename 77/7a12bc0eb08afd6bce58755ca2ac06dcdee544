@@ -1,0 +1,23 @@
+packages/cli-core/src/sandbox/linux.ts
+  s_40b00cfdd3fb0a::t_59001a5c0c3b5b 2,9-13,24,63,72-74
+packages/cli-core/tests/sandbox-index.test.ts
+  s_40b00cfdd3fb0a::t_f71c43df088aa2 28,32,34-36,38,41,45-54
+packages/cli-core/tests/sandbox-linux.test.ts
+  s_40b00cfdd3fb0a::t_f3612ddae51995 43,117,163,168-174,182
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "777a12bc0eb08afd6bce58755ca2ac06dcdee544",
+  "prompts": {},
+  "sessions": {
+    "s_40b00cfdd3fb0a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "c7b2ba0a-3540-441d-bdde-4815a4b1970e",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
