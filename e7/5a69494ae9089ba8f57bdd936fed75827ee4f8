@@ -1,0 +1,14 @@
+apps/cli/tests/execution-profile-wire.test.ts
+  h_0e3d6b6eb02b89 25-26
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "e75a69494ae9089ba8f57bdd936fed75827ee4f8",
+  "prompts": {},
+  "humans": {
+    "h_0e3d6b6eb02b89": {
+      "author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
