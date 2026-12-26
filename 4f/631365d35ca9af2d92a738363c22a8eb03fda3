@@ -1,0 +1,21 @@
+packages/cli-tools/src/tool-registry.ts
+  s_742d1368b67a0e::t_1590be14d68ee1 17,67,74-76,80-81,83,89-93
+packages/cli-tools/tests/lean-tool-profile.test.ts
+  s_742d1368b67a0e::t_148ed8fb5c1d5d 45-55
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4f631365d35ca9af2d92a738363c22a8eb03fda3",
+  "prompts": {},
+  "sessions": {
+    "s_742d1368b67a0e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "54469082-18cc-4a01-a6bf-bb1fbc0daa5c",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
