@@ -1,0 +1,19 @@
+crates/orchentra-sandbox/README.md
+  s_2550c06a6517c2::t_07934f1a624e77 40-41,43-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "1f7ac5e7e67aeec711095cf99000d4d4e2c37d26",
+  "prompts": {},
+  "sessions": {
+    "s_2550c06a6517c2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2d0c20b1-1faa-4758-a9f9-672b6d41660e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
