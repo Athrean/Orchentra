@@ -29,6 +29,7 @@
     "NODE_ENV",
     "NO_COLOR",
     "OPENAI_API_KEY",
+    "OPENROUTER_API_KEY",
     "ORCHENTRA_CONFIG_HOME",
     "ORCHENTRA_DEBUG",
     "ORCHENTRA_GITHUB_OAUTH_CLIENT_ID",
@@ -55,7 +56,8 @@
     "XAI_API_KEY",
     "XDG_CACHE_HOME",
     "XDG_CONFIG_HOME",
-    "XDG_STATE_HOME"
+    "XDG_STATE_HOME",
+    "ZEN_API_KEY"
   ],
   "tasks": {
     "build": {

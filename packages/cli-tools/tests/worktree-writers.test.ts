@@ -78,6 +78,18 @@ describe('worktree slice lifecycle', () => {
     }
   })
 
+  test('resolveRepoRoot returns null when git is not installed', async () => {
+    const repo = await initRepo()
+    const path = process.env['PATH']
+    try {
+      process.env['PATH'] = join(repo, 'no-such-bin')
+      expect(await resolveRepoRoot(repo)).toBeNull()
+    } finally {
+      process.env['PATH'] = path
+      await rm(repo, { recursive: true, force: true })
+    }
+  })
+
   test('add, change, diff, apply, and remove round-trips a slice into the parent', async () => {
     const repo = await initRepo()
     const root = (await resolveRepoRoot(repo))!

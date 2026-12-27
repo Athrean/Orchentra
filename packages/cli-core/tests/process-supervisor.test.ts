@@ -176,7 +176,7 @@ describe('ProcessSupervisor (real dev server)', () => {
     await writeFile(
       script,
       [
-        "const s = Bun.serve({ port: 0, fetch: () => new Response('ok') })",
+        "const s = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('ok') })",
         'console.log(`ready http://127.0.0.1:${s.port}/`)',
       ].join('\n'),
     )

@@ -253,7 +253,7 @@ USAGE
   orchentra doctor                        Check auth, provider, and workspace health
   orchentra mcp list                      List configured MCP servers + connection status
   orchentra mcp test <name>               Connect to one MCP server and print its tools
-  orchentra login <provider> [--api-key]  Sign in (anthropic|openai|antigravity|gemini|zen|xai|dashscope|github)
+  orchentra login <provider> [--api-key]  Sign in (anthropic|openai|antigravity|gemini|openrouter|zen|xai|dashscope|github)
   orchentra logout <provider>             Remove stored credentials for a provider
   orchentra reauth                        Re-run the first-run LLM provider setup
   orchentra whoami                        Show signed-in providers and credential sources
@@ -264,7 +264,7 @@ USAGE
 
 FLAGS
   -p, --prompt <text>                 One-shot prompt (non-interactive)
-  -m, --model <model>                 Model to use (overrides saved default)
+  -m, --model <model>                 Model to use (overrides ORCHENTRA_MODEL, settings and saved default)
       --permission-mode <mode>        Permission mode: read-only, workspace-write, danger-full-access (or full-access); overrides settings
       --dangerously-skip-permissions  Shortcut for --permission-mode allow
       --execution-profile <profile>   Inference profile: direct (default), rlm (experimental), or minimal (core tools only)
@@ -285,13 +285,14 @@ FLAGS
 `
 }
 
-/** The model to use when no `--model` flag is given: settings first, then the environment and the saved default. */
+/** The model to use when no `--model` flag is given: the environment first, then settings and the saved default. */
 function defaultModel(): string {
   return (
-    ConfigLoader.defaultFor(process.cwd()).load().featureConfig.model ??
-    process.env.ORCHENTRA_MODEL ??
-    process.env.ORCHESTRA_MODEL ??
-    getDefaultModel() ??
+    // `||`, so that a variable set to an empty string counts as unset.
+    process.env.ORCHENTRA_MODEL ||
+    process.env.ORCHESTRA_MODEL ||
+    ConfigLoader.defaultFor(process.cwd()).load().featureConfig.model ||
+    getDefaultModel() ||
     DEFAULT_MODEL_ID
   )
 }

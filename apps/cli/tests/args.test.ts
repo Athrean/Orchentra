@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from '../src/args'
+import { DEFAULT_MODEL_ID } from '../src/model-catalog'
 import { setDefaultModel } from '../src/session-config'
 
 describe('parseArgs', () => {
@@ -100,6 +101,35 @@ describe('parseArgs', () => {
     })
   })
 
+  test('model order: flag, ORCHENTRA_MODEL, project settings, user settings, saved default, catalog default', () => {
+    withConfigHome((dir) => {
+      const model = (...flags: string[]): string => {
+        const action = parseArgs(['node', 'orchentra', '-p', 'hi', ...flags])
+        return action.kind === 'prompt' ? action.model : ''
+      }
+      const writeModel = (folder: string, value: string): void => {
+        mkdirSync(join(dir, folder), { recursive: true })
+        writeFileSync(join(dir, folder, 'settings.json'), JSON.stringify({ model: value }))
+      }
+      expect(model()).toBe(DEFAULT_MODEL_ID)
+      setDefaultModel('saved')
+      expect(model()).toBe('saved')
+      writeModel('orchentra', 'user')
+      expect(model()).toBe('user')
+      writeModel('.orchentra', 'project')
+      expect(model()).toBe('project')
+      process.env.ORCHENTRA_MODEL = 'env'
+      expect(model()).toBe('env')
+      expect(model('--model', 'flag')).toBe('flag')
+      // Set but empty, as in `ORCHENTRA_MODEL= orchentra`, counts as unset.
+      process.env.ORCHENTRA_MODEL = ''
+      expect(model()).toBe('project')
+      // The old spelling keeps its place right behind the new one.
+      process.env.ORCHESTRA_MODEL = 'legacy'
+      expect(model()).toBe('legacy')
+    })
+  })
+
   test('--permission-mode sets mode', () => {
     const action = parseArgs(['node', 'orchentra', '--permission-mode', 'read-only', '-p', 'hi'])
     expect(action.kind).toBe('prompt')
@@ -152,7 +182,7 @@ describe('parseArgs', () => {
   })
 })
 
-function withConfigHome(fn: () => void): void {
+function withConfigHome(fn: (dir: string) => void): void {
   const prevConfig = process.env.XDG_CONFIG_HOME
   const prevModel = process.env.ORCHENTRA_MODEL
   const prevLegacyModel = process.env.ORCHESTRA_MODEL
@@ -166,7 +196,7 @@ function withConfigHome(fn: () => void): void {
   const prevCwd = process.cwd()
   process.chdir(dir)
   try {
-    fn()
+    fn(dir)
   } finally {
     process.chdir(prevCwd)
     if (prevConfig === undefined) delete process.env.XDG_CONFIG_HOME

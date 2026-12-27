@@ -115,6 +115,20 @@ export function gitCommandEnv(source: Record<string, string | undefined> = proce
   return env
 }
 
+/**
+ * Run git. Minimal containers often have no git, so an ENOENT spawn failure is
+ * reported as exit 127, which callers already treat as "not a repository".
+ * Every other spawn error is rethrown.
+ */
+export async function runGit(args: string[], options: RunProcessOptions = {}): Promise<ProcessResult> {
+  try {
+    return await runProcess(['git', ...args], options)
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+    return { stdout: '', stderr: error.message, exitCode: 127 }
+  }
+}
+
 /** Trimmed stdout of a git command run against `cwd`, or null if it failed. */
 export function gitOutput(cwd: string, args: string[]): string | null {
   try {

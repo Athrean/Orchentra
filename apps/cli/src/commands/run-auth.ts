@@ -1,7 +1,7 @@
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline/promises'
 import {
-  clearCredential,
+  clearCredentialAsync,
   credentialsPath,
   getCredential,
   importAntigravityCliAuth,
@@ -28,7 +28,7 @@ import { authStateHint } from './auth-state'
  * `--api-key` picks the latter without a second provider name.
  */
 const OAUTH_PROVIDERS: readonly ProviderKey[] = ['anthropic', 'openai', 'antigravity', 'gemini', 'github']
-const API_KEY_PROVIDERS: readonly ProviderKey[] = ['anthropic', 'openai', 'xai', 'dashscope', 'zen']
+const API_KEY_PROVIDERS: readonly ProviderKey[] = ['anthropic', 'openai', 'openrouter', 'xai', 'dashscope', 'zen']
 export const LOGIN_PROVIDERS: readonly ProviderKey[] = [
   ...OAUTH_PROVIDERS,
   ...API_KEY_PROVIDERS.filter((p) => !OAUTH_PROVIDERS.includes(p)),
@@ -42,6 +42,7 @@ const PROVIDER_LABELS: Partial<Record<ProviderKey, string>> = {
   gemini: 'Gemini (Google API)',
   github: 'GitHub',
   openai: 'OpenAI (ChatGPT Plus/Pro or API key)',
+  openrouter: 'OpenRouter',
   xai: 'xAI (Grok)',
   dashscope: 'DashScope (Qwen)',
   zen: 'opencode Zen / Go',
@@ -334,13 +335,13 @@ function withNewline(message: string): string {
   return message.endsWith('\n') ? message : `${message}\n`
 }
 
-export async function runLogout(provider: string): Promise<number> {
+export async function runLogout(provider: string, loadKeychain = tryLoadKeytar): Promise<number> {
   const selected = provider.toLowerCase() as ProviderKey
   if (!LOGIN_PROVIDERS.includes(selected)) {
     process.stderr.write(`unknown provider: ${provider}\n`)
     return 1
   }
-  const cleared = clearCredential(selected)
+  const cleared = await clearCredentialAsync(selected, undefined, await loadKeychain())
   process.stdout.write(
     cleared ? `✓ cleared stored credentials for ${selected}\n` : `no stored credentials for ${selected}\n`,
   )
@@ -368,8 +369,10 @@ function describe(provider: ProviderKey): string {
     anthropic: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
     gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_OAUTH_TOKEN'],
     openai: ['OPENAI_API_KEY'],
+    openrouter: ['OPENROUTER_API_KEY'],
     xai: ['XAI_API_KEY'],
     dashscope: ['DASHSCOPE_API_KEY'],
+    zen: ['ZEN_API_KEY'],
     github: ['ORCHENTRA_GITHUB_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN'],
   }
   for (const variable of envMap[provider] ?? []) {

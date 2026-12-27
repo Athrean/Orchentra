@@ -3,9 +3,11 @@ import { getCredentialAsync, type KeychainShim, KEYCHAIN_SERVICE, type ProviderK
 export const LLM_PROVIDER_ENV_VARS: Record<string, readonly string[]> = {
   anthropic: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'CLAUDE_CODE_OAUTH_TOKEN'],
   openai: ['OPENAI_API_KEY'],
+  openrouter: ['OPENROUTER_API_KEY'],
   xai: ['XAI_API_KEY'],
   dashscope: ['DASHSCOPE_API_KEY'],
   gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_OAUTH_TOKEN'],
+  zen: ['ZEN_API_KEY'],
 }
 
 const LLM_PROVIDERS = Object.keys(LLM_PROVIDER_ENV_VARS) as ProviderKey[]

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -46,6 +46,8 @@ async function requestsSent(
         PATH: process.env.PATH,
         HOME: dir,
         OLLAMA_BASE_URL: baseUrl,
+        OPENROUTER_BASE_URL: baseUrl,
+        ZEN_BASE_URL: baseUrl,
         OPENAI_API_KEY: 'fake',
         ORCHENTRA_MODEL: 'ollama/llama3',
         ...env,
@@ -77,6 +79,37 @@ test('--execution-profile minimal reaches the provider request in one-shot mode'
     expect(sent).toEqual([MINIMAL])
   })
 }, 30_000)
+
+test('one-shot mode works on a machine without git', async () => {
+  await withTempDir(async (dir) => {
+    const bin = join(dir, 'bin')
+    mkdirSync(bin)
+    symlinkSync(process.execPath, join(bin, 'bun'))
+    expect(Bun.which('git', { PATH: bin })).toBeNull()
+    for (const profile of ['minimal', 'direct']) {
+      const sent = await requestsSent(dir, ['-p', 'say ok', '--execution-profile', profile], { PATH: bin })
+      expect(sent.length).toBeGreaterThan(0)
+    }
+  })
+}, 30_000)
+
+for (const [key, model, wireModel] of [
+  ['OPENROUTER_API_KEY', 'z-ai/glm-5.2', 'z-ai/glm-5.2'],
+  ['ZEN_API_KEY', 'zen/glm-5.2', 'glm-5.2'],
+] as const) {
+  test(`one-shot mode accepts ${key} as the only credential`, async () => {
+    await withTempDir(async (dir) => {
+      const sent = await requestsSent(dir, ['-p', 'say ok', '--execution-profile', 'minimal'], {
+        OPENAI_API_KEY: '',
+        [key]: 'fake',
+        ORCHENTRA_MODEL: model,
+        // Keeps the run away from the developer's own keychain.
+        XDG_CONFIG_HOME: join(dir, '.config'),
+      })
+      expect(sent.map((body) => body.model)).toEqual([wireModel])
+    })
+  }, 30_000)
+}
 
 test('minimal sends a compact prefix that is byte-identical across processes', async () => {
   await withTempDir(async (dir) => {
@@ -134,35 +167,36 @@ function writeSettings(dir: string, settings: object): void {
   writeFileSync(join(dir, 'settings.json'), JSON.stringify(settings))
 }
 
-test('model order: flag, then project settings, then user settings, then the default', async () => {
+test('model order: flag, then ORCHENTRA_MODEL, then project settings, then user settings', async () => {
   await withTempDir(async (dir) => {
-    const modelSent = async (...flags: string[]): Promise<string> => {
+    const modelSent = async (envModel: string, ...flags: string[]): Promise<string> => {
       const args = ['-p', 'say ok', '--execution-profile', 'minimal', ...flags]
-      return (await requestsSent(dir, args))[0]!.model
+      return (await requestsSent(dir, args, { ORCHENTRA_MODEL: envModel }))[0]!.model
     }
-    expect(await modelSent()).toBe('llama3')
     writeSettings(join(dir, '.config', 'orchentra'), { model: 'ollama/user' })
-    expect(await modelSent()).toBe('user')
+    expect(await modelSent('')).toBe('user')
     writeSettings(join(dir, '.orchentra'), { model: 'ollama/project' })
-    expect(await modelSent()).toBe('project')
+    expect(await modelSent('')).toBe('project')
+    expect(await modelSent('ollama/env')).toBe('env')
     for (const flags of [['--model', 'ollama/flag'], ['-m', 'ollama/flag'], ['--model=ollama/flag']]) {
-      expect(await modelSent(...flags)).toBe('flag')
+      expect(await modelSent('ollama/env', ...flags)).toBe('flag')
     }
   })
 }, 60_000)
 
-test('eval runs and reports the same model, with the flag ahead of settings', async () => {
+test('eval runs and reports the same model: flag, then ORCHENTRA_MODEL, then settings', async () => {
   await withTempDir(async (dir) => {
     const out = join(dir, 'board.json')
     const evalArgs = [...writeCorpus(dir), '--execution-profile', 'minimal', '--out', out]
     writeSettings(join(dir, '.config', 'orchentra'), { model: 'ollama/user' })
     writeSettings(join(dir, '.orchentra'), { model: 'ollama/project' })
 
-    for (const [flags, model] of [
-      [['--model', 'ollama/flag'], 'flag'],
-      [[], 'project'],
+    for (const [flags, envModel, model] of [
+      [['--model', 'ollama/flag'], 'ollama/env', 'flag'],
+      [[], 'ollama/env', 'env'],
+      [[], '', 'project'],
     ] as const) {
-      const sent = await requestsSent(dir, [...evalArgs, ...flags])
+      const sent = await requestsSent(dir, [...evalArgs, ...flags], { ORCHENTRA_MODEL: envModel })
       expect(sent.map((body) => body.model)).toEqual([model])
       expect(JSON.parse(readFileSync(out, 'utf8')).model).toBe(`ollama/${model}`)
     }

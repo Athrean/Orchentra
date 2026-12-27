@@ -28,7 +28,15 @@ class InMemoryKeychain implements KeychainShim {
 
 let home: string
 let kc: InMemoryKeychain
-const ENV_KEYS = ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN', 'OPENAI_API_KEY', 'XAI_API_KEY', 'GEMINI_API_KEY']
+const ENV_KEYS = [
+  'ANTHROPIC_API_KEY',
+  'ANTHROPIC_AUTH_TOKEN',
+  'OPENAI_API_KEY',
+  'OPENROUTER_API_KEY',
+  'XAI_API_KEY',
+  'GEMINI_API_KEY',
+  'ZEN_API_KEY',
+]
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'orchentra-credcheck-'))
@@ -57,6 +65,28 @@ describe('hasAnyLlmCredential', () => {
 
   test('returns true when env var is set', async () => {
     process.env['ANTHROPIC_API_KEY'] = 'sk-from-env'
+    expect(await hasAnyLlmCredential(home, kc)).toBe(true)
+  })
+
+  test('accepts OpenRouter from the environment or a stored key', async () => {
+    process.env['OPENROUTER_API_KEY'] = 'sk-or-env'
+    expect(await hasAnyLlmCredential(home, kc)).toBe(true)
+    expect(await listLlmProvidersWithCreds(home, kc)).toEqual(['openrouter'])
+    delete process.env['OPENROUTER_API_KEY']
+    saveCredential('openrouter', { apiKey: 'sk-or-file' }, home)
+    expect(await hasAnyLlmCredential(home, kc)).toBe(true)
+  })
+
+  test('accepts Zen from the environment, a stored key or the keychain', async () => {
+    process.env['ZEN_API_KEY'] = 'zen-env'
+    expect(await hasAnyLlmCredential(home, kc)).toBe(true)
+    expect(await listLlmProvidersWithCreds(home, kc)).toEqual(['zen'])
+    delete process.env['ZEN_API_KEY']
+    await kc.setPassword(KEYCHAIN_SERVICE, 'zen', JSON.stringify({ apiKey: 'zen-keychain' }))
+    expect(await hasAnyLlmCredential(home, kc)).toBe(true)
+    await kc.deletePassword(KEYCHAIN_SERVICE, 'zen')
+    expect(await hasAnyLlmCredential(home, kc)).toBe(false)
+    saveCredential('zen', { apiKey: 'zen-file' }, home)
     expect(await hasAnyLlmCredential(home, kc)).toBe(true)
   })
 

@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test'
-import { gitCommandEnv, gitDiscoveryEnv, gitOutput, runProcess, runProcessSync } from '../src/runtime/run-process'
+import {
+  gitCommandEnv,
+  gitDiscoveryEnv,
+  gitOutput,
+  runGit,
+  runProcess,
+  runProcessSync,
+} from '../src/runtime/run-process'
 
 describe('runProcess', () => {
   test('captures stdout, stderr and exit code', async () => {
@@ -27,6 +34,19 @@ describe('runProcessSync', () => {
     expect(result.stdout).toBe('out')
     expect(result.stderr).toBe('err')
     expect(result.exitCode).toBe(3)
+  })
+})
+
+describe('runGit', () => {
+  test('reports a missing git binary as exit 127', async () => {
+    const result = await runGit(['--version'], { env: { PATH: '/nonexistent' } })
+    expect(result.exitCode).toBe(127)
+    expect(result.stderr).toContain('git')
+  })
+
+  test('rethrows spawn errors other than ENOENT', async () => {
+    // A file as cwd makes the spawn fail with ENOTDIR.
+    await expect(runGit(['--version'], { cwd: import.meta.path })).rejects.toMatchObject({ code: 'ENOTDIR' })
   })
 })
 

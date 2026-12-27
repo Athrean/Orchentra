@@ -156,3 +156,15 @@ describe('gitLogTool', () => {
     expect(one.content).not.toContain('initial commit')
   })
 })
+
+test('git tools report a missing git executable instead of throwing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'orchentra-nogit-'))
+  dirs.push(dir)
+  await withGitEnv({ PATH: dir }, async () => {
+    for (const tool of [gitStatusTool, gitDiffTool, gitLogTool]) {
+      const result = await tool.execute({}, ctx(dir))
+      expect(result.isError).toBe(true)
+      expect(result.content).toContain('git')
+    }
+  })
+})

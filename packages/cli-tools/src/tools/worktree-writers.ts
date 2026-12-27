@@ -1,7 +1,7 @@
 import { cp, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gitDiscoveryEnv, runProcess } from '@orchentra/cli-core'
+import { gitDiscoveryEnv, runGit } from '@orchentra/cli-core'
 
 /**
  * Worktree isolation for parallel write-capable sub-agents (M6 phase-1).
@@ -26,7 +26,7 @@ interface GitOutcome {
 // hooked repo — a relative GIT_INDEX_FILE even breaks outright inside a
 // worktree, where .git is a file. Spawn git with a scrubbed environment.
 async function git(args: string[], cwd: string, stdin?: string): Promise<GitOutcome> {
-  const { stdout, stderr, exitCode } = await runProcess(['git', ...args], {
+  const { stdout, stderr, exitCode } = await runGit(args, {
     cwd,
     env: gitDiscoveryEnv(),
     stdin,
