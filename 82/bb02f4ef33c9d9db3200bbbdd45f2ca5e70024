@@ -1,0 +1,23 @@
+packages/cli-core/src/runtime/process-supervisor.ts
+  s_1d2f720bba9e39::t_05e1df170834e7 298-302,306
+packages/cli-tools/src/tools/bash-tool.ts
+  s_1d2f720bba9e39::t_699d2eea192876 6,113,271-291,301-305
+packages/cli-tools/tests/bash-tool-abort.test.ts
+  s_1d2f720bba9e39::t_bac998f7764807 151-184
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "82bb02f4ef33c9d9db3200bbbdd45f2ca5e70024",
+  "prompts": {},
+  "sessions": {
+    "s_1d2f720bba9e39": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "54f6f0e3-0f04-4c99-a6dc-e6557426c91b",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
