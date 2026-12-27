@@ -1,0 +1,53 @@
+packages/cli-core/src/runtime/index.ts
+  s_2550c06a6517c2::t_2bf5669902188a 313-321
+packages/cli-core/src/runtime/process-supervisor.ts
+  s_2550c06a6517c2::t_ab030dfbd9bd46 5,36,250
+packages/cli-core/src/runtime/run-process.ts
+  s_2550c06a6517c2::t_266fa8f0bb3e69 22-32
+packages/cli-core/src/runtime/tool-output-budget.ts
+  s_2550c06a6517c2::t_2c742c71f5d94f 17
+packages/cli-core/src/runtime/tool-step.ts
+  s_2550c06a6517c2::t_a503cce9eedfe7 25-33,83-84,91
+packages/cli-core/src/sandbox/linux.ts
+  s_2550c06a6517c2::t_032ddf7070828d 4,32
+packages/cli-core/src/sandbox/macos.ts
+  s_2550c06a6517c2::t_b1d5b64bcc4415 1,27
+packages/cli-core/tests/conversation.test.ts
+  s_2550c06a6517c2::t_3ee9cb73e50459 966,984,1033-1044
+packages/cli-core/tests/process-supervisor.test.ts
+  s_2550c06a6517c2::t_37b3b2d6ec7a30 2,173-180
+packages/cli-core/tests/sandbox-linux.test.ts
+  s_2550c06a6517c2::t_2e950708b154f4 19,74-76,108-110,113
+packages/cli-core/tests/sandbox-macos.test.ts
+  s_2550c06a6517c2::t_475e8df9a8f31a 5,40-41,45
+packages/cli-core/tests/shell-path.ts
+  s_2550c06a6517c2::t_4c61a2c68ee6cb 1-17
+packages/cli-tools/src/tools/bash-tool.ts
+  s_2550c06a6517c2::t_e33f192f8dc737 2,67,74
+packages/cli-tools/src/tools/git-tools.ts
+  s_2550c06a6517c2::t_e8507f2c487d22 10-15,17,36,59,70-71,90
+packages/cli-tools/src/tools/pty-session.ts
+  s_2550c06a6517c2::t_b03509645f5a87 3,91,93
+packages/cli-tools/tests/bash-tool-sandbox.test.ts
+  s_2550c06a6517c2::t_ea0bc54e5b5ee6 1-6,31,60,77-123
+packages/cli-tools/tests/git-tools.test.ts
+  s_2550c06a6517c2::t_66a54d04595a8c 2,6-7,172-269
+packages/cli-tools/tests/tool-output-recovery.test.ts
+  s_2550c06a6517c2::t_71bebf4697660f 17-18,50,117-145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4fcd9c0a46bf4b0dcd9232ad4fe1566d1fd02805",
+  "prompts": {},
+  "sessions": {
+    "s_2550c06a6517c2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2d0c20b1-1faa-4758-a9f9-672b6d41660e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
