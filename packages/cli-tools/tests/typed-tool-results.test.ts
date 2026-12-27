@@ -197,4 +197,26 @@ describe('typed tool results', () => {
       expect([command, commandMutatesWorkspace(command)]).toEqual([command, false])
     }
   })
+
+  test('bash: commands inside substitutions count as mutating', () => {
+    for (const command of [
+      'echo $(touch out.txt)',
+      'cat <(touch out.txt)',
+      'echo `touch out.txt`',
+      'echo $(echo $(touch out.txt))',
+      'cat <<EOF\n$(touch out.txt)\nEOF',
+      'echo "$(echo "$(echo ")")"; touch out.txt)"',
+      "sh -c 'echo $(touch out.txt)'",
+    ]) {
+      expect([command, commandMutatesWorkspace(command)]).toEqual([command, true])
+    }
+    for (const command of [
+      "echo '$(touch out.txt)'",
+      "cat <<'EOF'\n$(touch out.txt)\nEOF",
+      'echo $(cat out.txt)',
+      'echo $((1 + 2))',
+    ]) {
+      expect([command, commandMutatesWorkspace(command)]).toEqual([command, false])
+    }
+  })
 })

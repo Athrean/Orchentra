@@ -296,11 +296,15 @@ export class ProcessSupervisor {
     return Array.from(this.entries.values(), (e) => e.proc)
   }
 
-  /** Terminate one process (group) and await its exit. Idempotent. */
-  async stop(id: string): Promise<void> {
+  /**
+   * Terminate one process (group) and await its exit. Idempotent. `force` skips
+   * the graceful signal, which a child can outlive by ignoring it.
+   */
+  async stop(id: string, { force = false } = {}): Promise<void> {
     const entry = this.entries.get(id)
     if (!entry) return
     try {
+      if (force) entry.handle.forceKill?.()
       entry.handle.kill()
     } catch {
       // already gone

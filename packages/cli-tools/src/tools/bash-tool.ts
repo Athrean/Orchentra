@@ -4,6 +4,7 @@ import {
   prepareSandboxDirs,
   signalProcessGroup,
   wrapBashCommand,
+  type ManagedProcess,
   type PermissionMode,
   type ProcessSupervisor,
   type SandboxStatus,
@@ -26,6 +27,9 @@ const KILL_GRACE_MS = 2_000
 
 /** Exit code reported for a timed-out command, as `timeout(1)` and the eval grader do. */
 const TIMEOUT_EXIT_CODE = 124
+
+/** Exit code reported for a cancelled command, as a shell does after Ctrl-C. */
+const CANCELLED_EXIT_CODE = 130
 
 const FORWARDED_SIGNALS = ['SIGINT', 'SIGTERM', 'SIGHUP'] as const
 
@@ -107,6 +111,8 @@ export const bashTool: ToolDefinition = {
       return { content: `blocked: ${validation.reason}`, isError: true }
     }
 
+    if (ctx.signal?.aborted) return cancelledBeforeResult()
+
     // Background commands (dev servers) go through the run-scoped supervisor so
     // the call returns a handle + readiness/URL instead of blocking on exit.
     // Without a supervisor in context we fall back to running foreground.
@@ -131,24 +137,33 @@ export const bashTool: ToolDefinition = {
       const env: Record<string, string> = { ...(process.env as Record<string, string>) }
       for (const [k, v] of spawn.env ?? []) env[k] = v
 
-      const proc = Bun.spawn([spawn.program, ...spawn.args], {
-        cwd: ctx.cwd,
-        stdout: 'pipe',
-        stderr: 'pipe',
-        env,
-        // Own process group, so a timeout can kill the whole tree.
-        detached: true,
-      })
-      const { exitCode, stdout, stderr, timedOut } = await waitForGroup(proc, timeoutMs)
+      const start = (): GroupProcess =>
+        Bun.spawn([spawn.program, ...spawn.args], {
+          cwd: ctx.cwd,
+          stdout: 'pipe',
+          stderr: 'pipe',
+          env,
+          // Own process group, so a timeout or cancellation can kill the whole tree.
+          detached: true,
+        })
+      const { exitCode, stdout, stderr, end } = await runGroup(start, timeoutMs, ctx.signal)
 
-      const notice = timedOut ? `\n[timed out after ${timeoutMs / 1000}s; process group killed]` : ''
+      const notice = {
+        finished: '',
+        'timed-out': `\n[timed out after ${timeoutMs / 1000}s; process group killed]`,
+        cancelled: '\n[cancelled; process group killed]',
+      }[end]
       const output = stdout + (stderr ? `\n${stderr}` : '') + notice
       const statusLine = spawn.sandboxStatus ? formatSandboxStatusLine(spawn.sandboxStatus) : ''
       const body = exitCode === 0 ? output : `exit code ${exitCode}\n${output}`
       return {
         content: statusLine.length > 0 ? `${body}\n${statusLine}` : body,
         isError: exitCode !== 0,
-        data: { exitCode, sandboxed: spawn.sandboxStatus?.enabled ?? false },
+        data: {
+          exitCode,
+          sandboxed: spawn.sandboxStatus?.enabled ?? false,
+          ...(end === 'cancelled' ? { code: 'cancelled' } : {}),
+        },
         ...(mutatesWorkspace ? { mutatesWorkspace: true } : {}),
         evidence: [
           {
@@ -164,53 +179,76 @@ export const bashTool: ToolDefinition = {
   },
 }
 
+type GroupProcess = Bun.Subprocess<'ignore', 'pipe', 'pipe'>
+type GroupEnd = 'finished' | 'timed-out' | 'cancelled'
+
 /**
- * Collect output and exit code, killing the process group at the deadline.
- * The deadline covers the pipes as well as the shell: `server & echo ok` exits
- * at once but its child keeps the pipes open.
+ * Start a process group and collect its output and exit code, killing it at the
+ * deadline or when `abort` fires. The deadline covers the pipes as well as the
+ * shell: `server & echo ok` exits at once but its child keeps the pipes open.
  */
-async function waitForGroup(
-  proc: Bun.Subprocess<'ignore', 'pipe', 'pipe'>,
+async function runGroup(
+  start: () => GroupProcess,
   timeoutMs: number,
-): Promise<{ exitCode: number; stdout: string; stderr: string; timedOut: boolean }> {
+  abort?: AbortSignal,
+): Promise<{ exitCode: number; stdout: string; stderr: string; end: GroupEnd }> {
+  let proc: GroupProcess | undefined
+  const kill = (): void => {
+    if (proc) signalProcessGroup(proc, 'SIGKILL')
+  }
   // A detached child no longer gets the terminal's Ctrl-C, so pass it on, then
   // re-raise: `once` has removed this handler, so the default action applies.
   const onSignal = (signal: NodeJS.Signals): void => {
-    signalProcessGroup(proc, 'SIGKILL')
+    kill()
     process.kill(process.pid, signal)
   }
-  for (const signal of FORWARDED_SIGNALS) process.once(signal, onSignal)
-
-  const stdout = collectText(proc.stdout)
-  const stderr = collectText(proc.stderr)
-  const finished = Promise.all([proc.exited, stdout.text, stderr.text])
-  const finishedWithin = async (ms: number): Promise<boolean> => {
-    let timer: ReturnType<typeof setTimeout> | undefined
-    const deadline = new Promise<false>((resolve) => {
-      timer = setTimeout(() => resolve(false), ms)
-    })
-    try {
-      return await Promise.race([finished.then(() => true), deadline])
-    } finally {
-      clearTimeout(timer)
-    }
+  const cancelled = Promise.withResolvers<GroupEnd>()
+  const onAbort = (): void => {
+    kill()
+    cancelled.resolve('cancelled')
   }
 
   try {
-    const timedOut = !(await finishedWithin(timeoutMs))
-    if (timedOut) {
-      signalProcessGroup(proc, 'SIGTERM')
-      await finishedWithin(KILL_GRACE_MS)
-      signalProcessGroup(proc, 'SIGKILL')
-      if (!(await finishedWithin(KILL_GRACE_MS))) {
+    // Listen before spawning: a Ctrl-C in between would end this process and
+    // leave the command running.
+    for (const signal of FORWARDED_SIGNALS) process.once(signal, onSignal)
+    abort?.addEventListener('abort', onAbort, { once: true })
+    proc = start()
+    if (abort?.aborted) onAbort()
+
+    const stdout = collectText(proc.stdout)
+    const stderr = collectText(proc.stderr)
+    const finished = Promise.all([proc.exited, stdout.text, stderr.text])
+    const endWithin = async (ms: number, ...others: Promise<GroupEnd>[]): Promise<GroupEnd> => {
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const deadline = new Promise<GroupEnd>((resolve) => {
+        timer = setTimeout(() => resolve('timed-out'), ms)
+      })
+      try {
+        return await Promise.race([...others, finished.then(() => 'finished' as const), deadline])
+      } finally {
+        clearTimeout(timer)
+      }
+    }
+
+    const end = await endWithin(timeoutMs, cancelled.promise)
+    if (end !== 'finished') {
+      if (end === 'timed-out') {
+        signalProcessGroup(proc, 'SIGTERM')
+        await endWithin(KILL_GRACE_MS, cancelled.promise)
+        kill()
+      }
+      if ((await endWithin(KILL_GRACE_MS)) !== 'finished') {
         // A child that moved to its own group still holds the pipes: stop reading.
         await Promise.all([stdout.cancel(), stderr.cancel()])
       }
     }
     const [exitCode, out, err] = await finished
-    return { exitCode: timedOut ? TIMEOUT_EXIT_CODE : exitCode, stdout: out, stderr: err, timedOut }
+    const reported = { finished: exitCode, 'timed-out': TIMEOUT_EXIT_CODE, cancelled: CANCELLED_EXIT_CODE }[end]
+    return { exitCode: reported, stdout: out, stderr: err, end }
   } finally {
     for (const signal of FORWARDED_SIGNALS) process.removeListener(signal, onSignal)
+    abort?.removeEventListener('abort', onAbort)
   }
 }
 
@@ -231,6 +269,27 @@ function collectText(stream: ReadableStream<Uint8Array>): { text: Promise<string
   return { text: read(), cancel: () => reader.cancel() }
 }
 
+function cancelledBeforeResult(): ToolResult {
+  return { content: 'Tool call cancelled', isError: true, data: { code: 'cancelled' } }
+}
+
+/** `waitUntilReady`, cut short as soon as `abort` fires. */
+async function readyOrAborted(
+  supervisor: ProcessSupervisor,
+  id: string,
+  abort?: AbortSignal,
+): Promise<ManagedProcess | null> {
+  const aborted = Promise.withResolvers<null>()
+  const onAbort = (): void => aborted.resolve(null)
+  abort?.addEventListener('abort', onAbort, { once: true })
+  try {
+    if (abort?.aborted) return null
+    return await Promise.race([supervisor.waitUntilReady(id, BACKGROUND_READY_TIMEOUT_MS), aborted.promise])
+  } finally {
+    abort?.removeEventListener('abort', onAbort)
+  }
+}
+
 async function startBackground(input: BashInput, ctx: ToolContext, supervisor: ProcessSupervisor): Promise<ToolResult> {
   const proc = supervisor.start({
     command: input.command,
@@ -240,7 +299,11 @@ async function startBackground(input: BashInput, ctx: ToolContext, supervisor: P
     // dev server's own startup log, then probe it.
     readiness: {},
   })
-  const ready = await supervisor.waitUntilReady(proc.id, BACKGROUND_READY_TIMEOUT_MS)
+  const ready = await readyOrAborted(supervisor, proc.id, ctx.signal)
+  if (!ready || ctx.signal?.aborted) {
+    await supervisor.stop(proc.id, { force: true })
+    return cancelledBeforeResult()
+  }
 
   const summary =
     ready.status === 'ready'

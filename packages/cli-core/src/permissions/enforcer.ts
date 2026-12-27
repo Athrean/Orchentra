@@ -5,6 +5,7 @@ import { detectDestructive } from './destructive'
 import { isBashReadOnly } from './bash-read-only'
 import type { PolicyRule, PolicyVerdict } from './policy'
 import { shellLines } from './shell-input'
+import { nestedShellCommands } from './shell-substitution'
 import type { PermissionStore } from './store'
 
 export type PromptChoice = 'allow-once' | 'allow-pattern' | 'deny' | 'cancel'
@@ -153,9 +154,11 @@ export function createEnforcer(): Enforcer {
         return { kind: 'allow' }
       }
 
-      // As in `evaluate`: bash denials bind pty, bash allowances do not.
-      const bashDenied =
-        toolName === 'pty' && shell?.some((command) => ctx.store?.decide('bash', { command }) === 'deny')
+      // As in `evaluate`: bash denials bind pty and substitutions, bash allowances do not.
+      const bashDenied = shell
+        // Unscannable lines were already denied as destructive above.
+        ?.flatMap((line) => [line, ...(nestedShellCommands(line) ?? [])])
+        .some((command) => ctx.store?.decide('bash', { command }) === 'deny')
       const stored = bashDenied ? 'deny' : ctx.store?.decide(toolCall.name, toolCall.input)
       if (stored === 'deny') return { kind: 'deny', reason: 'denied by stored rule' }
 

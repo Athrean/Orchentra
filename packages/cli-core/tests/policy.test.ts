@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { evaluate, type PolicyRule, type Ruleset } from '../src/permissions/policy'
+import { nestedShellCommands } from '../src/permissions/shell-substitution'
 import type { ToolCall } from '../src/runtime/events'
 
 const empty: Ruleset = { version: 1, rules: [] }
@@ -266,5 +267,110 @@ describe('evaluate — pty', () => {
     expect(evaluate(pty({ action: 'start' }), none).kind).toBe('deny')
     expect(evaluate(write('ls'), none).kind).toBe('deny')
     for (const action of ['read', 'signal', 'close']) expect(evaluate(pty({ action }), none).kind).toBe('no-match')
+  })
+})
+
+describe('evaluate — command and process substitution', () => {
+  const bash = (command: string): ToolCall => ({ id: 't', name: 'bash', input: { command } })
+  const denyPush = rules({ tool: 'bash', pattern: 'git push*', decision: 'deny' })
+
+  test('deny rules see every command a substitution runs', () => {
+    for (const command of [
+      'echo $(git push)',
+      'cat <(git push)',
+      'tee >(git push)',
+      'echo `git push`',
+      'echo $(echo $(git push))',
+      'echo `echo \\`git push\\``',
+      'echo "$(git push origin main)"',
+      'echo "`git push`"',
+      'echo "it\'s $(git push)"',
+      'x=$(FOO=1 /usr/bin/git push)',
+      'echo $(git \\\n  push)',
+      'echo $(cd repo && git push)',
+      'echo $(true; git push | cat)',
+      'echo $( (git push) )',
+      'echo $({ git push; })',
+      'echo $(if true; then git push; fi)',
+      'echo "$(case x in x) git push;; esac)"',
+      'echo $(echo ")"; git push)',
+      'echo "$(echo "$(echo ")")"; git push)"',
+      'echo ${x:-$(git push)}',
+      'echo "${x:-"\'"}$(git push)\'"',
+      'echo $((1 + $(git push)))',
+      "echo $'\\'' $(git push) ''",
+      "echo $(echo hi # it's a comment\ngit push)",
+      'echo \\ # $(git push)',
+      'cat <<EOF\n$(git push)\nEOF',
+      "cat <<'EOF'\nit's\nEOF\necho $(git push)",
+      // No closing line, so nothing here can be trusted to be heredoc text.
+      "cat <<'EOF'\n$(git push)",
+      'echo $(git push',
+    ]) {
+      expect(evaluate(bash(command), denyPush).kind, command).toBe('deny')
+    }
+  })
+
+  test('text the shell does not run is not a command', () => {
+    for (const command of [
+      "echo '$(git push)'",
+      "echo '`git push`' '<(git push)'",
+      "echo $'\\'$(git push)'",
+      'echo \\$(git push\\)',
+      'echo "\\$(git push)"',
+      'echo "\\`git push\\`"',
+      'echo "<(git push)"',
+      'echo ok # $(git push)',
+      "cat <<'EOF'\n$(git push)\nEOF",
+      "echo $(echo 'git push')",
+      'echo $(echo git push)',
+      "echo $(echo '$(git push)')",
+      'echo $(git status)',
+    ]) {
+      expect(evaluate(bash(command), denyPush).kind, command).toBe('no-match')
+    }
+  })
+
+  test('ask rules see substitutions too, and win over an allow of the outer command', () => {
+    const r = rules(
+      { tool: 'bash', pattern: 'echo *', decision: 'allow' },
+      { tool: 'bash', pattern: 'git push*', decision: 'ask' },
+    )
+    expect(evaluate(bash('echo $(git push)'), r).kind).toBe('ask')
+    expect(evaluate(bash("echo '$(git push)'"), r).kind).toBe('allow')
+  })
+
+  test('text typed into a pty is checked the same way', () => {
+    const write = (input: string, pendingInput?: string[]): ToolCall => ({
+      id: 't',
+      name: 'pty',
+      input: { action: 'write', input },
+      pendingInput,
+    })
+    expect(evaluate(write('echo $(git push)\n'), denyPush).kind).toBe('deny')
+    expect(evaluate(write('sh)\n', ['cat <(git pu']), denyPush).kind).toBe('deny')
+    expect(evaluate(write("echo '$(git push)'\n"), denyPush).kind).toBe('no-match')
+  })
+})
+
+describe('evaluate — substitutions nested too deeply to scan', () => {
+  const bash = (command: string): ToolCall => ({ id: 't', name: 'bash', input: { command } })
+  const unclosed = '$('.repeat(20_000)
+
+  test('the scanner gives up instead of overflowing, however the nesting is written', () => {
+    for (const opener of ['$(', '(', '<(', '${', '"$(', 'echo $(( ', '$(`']) {
+      expect(nestedShellCommands(opener.repeat(20_000)), opener).toBeNull()
+    }
+    expect(nestedShellCommands(`cat <<EOF\n${unclosed}\nEOF`)).toBeNull()
+    expect(nestedShellCommands(`echo ${'$('.repeat(40)}git push${')'.repeat(40)}`)).toContain('git push')
+  })
+
+  test('what cannot be scanned counts as a match for deny and ask rules, not allow', () => {
+    for (const decision of ['deny', 'ask'] as const) {
+      const ruleset = rules({ tool: 'bash', pattern: 'git push*', decision })
+      expect(evaluate(bash(unclosed), ruleset).kind).toBe(decision)
+    }
+    const allow = rules({ tool: 'bash', pattern: 'git push*', decision: 'allow' })
+    expect(evaluate(bash(unclosed), allow).kind).toBe('no-match')
   })
 })

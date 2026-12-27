@@ -1,4 +1,4 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawn, type ChildProcess, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import type { HookExecutionContext, HookMatch, HookResult, LifecycleHookContext } from './types'
 
 /** Same ceiling as a foreground bash tool call. */
@@ -38,8 +38,7 @@ export function runHook(
   }
   return new Promise((resolve) => {
     const start = Date.now()
-    const child = spawn(hook.command, { shell: true, detached: ownGroup })
-
+    let child: ChildProcessWithoutNullStreams
     let stdout = ''
     let stderr = ''
     let settled = false
@@ -70,7 +69,16 @@ export function runHook(
     }
     const timer = setTimeout(() => stop(`timed out after ${timeoutMs}ms`), timeoutMs)
     signal?.addEventListener('abort', onAbort, { once: true })
+    // Listen before spawning: a Ctrl-C in between would end this process and
+    // leave the hook running.
     if (ownGroup) process.on('SIGINT', onSigint)
+
+    try {
+      child = spawn(hook.command, { shell: true, detached: ownGroup })
+    } catch (err) {
+      finish(-1, err instanceof Error ? err.message : String(err))
+      return
+    }
 
     child.stdout.on('data', (chunk: Buffer) => {
       stdout += chunk.toString('utf8')

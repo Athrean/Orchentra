@@ -1046,3 +1046,66 @@ describe('pty writes get the bash checks', () => {
     expect(required).toBe('danger-full-access')
   })
 })
+
+describe('commands inside substitutions', () => {
+  const bash = (command: string): ToolCall => ({ id: 't', name: 'bash', input: { command } })
+  const prompts = async (command: string): Promise<boolean> => {
+    let asked = false
+    const askUser: AskUser = async () => {
+      asked = true
+      return 'deny'
+    }
+    await createEnforcer().enforce(bash(command), ctx(askUser))
+    return asked
+  }
+
+  test('a read-only outer command does not auto-allow what it substitutes', async () => {
+    for (const command of [
+      'echo $(git push)',
+      'cat <(git push)',
+      'echo `git push`',
+      'echo "$(cat a | sh)"',
+      'echo $(echo $(npm publish))',
+      'cat <<EOF\n$(npm publish)\nEOF',
+    ]) {
+      expect(await prompts(command), command).toBe(true)
+    }
+    for (const command of [
+      "echo '$(git push)'",
+      'echo $(git status)',
+      'diff <(sort a) <(sort b | uniq)',
+      'echo $(grep x a 2>&1)',
+      'echo $((1 + (2 * 3)))',
+    ]) {
+      expect(await prompts(command), command).toBe(false)
+    }
+  })
+
+  test('stored denials and destructive commands are found, even in full-access mode', async () => {
+    const store = createPermissionStore()
+    store.remember({ tool: 'bash', pattern: 'git push*', decision: 'deny' })
+    const enforce = (call: ToolCall): Promise<Decision> =>
+      createEnforcer().enforce(call, { mode: 'danger-full-access', askUser: async () => 'allow-once', store })
+    const pty: ToolCall = { id: 't', name: 'pty', input: { action: 'write', input: 'echo $(git push)\n' } }
+
+    expect(await enforce(bash('echo $(git push)'))).toEqual({ kind: 'deny', reason: 'denied by stored rule' })
+    expect(await enforce(pty)).toEqual({ kind: 'deny', reason: 'denied by stored rule' })
+    expect(await enforce(bash('echo $(shred notes.txt)'))).toEqual({
+      kind: 'deny',
+      reason: 'destructive pattern: shred',
+    })
+    expect(await enforce(bash("echo '$(git push)' '$(shred notes.txt)'"))).toEqual({ kind: 'allow' })
+  })
+})
+
+describe('substitutions nested too deeply to scan', () => {
+  test('are denied in every mode, not thrown', async () => {
+    for (const mode of ['read-only', 'workspace-write', 'danger-full-access'] as const) {
+      const decision = await createEnforcer().enforce(
+        { id: 't', name: 'bash', input: { command: `echo ${'$('.repeat(20_000)}` } },
+        { mode, askUser: async () => 'allow-once', store: createPermissionStore() },
+      )
+      expect(decision, mode).toEqual({ kind: 'deny', reason: 'destructive pattern: unscannable nesting' })
+    }
+  })
+})

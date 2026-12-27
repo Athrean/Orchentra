@@ -31,6 +31,21 @@ async function expectGone(pid: number): Promise<void> {
   throw new Error(`process ${pid} is still running`)
 }
 
+/** Waits for the newline, so a half-written pid is never read. */
+async function readPid(file: string): Promise<number> {
+  while (!existsSync(file) || !readFileSync(file, 'utf8').endsWith('\n')) await Bun.sleep(20)
+  return Number(readFileSync(file, 'utf8'))
+}
+
+async function withPidFile(run: (pidFile: string) => Promise<void>): Promise<void> {
+  const dir = mkdtempSync(join(tmpdir(), 'run-hook-'))
+  try {
+    await run(join(dir, 'pid'))
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+}
+
 describe('runHook', () => {
   test('spawns the command and returns exit 0 + stdout', async () => {
     const hook: HookMatch = { event: 'pre_tool_use', tools: ['Bash'], command: fixture('annotate.sh') }
@@ -84,21 +99,34 @@ describe('runHook', () => {
 
   test('a hung hook is killed with its children after the timeout', async () => {
     const hook: HookMatch = { event: 'pre_tool_use', tools: ['Bash'], command: HANG }
-    const result = await runHook(hook, CTX, { timeoutMs: 300 })
+    // Long enough for a busy machine to start the shell and print the pid.
+    const result = await runHook(hook, CTX, { timeoutMs: 1_000 })
     expect(result.exitCode).toBe(-1)
-    expect(result.stderr).toContain('timed out after 300ms')
+    expect(result.stderr).toContain('timed out after 1000ms')
     expect(result.durationMs).toBeLessThan(5_000)
     await expectGone(Number(result.stdout))
   })
 
   test('aborting the signal kills a running hook with its children', async () => {
-    const hook: HookMatch = { event: 'pre_tool_use', tools: ['Bash'], command: HANG }
-    const abort = new AbortController()
-    setTimeout(() => abort.abort(), 300)
-    const result = await runHook(hook, CTX, { signal: abort.signal })
+    await withPidFile(async (pidFile) => {
+      const command = `sleep 30 & echo $! > '${pidFile}'; wait`
+      const abort = new AbortController()
+      const running = runHook({ event: 'pre_tool_use', tools: ['Bash'], command }, CTX, { signal: abort.signal })
+      const hookPid = await readPid(pidFile)
+      abort.abort()
+      const result = await running
+      expect(result.exitCode).toBe(-1)
+      expect(result.stderr).toContain('aborted')
+      await expectGone(hookPid)
+    })
+  })
+
+  test('a command that cannot be spawned resolves and leaves no Ctrl-C listener behind', async () => {
+    const before = process.listenerCount('SIGINT')
+    const result = await runHook({ event: 'pre_tool_use', tools: ['Bash'], command: 'echo \0' }, CTX)
     expect(result.exitCode).toBe(-1)
-    expect(result.stderr).toContain('aborted')
-    await expectGone(Number(result.stdout))
+    expect(result.stderr).not.toBe('')
+    expect(process.listenerCount('SIGINT')).toBe(before)
   })
 
   test('an already-aborted signal never starts the hook', async () => {
@@ -108,20 +136,50 @@ describe('runHook', () => {
     expect(result.stdout).toBe('')
   })
 
-  test('Ctrl-C on the CLI process still ends it and takes the running hook along', async () => {
+  /** Runs a hanging hook in its own process, after `setup`, and returns that process. */
+  function spawnHookHost(pidFile: string, setup = ''): Bun.Subprocess {
     const script = `
+      ${setup}
       const { runHook } = await import(${JSON.stringify(join(__dirname, '../../src/hooks/run-hook.ts'))})
       runHook({ event: 'pre_tool_use', tools: ['*'], command: 'sleep 30 & echo $! > "$PIDFILE"; wait' }, {}, {})
     `
-    const dir = mkdtempSync(join(tmpdir(), 'run-hook-sigint-'))
-    const pidFile = join(dir, 'pid')
-    const proc = Bun.spawn([process.execPath, '-e', script], { env: { ...process.env, PIDFILE: pidFile } })
-    while (!existsSync(pidFile) || readFileSync(pidFile, 'utf8').trim() === '') await Bun.sleep(20)
-    const hookPid = Number(readFileSync(pidFile, 'utf8'))
-    proc.kill('SIGINT')
-    await proc.exited
-    rmSync(dir, { recursive: true, force: true })
-    expect(proc.signalCode).toBe('SIGINT')
-    await expectGone(hookPid)
+    return Bun.spawn([process.execPath, '-e', script], { env: { ...process.env, PIDFILE: pidFile } })
+  }
+
+  test('Ctrl-C on the CLI process still ends it and takes the running hook along', async () => {
+    await withPidFile(async (pidFile) => {
+      const proc = spawnHookHost(pidFile)
+      const hookPid = await readPid(pidFile)
+      proc.kill('SIGINT')
+      await proc.exited
+      expect(proc.signalCode).toBe('SIGINT')
+      await expectGone(hookPid)
+    })
+  })
+
+  // The signal arrives before spawn() has returned, while the hook already runs.
+  test('Ctrl-C while the hook is still being spawned takes the hook along', async () => {
+    await withPidFile(async (pidFile) => {
+      const proc = spawnHookHost(
+        pidFile,
+        `
+        const { existsSync, readFileSync } = require('node:fs')
+        const childProcess = require('node:child_process')
+        const { spawn } = childProcess
+        childProcess.spawn = (...args) => {
+          const child = spawn(...args)
+          const file = process.env.PIDFILE
+          while (!existsSync(file) || !readFileSync(file, 'utf8').endsWith('\\n')) Bun.sleepSync(5)
+          process.kill(process.pid, 'SIGINT')
+          return child
+        }
+        require('node:module').syncBuiltinESMExports()
+        `,
+      )
+      const hookPid = await readPid(pidFile)
+      await proc.exited
+      expect(proc.signalCode).toBe('SIGINT')
+      await expectGone(hookPid)
+    })
   })
 })

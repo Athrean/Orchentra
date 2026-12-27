@@ -1,4 +1,4 @@
-import type { PermissionMode } from '@orchentra/cli-core'
+import { nestedShellCommands, type PermissionMode } from '@orchentra/cli-core'
 
 export type ValidationResult = { kind: 'allow' } | { kind: 'block'; reason: string } | { kind: 'warn'; message: string }
 
@@ -524,11 +524,11 @@ export function classifyCommand(command: string): CommandIntent {
  * mutating bash call. Read-only commands and common test runners return false.
  */
 export function commandMutatesWorkspace(command: string): boolean {
-  const { tokens, substitutions } = lexShellCommand(command)
-  for (const inner of substitutions) {
-    if (commandMutatesWorkspace(inner)) return true
-  }
-  return splitShellSegments(tokens).some((segment) => segmentMutatesWorkspace(segment))
+  const nested = nestedShellCommands(command)
+  if (!nested) return true
+  return [command, ...nested].some((part) =>
+    splitShellSegments(lexShellCommand(part)).some((segment) => segmentMutatesWorkspace(segment)),
+  )
 }
 
 interface ShellWordToken {
@@ -548,9 +548,9 @@ interface ShellRedirectToken {
 
 type ShellToken = ShellWordToken | ShellOpToken | ShellRedirectToken
 
-function lexShellCommand(command: string): { tokens: ShellToken[]; substitutions: string[] } {
+/** Substitutions are skipped; `nestedShellCommands` finds what they run. */
+function lexShellCommand(command: string): ShellToken[] {
   const tokens: ShellToken[] = []
-  const substitutions: string[] = []
   const pendingHeredocs: Array<{ delimiter: string; stripTabs: boolean }> = []
   let expectingHeredoc: { stripTabs: boolean } | null = null
   let i = 0
@@ -709,15 +709,11 @@ function lexShellCommand(command: string): { tokens: ShellToken[]; substitutions
             continue
           }
           if (dc === '$' && command[i + 1] === '(') {
-            const sub = readParenSubstitution(command, i + 2)
-            substitutions.push(sub.inner)
-            i = sub.next
+            i = skipParenSubstitution(command, i + 2)
             continue
           }
           if (dc === '`') {
-            const sub = readBacktickSubstitution(command, i + 1)
-            substitutions.push(sub.inner)
-            i = sub.next
+            i = skipBacktickSubstitution(command, i + 1)
             continue
           }
           value += dc
@@ -728,16 +724,12 @@ function lexShellCommand(command: string): { tokens: ShellToken[]; substitutions
       }
       if (c === '$' && command[i + 1] === '(') {
         started = true
-        const sub = readParenSubstitution(command, i + 2)
-        substitutions.push(sub.inner)
-        i = sub.next
+        i = skipParenSubstitution(command, i + 2)
         continue
       }
       if (c === '`') {
         started = true
-        const sub = readBacktickSubstitution(command, i + 1)
-        substitutions.push(sub.inner)
-        i = sub.next
+        i = skipBacktickSubstitution(command, i + 1)
         continue
       }
       value += c
@@ -747,10 +739,10 @@ function lexShellCommand(command: string): { tokens: ShellToken[]; substitutions
     if (started) pushWord(value)
   }
 
-  return { tokens, substitutions }
+  return tokens
 }
 
-function readParenSubstitution(command: string, start: number): { inner: string; next: number } {
+function skipParenSubstitution(command: string, start: number): number {
   let depth = 1
   let i = start
   let quote: '"' | "'" | null = null
@@ -786,30 +778,19 @@ function readParenSubstitution(command: string, start: number): { inner: string;
     }
     if (ch === ')') {
       depth--
-      if (depth === 0) return { inner: command.slice(start, i), next: i + 1 }
+      if (depth === 0) return i + 1
       i++
       continue
     }
     i++
   }
-  return { inner: command.slice(start), next: command.length }
+  return command.length
 }
 
-function readBacktickSubstitution(command: string, start: number): { inner: string; next: number } {
+function skipBacktickSubstitution(command: string, start: number): number {
   let i = start
-  let inner = ''
-  while (i < command.length) {
-    const ch = command[i]!
-    if (ch === '\\' && i + 1 < command.length) {
-      inner += command[i + 1]!
-      i += 2
-      continue
-    }
-    if (ch === '`') return { inner, next: i + 1 }
-    inner += ch
-    i++
-  }
-  return { inner, next: command.length }
+  while (i < command.length && command[i] !== '`') i += command[i] === '\\' ? 2 : 1
+  return i + 1
 }
 
 function skipHeredocBodies(
@@ -1089,7 +1070,7 @@ function expandEnvSplitString(args: readonly string[]): string[] | null {
       const inline = split[1]
       const text = inline ?? args[i + 1] ?? ''
       // Shell operators are plain text to env, so every token is a word.
-      const words = lexShellCommand(text).tokens.map((token) => token.value)
+      const words = lexShellCommand(text).map((token) => token.value)
       return [...args.slice(0, i), ...words, ...args.slice(i + (inline === undefined ? 2 : 1))]
     }
     if (ENV_LONG_VALUE_FLAGS.has(arg) || /^-[^-uCPa]*[uCPa]$/.test(arg)) i++
@@ -1506,14 +1487,19 @@ function gitMutatesWorkspace(args: readonly string[]): boolean {
 }
 
 export function validateCommand(command: string, mode: PermissionMode, workspace: string): ValidationResult {
-  const modeResult = validateMode(command, mode)
-  if (modeResult.kind !== 'allow') return modeResult
+  const nested = nestedShellCommands(command)
+  if (!nested) return { kind: 'block', reason: 'substitutions nested too deeply to check' }
 
-  const sedResult = validateSed(command, mode)
-  if (sedResult.kind !== 'allow') return sedResult
+  for (const part of [command, ...nested]) {
+    const modeResult = validateMode(part, mode)
+    if (modeResult.kind !== 'allow') return modeResult
 
-  const destructiveResult = checkDestructive(command)
-  if (destructiveResult.kind !== 'allow') return destructiveResult
+    const sedResult = validateSed(part, mode)
+    if (sedResult.kind !== 'allow') return sedResult
+
+    const destructiveResult = checkDestructive(part)
+    if (destructiveResult.kind !== 'allow') return destructiveResult
+  }
 
   return validatePaths(command, workspace)
 }

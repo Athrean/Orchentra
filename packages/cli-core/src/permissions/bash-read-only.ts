@@ -1,3 +1,5 @@
+import { nestedShellCommands } from './shell-substitution'
+
 /**
  * Tighter "is this bash command safe to auto-allow without prompting" check.
  *
@@ -9,7 +11,8 @@
  *
  * Rule: first token must be in PURE_READ. For `git`/`gh` the second token
  * must be in the per-tool sub-verb whitelist. Output redirects and in-place
- * editing always require a prompt.
+ * editing always require a prompt. Every command run by a substitution must
+ * pass the same rule.
  */
 const PURE_READ = new Set([
   'cat',
@@ -103,6 +106,11 @@ const GH_READ_VERBS_FOR_SUBCOMMAND: Record<string, ReadonlySet<string>> = {
 }
 
 export function isBashReadOnly(command: string): boolean {
+  const nested = nestedShellCommands(command)
+  return nested !== null && [command, ...nested].every(isReadOnlyCommand)
+}
+
+function isReadOnlyCommand(command: string): boolean {
   if (hasUnsafeFragment(command)) return false
   const tokens = command.trim().split(/\s+/)
   const head = tokens[0]?.split('/').pop() ?? ''
