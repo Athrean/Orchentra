@@ -30,10 +30,22 @@ class Orchentra < Formula
     on_arm do
       url "https://github.com/Athrean/Orchentra/releases/download/v#{version}/orchentra-linux-arm64"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000" # linux-arm64
+      # A local, because `version` means something else inside `resource`.
+      sandbox_url = "https://github.com/Athrean/Orchentra/releases/download/v#{version}/orchentra-sandbox-linux-arm64"
+      resource "sandbox" do
+        url sandbox_url
+        sha256 "0000000000000000000000000000000000000000000000000000000000000000" # sandbox-linux-arm64
+      end
     end
     on_intel do
       url "https://github.com/Athrean/Orchentra/releases/download/v#{version}/orchentra-linux-x64"
       sha256 "0000000000000000000000000000000000000000000000000000000000000000" # linux-x64
+      # A local, because `version` means something else inside `resource`.
+      sandbox_url = "https://github.com/Athrean/Orchentra/releases/download/v#{version}/orchentra-sandbox-linux-x64"
+      resource "sandbox" do
+        url sandbox_url
+        sha256 "0000000000000000000000000000000000000000000000000000000000000000" # sandbox-linux-x64
+      end
     end
   end
 
@@ -42,6 +54,10 @@ class Orchentra < Formula
     # plain `orchentra` binary and add the `otr` alias alongside it.
     bin.install Dir["orchentra-*"].first => "orchentra"
     bin.install_symlink "orchentra" => "otr"
+    return unless OS.linux?
+
+    # orchentra looks for the sandbox helper beside its own binary.
+    resource("sandbox").stage { bin.install Dir["orchentra-sandbox-*"].first => "orchentra-sandbox" }
   end
 
   test do

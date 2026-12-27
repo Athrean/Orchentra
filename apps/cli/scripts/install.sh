@@ -6,7 +6,8 @@
 #
 # Downloads the standalone binary for this OS/arch, verifies its SHA-256 against
 # the release's checksums.txt, and installs it (plus an `otr` symlink) into
-# ${ORCHENTRA_INSTALL_DIR:-$HOME/.local/bin}.
+# ${ORCHENTRA_INSTALL_DIR:-$HOME/.local/bin}. On Linux the orchentra-sandbox
+# helper is verified the same way and installed beside it.
 
 set -euo pipefail
 
@@ -47,26 +48,40 @@ fi
 tmp="$(mktemp -d)"
 trap 'rm -rf "${tmp}"' EXIT
 
-echo "orchentra: downloading ${asset}…"
-curl -fsSL "${BASE_URL}/${asset}" -o "${tmp}/${asset}"
 curl -fsSL "${BASE_URL}/checksums.txt" -o "${tmp}/checksums.txt"
 
-# --- verify checksum (match the asset row; tolerate binary-mode '*' prefix) ---
-expected="$(awk -v a="${asset}" '$2 == a || $2 == "*"a {print $1}' "${tmp}/checksums.txt" | head -n1)"
-if [[ -z "${expected}" ]]; then
-  echo "orchentra: no checksum for ${asset} in checksums.txt" >&2
-  exit 1
-fi
-actual="$(sha_of "${tmp}/${asset}")"
-if [[ "${expected}" != "${actual}" ]]; then
-  echo "orchentra: checksum mismatch for ${asset}" >&2
-  echo "  expected ${expected}" >&2
-  echo "  actual   ${actual}" >&2
-  exit 1
+# --- download one asset and verify its checksum (tolerate binary-mode '*' prefix) ---
+fetch() {
+  local name="$1" expected actual
+  echo "orchentra: downloading ${name}…"
+  curl -fsSL "${BASE_URL}/${name}" -o "${tmp}/${name}"
+  expected="$(awk -v a="${name}" '$2 == a || $2 == "*"a {print $1}' "${tmp}/checksums.txt" | head -n1)"
+  if [[ -z "${expected}" ]]; then
+    echo "orchentra: no checksum for ${name} in checksums.txt" >&2
+    exit 1
+  fi
+  actual="$(sha_of "${tmp}/${name}")"
+  if [[ "${expected}" != "${actual}" ]]; then
+    echo "orchentra: checksum mismatch for ${name}" >&2
+    echo "  expected ${expected}" >&2
+    echo "  actual   ${actual}" >&2
+    exit 1
+  fi
+}
+
+fetch "${asset}"
+# orchentra looks for the Linux sandbox helper beside its own binary.
+helper=""
+if [[ "${os}" == "linux" ]]; then
+  helper="orchentra-sandbox-linux-${arch}"
+  fetch "${helper}"
 fi
 
 # --- install + otr symlink ---
 mkdir -p "${INSTALL_DIR}"
+if [[ -n "${helper}" ]]; then
+  install -m 0755 "${tmp}/${helper}" "${INSTALL_DIR}/orchentra-sandbox"
+fi
 install -m 0755 "${tmp}/${asset}" "${INSTALL_DIR}/orchentra"
 ln -sf orchentra "${INSTALL_DIR}/otr"
 
