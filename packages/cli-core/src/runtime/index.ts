@@ -310,7 +310,15 @@ export {
 export type { GitCommitEntry, GitContext } from './git-context'
 export { detectGitContext, renderGitContext } from './git-context'
 export type { ProcessResult, RunProcessOptions } from './run-process'
-export { gitCommandEnv, gitDiscoveryEnv, gitOutput, runGit, runProcess, runProcessSync } from './run-process'
+export {
+  commandShell,
+  gitCommandEnv,
+  gitDiscoveryEnv,
+  gitOutput,
+  runGit,
+  runProcess,
+  runProcessSync,
+} from './run-process'
 
 export type {
   HookEvent,

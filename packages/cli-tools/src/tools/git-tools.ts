@@ -7,8 +7,14 @@ const MAX_OUTPUT_BYTES = 30_000
 
 type GitRun = ProcessResult
 
+// status and diff normally save refreshed file times to the index, under its lock.
+// The flag stops status; diff ignores it and needs the setting.
+const READ_ONLY = ['--no-optional-locks', '-c', 'diff.autoRefreshIndex=false']
+
+const scheduling = { pure: true, idempotent: true, concurrencySafe: true, resourceClass: 'process' as const }
+
 async function git(args: string[], cwd: string): Promise<GitRun> {
-  return runGit(args, { cwd, env: gitCommandEnv() })
+  return runGit([...READ_ONLY, ...args], { cwd, env: gitCommandEnv() })
 }
 
 function cap(text: string): string {
@@ -27,6 +33,7 @@ export const gitStatusTool: ToolDefinition = {
   description:
     'Show the working-tree status (current branch, ahead/behind, staged/unstaged/untracked files). Read-only.',
   level: 'read',
+  scheduling,
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   async execute(_args: unknown, ctx: ToolContext): Promise<ToolResult> {
     const run = await git(['status', '--branch', '--porcelain=v1'], ctx.cwd)
@@ -49,6 +56,7 @@ export const gitDiffTool: ToolDefinition = {
   description:
     'Show pending changes as a unified diff. `staged: true` diffs the index; `path` scopes to a file or dir. Read-only.',
   level: 'read',
+  scheduling,
   inputSchema: {
     type: 'object',
     properties: {
@@ -59,7 +67,8 @@ export const gitDiffTool: ToolDefinition = {
   },
   async execute(args: unknown, ctx: ToolContext): Promise<ToolResult> {
     const input = (args ?? {}) as DiffInput
-    const gitArgs = ['diff']
+    // Configured diff programs can write files, and their output is not a unified diff.
+    const gitArgs = ['diff', '--no-ext-diff', '--no-textconv']
     if (input.staged) gitArgs.push('--staged')
     if (input.path) gitArgs.push('--', input.path)
     const run = await git(gitArgs, ctx.cwd)
@@ -78,6 +87,7 @@ export const gitLogTool: ToolDefinition = {
   name: 'git_log',
   description: 'List recent commits (hash, date, author, subject), newest first. Read-only.',
   level: 'read',
+  scheduling,
   inputSchema: {
     type: 'object',
     properties: {

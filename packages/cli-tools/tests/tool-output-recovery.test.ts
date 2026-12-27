@@ -14,6 +14,8 @@ import { agentTool } from '../src/tools/agent-tool'
 import { bashTool } from '../src/tools/bash-tool'
 import { fileReadTool } from '../src/tools/file-read-tool'
 import { grepTool } from '../src/tools/grep-tool'
+import { closeAllPtySessions } from '../src/tools/pty-session'
+import { ptyTool } from '../src/tools/pty-tool'
 import { DefaultToolRegistry } from '../src'
 
 const LOG = Array.from({ length: 6000 }, (_, i) => `log line ${i}`).join('\n')
@@ -45,7 +47,7 @@ async function run(provider: Provider, toolOutputBudgetChars?: number): Promise<
       },
       {
         provider,
-        tools: new DefaultToolRegistry([build, bashTool, fileReadTool, grepTool, agentTool]),
+        tools: new DefaultToolRegistry([build, bashTool, ptyTool, fileReadTool, grepTool, agentTool]),
         systemPrompt: buildSystemPrompt({ staticParts: ['root'], dynamicParts: [] }),
         traceSink: { append: () => {}, finalize: () => {} },
         permissionMode: 'danger-full-access',
@@ -111,6 +113,35 @@ test('a failed command keeps its whole stderr trace and stays recoverable in ful
   expect(results[0]!.length).toBeLessThan(24_500)
   expect(results[1]).toContain('compiled 2000')
 })
+
+for (const [exit, keepsCause] of [
+  [3, true],
+  [0, false],
+] as const) {
+  test(`a pty command that exits ${exit} is trimmed as a ${exit ? 'failure' : 'success'}`, async () => {
+    let results: string[] = []
+    // One long error line, then more stack than half the budget holds.
+    const input =
+      "seq -f 'compiled %g' 1 700; printf '%03000d ROOT CAUSE\\n' 0; " +
+      `seq -f '    at frame (src/app.ts:%g)' 1 480; (exit ${exit})`
+    try {
+      await run({
+        async *stream(request) {
+          results = toolResults(request.messages)
+          const call = [{ action: 'start' }, { action: 'write', input }][results.length]
+          if (call) yield { kind: 'tool-use', call: { id: `call-${results.length}`, name: 'pty', input: call } }
+          yield { kind: 'finish', stopReason: call ? 'tool_use' : 'end_turn' }
+        },
+      })
+    } finally {
+      await closeAllPtySessions()
+    }
+    expect(results[1]).toStartWith('compiled 1\n')
+    expect(results[1]).toContain('trimmed by tool-output budget')
+    expect(results[1]).toContain(`at frame (src/app.ts:480)\n[pty main idle exit=${exit} `)
+    expect(results[1]!.includes('ROOT CAUSE')).toBe(keepsCause)
+  })
+}
 
 for (const [budget, trimmed] of [
   [undefined, true],

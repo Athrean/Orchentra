@@ -22,6 +22,15 @@ interface ToolStep {
   runState: RunState
 }
 
+/**
+ * Whether the output is that of a failure. `pty` returns a failed command as a
+ * successful call, because the session is fine, and puts the exit code in `data`.
+ */
+function commandFailed(result: ToolResultPayload): boolean {
+  const exitCode = (result.data as { exitCode?: unknown } | null | undefined)?.exitCode
+  return result.isError || (typeof exitCode === 'number' && exitCode !== 0)
+}
+
 /** Runs one tool call of a turn and returns its result and the run state after it. */
 export async function* runToolStep(
   host: ToolDispatchHost,
@@ -71,14 +80,15 @@ export async function* runToolStep(
       : result.content
   const recoveryPath = toolResultPath(host.config.cwd, host.config.sessionId, call.id)
   const maxChars = host.config.toolOutputBudgetChars ?? DEFAULT_TOOL_OUTPUT_BUDGET_CHARS
-  let budgeted = budgetToolOutput(providerContent, maxChars, recoveryPath, result.isError)
+  const failed = commandFailed(result)
+  let budgeted = budgetToolOutput(providerContent, maxChars, recoveryPath, failed)
   if (budgeted.trimmed) {
     const persist = host.deps.persistToolOutput ?? persistOriginalToolOutput
     try {
       await persist(recoveryPath, result.content)
     } catch {
       // Disk full or read-only: the run goes on without a recovery file.
-      budgeted = budgetToolOutput(providerContent, maxChars, undefined, result.isError)
+      budgeted = budgetToolOutput(providerContent, maxChars, undefined, failed)
     }
   }
   messages.push({

@@ -963,6 +963,7 @@ describe('ConversationRuntime', () => {
     async function runBigTool(
       config: Partial<ConversationConfig>,
       persistToolOutput: ConversationDeps['persistToolOutput'] = async () => {},
+      isError = false,
     ): Promise<{ events: RuntimeEvent[]; sent: string; ctx: ToolContext }> {
       let ctx: ToolContext | undefined
       const provider = fakeProvider([
@@ -980,7 +981,7 @@ describe('ConversationRuntime', () => {
         has: (n) => n === 'build',
         execute: async (_name, _input, toolCtx) => {
           ctx = toolCtx
-          return { content: log, isError: false }
+          return { content: log, isError }
         },
       }
       const rt = new ConversationRuntime(makeConfig(config), { ...makeDeps(provider, tools), persistToolOutput })
@@ -1028,6 +1029,18 @@ describe('ConversationRuntime', () => {
       expect(events.at(-1)).toMatchObject({ kind: 'done', reason: 'stop' })
       expect(sent).toContain('trimmed by tool-output budget')
       expect(sent).not.toContain('tool-results')
+    })
+
+    test('a failed command keeps three quarters of the budget for its tail when the recovery write fails', async () => {
+      const failingWrite = async (): Promise<void> => {
+        throw new Error('ENOSPC')
+      }
+      const { events, sent } = await runBigTool({ toolOutputBudgetChars: 4000 }, failingWrite, true)
+      expect(events.find((e) => e.kind === 'tool_result')).toMatchObject({ result: { isError: true } })
+      expect(sent).not.toContain('tool-results')
+      const [head, tail] = sent.split(/\n… \[.*\] …\n/)
+      expect(head!.length).toBeLessThanOrEqual(1000)
+      expect(tail).toBe(log.slice(-3000))
     })
   })
 

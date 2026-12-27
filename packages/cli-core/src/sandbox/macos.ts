@@ -1,3 +1,4 @@
+import { commandShell } from '../runtime/run-process'
 import { detectContainerEnvironment } from './container'
 import { buildMacosSandboxProfile } from './macos-profile'
 import type { SandboxCapabilityProbe } from './resolve'
@@ -23,7 +24,7 @@ export function buildMacosSandboxCommand(command: string, cwd: string, status: S
 
   return {
     program: SANDBOX_EXEC,
-    args: ['-p', profile, 'sh', '-lc', command],
+    args: ['-p', profile, commandShell(), '-lc', command],
     env,
   }
 }

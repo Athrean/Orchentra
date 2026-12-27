@@ -16,6 +16,7 @@ import { wrapBashCommand } from '../src/sandbox'
 import { buildLinuxSandboxCommand, resetLinuxCapabilityCache } from '../src/sandbox/linux'
 import { resolveRequest, resolveSandboxStatusForRequest } from '../src/sandbox/resolve'
 import { defaultSandboxConfig } from '../src/sandbox/types'
+import { withOnlyShell } from './shell-path'
 
 const linuxLikeProbe = {
   namespaceSupported: () => true,
@@ -70,12 +71,9 @@ describe('buildLinuxSandboxCommand', () => {
     expect(cmd?.args).not.toContain('--net')
   })
 
-  test('args end with sh -lc <command>', () => {
-    const cmd = buildLinuxSandboxCommand('echo ok', '/workspace', statusFor({}))
-    const a = cmd?.args ?? []
-    expect(a[a.length - 3]).toBe('sh')
-    expect(a[a.length - 2]).toBe('-lc')
-    expect(a[a.length - 1]).toBe('echo ok')
+  test.each(['bash', 'sh'] as const)('args end with %s -lc <command>', (shell) => {
+    const cmd = withOnlyShell(shell, () => buildLinuxSandboxCommand('echo ok', '/workspace', statusFor({})))
+    expect(cmd?.args.slice(-3)).toEqual([shell, '-lc', 'echo ok'])
   })
 
   test('env: HOME=<cwd>/.sandbox-home, TMPDIR=<cwd>/.sandbox-tmp', () => {
@@ -107,11 +105,12 @@ describe('buildLinuxSandboxCommand with the Landlock helper', () => {
   const helper = '/opt/orchentra-sandbox'
   const landlocked = { ...statusFor({ allowed_mounts: ['../shared'] }), filesystem_active: true }
 
-  test('no namespace → the helper runs the shell directly', () => {
-    const cmd = buildLinuxSandboxCommand('echo ok', '/workspace', { ...landlocked, namespace_active: false }, helper)
+  test.each(['bash', 'sh'] as const)('no namespace → the helper runs %s directly', (shell) => {
+    const status = { ...landlocked, namespace_active: false }
+    const cmd = withOnlyShell(shell, () => buildLinuxSandboxCommand('echo ok', '/workspace', status, helper))
     expect(cmd?.program).toBe(helper)
     expect(cmd?.args.slice(0, 4)).toEqual(['--ro', '/', '--rw', '/workspace'])
-    expect(cmd?.args.slice(-4)).toEqual(['--', 'sh', '-lc', 'echo ok'])
+    expect(cmd?.args.slice(-4)).toEqual(['--', shell, '-lc', 'echo ok'])
   })
 
   test('writable paths are absolute and cover temp, shared memory and configured mounts', () => {

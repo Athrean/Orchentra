@@ -1,5 +1,9 @@
-import { describe, expect, test, beforeEach, afterEach } from 'bun:test'
-import { resolveBashSpawn } from '../src/tools/bash-tool'
+import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { commandShell, ProcessSupervisor } from '@orchentra/cli-core'
+import { bashTool, resolveBashSpawn } from '../src/tools/bash-tool'
 
 describe('resolveBashSpawn', () => {
   const originalDisabled = process.env.ORCHENTRA_SANDBOX_DISABLED
@@ -24,7 +28,7 @@ describe('resolveBashSpawn', () => {
   test('ORCHENTRA_SANDBOX_DISABLED=1 → direct spawn', () => {
     process.env.ORCHENTRA_SANDBOX_DISABLED = '1'
     const r = resolveBashSpawn({ command: 'echo ok' }, { cwd: '/Users/dev/proj' })
-    expect(r.program).toBe('sh')
+    expect(r.program).toBe(commandShell())
     expect(r.sandboxStatus).toBeUndefined()
   })
 
@@ -53,7 +57,7 @@ describe('resolveBashSpawn', () => {
 
   test('permissionMode = danger-full-access → bypass sandbox', () => {
     const r = resolveBashSpawn({ command: 'echo ok' }, { cwd: '/Users/dev/proj', permissionMode: 'danger-full-access' })
-    expect(r.program).toBe('sh')
+    expect(r.program).toBe(commandShell())
     expect(r.args).toEqual(['-c', 'echo ok'])
     expect(r.sandboxStatus).toBeUndefined()
   })
@@ -68,5 +72,52 @@ describe('resolveBashSpawn', () => {
     if (process.platform !== 'darwin') return
     const r = resolveBashSpawn({ command: 'echo ok' }, { cwd: '/Users/dev/proj', permissionMode: 'read-only' })
     expect(r.program).toBe('/usr/bin/sandbox-exec')
+  })
+})
+
+describe('the bash tool runs bash', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'orchentra-shell-'))
+  afterAll(() => rmSync(dir, { recursive: true, force: true }))
+  const run = async (command: string): Promise<string> =>
+    (await bashTool.execute({ command }, { sessionId: 's', cwd: dir, permissionMode: 'danger-full-access' })).content
+
+  // A POSIX sh rejects or changes each of these.
+  const withBash = test.skipIf(commandShell() !== 'bash')
+  withBash('a glob in a redirection expands', async () => {
+    writeFileSync(join(dir, 'weights.bin'), 'contents')
+    expect(await run('cat <weights*')).toBe('contents')
+  })
+
+  withBash('echo leaves backslashes alone', async () => {
+    expect(await run(String.raw`echo 'a\nb'`)).toBe('a\\nb\n')
+  })
+
+  withBash('process substitution works', async () => {
+    expect(await run('cat <(echo one) <(echo two)')).toBe('one\ntwo\n')
+  })
+
+  test('background commands use the same shell', () => {
+    const programs: string[] = []
+    const supervisor = new ProcessSupervisor({
+      spawn: ({ program }) => {
+        programs.push(program)
+        return { pid: 1, exited: Promise.resolve(0), kill: () => {}, stdout: null, stderr: null }
+      },
+      baseEnv: { PATH: process.env.PATH },
+    })
+    supervisor.start({ command: 'true', cwd: dir })
+    expect(programs).toEqual([commandShell()])
+  })
+
+  test('falls back to sh where bash is not installed', () => {
+    const path = process.env.PATH
+    process.env.PATH = dir
+    try {
+      expect(resolveBashSpawn({ command: 'true' }, { cwd: dir, permissionMode: 'danger-full-access' }).program).toBe(
+        'sh',
+      )
+    } finally {
+      process.env.PATH = path
+    }
   })
 })

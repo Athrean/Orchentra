@@ -14,7 +14,7 @@ export interface ToolOutputBudgetResult {
 // (errors/summaries cluster at the ends) with a visible marker; the full result
 // still flows to the display + session log, so nothing is lost.
 //
-// A failed result gives most of its budget to the tail: bash puts stderr last, and
+// A failed command gives most of its budget to the tail: bash puts stderr last, and
 // stack traces and test summaries end the output. Its tail is cut at the exact
 // budget, since snapping to a newline can drop the end of a long error line.
 //

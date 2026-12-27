@@ -19,6 +19,17 @@ export interface RunProcessOptions {
   stdin?: string
 }
 
+/**
+ * Shell for commands the model writes. It writes bash, and where `sh` is dash that
+ * breaks globs in redirections, `[[`, `time`, arrays and `echo '\n'`, often quietly.
+ * `env` is the environment the command will run with.
+ */
+export function commandShell(env: Record<string, string | undefined> = process.env): 'bash' | 'sh' {
+  // Without PATH here, Bun looks it up as it was when this process started.
+  // An unset PATH means the system default.
+  return Bun.which('bash', { PATH: env.PATH ?? '/usr/bin:/bin' }) ? 'bash' : 'sh'
+}
+
 export async function runProcess(command: string[], options: RunProcessOptions = {}): Promise<ProcessResult> {
   const proc = Bun.spawn(command, {
     cwd: options.cwd,

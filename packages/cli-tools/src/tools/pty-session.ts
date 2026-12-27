@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import {
+  commandShell,
   prepareSandboxDirs,
   sanitizeChildEnv,
   typeShellInput,
@@ -87,9 +88,9 @@ export class PtySession {
   constructor(ctx: ToolContext, limits: { idleMs?: number; hardMs?: number } = {}) {
     this.mode = ctx.permissionMode
     this.cwd = ctx.cwd
-    // `sh -c` discards an inherited PS1, so set these after it, through env(1).
+    // A non-interactive shell discards an inherited PS1, so set these after it, through env(1).
     const vars = Object.entries(SHELL_ENV).map(([k, v]) => `${k}='${v}'`)
-    const shell = Bun.which('bash') ? 'bash --noprofile --norc --noediting -i' : 'sh -i +m'
+    const shell = commandShell() === 'bash' ? 'bash --noprofile --norc --noediting -i' : 'sh -i +m'
     const spawn = resolveBashSpawn({ command: `exec env ${vars.join(' ')} ${shell}` }, ctx)
     if (spawn.sandboxStatus?.enabled) {
       try {

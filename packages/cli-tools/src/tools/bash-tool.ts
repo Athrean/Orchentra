@@ -1,4 +1,5 @@
 import {
+  commandShell,
   defaultSandboxConfig,
   prepareSandboxDirs,
   signalProcessGroup,
@@ -63,14 +64,14 @@ export function resolveBashSpawn(input: BashInput, ctx: BashSpawnContext): Resol
   // Disabling the sandbox is a human decision (env var or permission mode) —
   // never a model-visible input flag (audit-flagged hole).
   if (process.env.ORCHENTRA_SANDBOX_DISABLED === '1' || ctx.permissionMode === 'danger-full-access') {
-    return { program: 'sh', args: ['-c', input.command] }
+    return { program: commandShell(), args: ['-c', input.command] }
   }
   const wrap = wrapBashCommand(input.command, ctx.cwd, {
     config: defaultSandboxConfig(),
     overrides: {},
   })
   if (!wrap || wrap.command === null) {
-    return { program: 'sh', args: ['-c', input.command], sandboxStatus: wrap?.status }
+    return { program: commandShell(), args: ['-c', input.command], sandboxStatus: wrap?.status }
   }
   return {
     program: wrap.command.program,

@@ -2,6 +2,7 @@ import { spawn as spawnChild } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { connect } from 'node:net'
 import { Readable } from 'node:stream'
+import { commandShell } from './run-process'
 
 /**
  * ProcessSupervisor — run-scoped lifecycle for background processes (dev
@@ -32,7 +33,7 @@ export interface ReadinessSpec {
 }
 
 export interface ProcessSpec {
-  /** Shell command line; run under `sh -c`. */
+  /** Shell command line; run with `-c` under `commandShell`. */
   readonly command: string
   readonly cwd: string
   /** Extra env layered onto the sanitized base env. */
@@ -246,7 +247,7 @@ export class ProcessSupervisor {
     }
 
     const env = sanitizeChildEnv(this.baseEnv, spec.env)
-    const handle = this.spawn({ program: 'sh', args: ['-c', spec.command], cwd: spec.cwd, env })
+    const handle = this.spawn({ program: commandShell(env), args: ['-c', spec.command], cwd: spec.cwd, env })
     proc.pid = handle.pid
 
     const entry: Entry = { proc, handle }

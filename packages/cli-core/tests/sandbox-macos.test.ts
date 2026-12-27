@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { buildMacosSandboxCommand, macosCapabilityProbe } from '../src/sandbox/macos'
 import { resolveRequest, resolveSandboxStatusForRequest } from '../src/sandbox/resolve'
 import { defaultSandboxConfig } from '../src/sandbox/types'
+import { withOnlyShell } from './shell-path'
 
 const probe = {
   namespaceSupported: () => false,
@@ -36,12 +37,12 @@ describe('buildMacosSandboxCommand', () => {
     expect(cmd?.program).toBe('/usr/bin/sandbox-exec')
   })
 
-  test('args: -p <profile> sh -lc <cmd>', () => {
-    const cmd = buildMacosSandboxCommand('echo ok', '/Users/dev/proj', statusFor({}))
+  test.each(['bash', 'sh'] as const)('args: -p <profile> %s -lc <cmd>', (shell) => {
+    const cmd = withOnlyShell(shell, () => buildMacosSandboxCommand('echo ok', '/Users/dev/proj', statusFor({})))
     expect(cmd?.args[0]).toBe('-p')
     expect(cmd?.args[1]).toContain('(version 1)')
     expect(cmd?.args[1]).toContain('(deny default)')
-    expect(cmd?.args[2]).toBe('sh')
+    expect(cmd?.args[2]).toBe(shell)
     expect(cmd?.args[3]).toBe('-lc')
     expect(cmd?.args[4]).toBe('echo ok')
   })

@@ -1,6 +1,7 @@
 import { existsSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
+import { commandShell } from '../runtime/run-process'
 import { detectContainerEnvironment } from './container'
 import { writableSubpaths } from './macos-profile'
 import type { SandboxCapabilityProbe } from './resolve'
@@ -28,7 +29,7 @@ export function buildLinuxSandboxCommand(
   if (status.filesystem_active && helper) argv.push(helper, ...landlockArgs(cwd, status), '--')
   const program = argv.shift()
   if (!program) return null
-  const args = [...argv, 'sh', '-lc', command]
+  const args = [...argv, commandShell(), '-lc', command]
 
   const cwdNorm = cwd.replace(/\/+$/, '')
   const env: Array<readonly [string, string]> = [
