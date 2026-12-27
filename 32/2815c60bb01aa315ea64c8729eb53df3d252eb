@@ -1,45 +1,79 @@
 README.md
   s_2550c06a6517c2::t_620ee4a7feb5f3 128-129
+  s_ec00a65105f5ad::t_2ef953f6d51974 128-129
 apps/cli/src/args.ts
   s_2550c06a6517c2::t_81f4ad9b7e9954 256,267,288,291-295
+  s_ec00a65105f5ad::t_197e46fbed7a02 256
+  s_ec00a65105f5ad::t_900439e2e5f823 267,288,291-295
 apps/cli/src/auth/credential-check.ts
   s_2550c06a6517c2::t_fb74374283e9c6 6,10
+  s_1dee26ade86b69::t_f3d49fb7fa411d 6
+  s_ec00a65105f5ad::t_ea622c71c61989 10
 apps/cli/src/commands/auth-state.ts
   s_2550c06a6517c2::t_9384619291611e 7,10
+  s_ec00a65105f5ad::t_00857df7f2c841 7,10
 apps/cli/src/commands/builtin/logout.ts
   s_2550c06a6517c2::t_6491b7dd008048 1-7,10,18,21,32-33,36,38,41,45-55,59-62
+  s_ec00a65105f5ad::t_91bd6632acec07 10,18,21,41
+  s_d476afb2e104d1::t_0d3d1d10ee40b7 32-33,38,45-55
+  s_f2f9bdd7cbfe01::t_4803c22b3343d4 1-7,36,59-62
 apps/cli/src/commands/run-auth.ts
   s_2550c06a6517c2::t_38f87a71f63093 4,31,45,338,344,372,375
+  s_ec00a65105f5ad::t_0d98d3c429a78d 31,45,372,375
+  s_d476afb2e104d1::t_864b66d674d3ed 4,338,344
 apps/cli/tests/args.test.ts
   s_2550c06a6517c2::t_c46e281e78b5f6 6,104-132,185,199
+  s_ec00a65105f5ad::t_03afb54f9ca7a8 6,104-132,185,199
 apps/cli/tests/credential-check.test.ts
   s_2550c06a6517c2::t_b1d16eacc0e834 31-39,71-92
+  s_1dee26ade86b69::t_6a5fb2bec07728 31-37,39,71-79
+  s_ec00a65105f5ad::t_40688bd0239225 38,80-92
 apps/cli/tests/execution-profile-wire.test.ts
   s_2550c06a6517c2::t_48b7c2aed7d819 2,49-50,83-113,170,172,174,177,179-180,182,187,194-197,199
+  s_1dee26ade86b69::t_f627a0a20356e7 2,83-95
+  s_1dee26ade86b69::t_718cb9ece91e17 49,110,113
+  s_ec00a65105f5ad::t_4b95f20df4ae49 50,96-109,111-112
+  s_ec00a65105f5ad::t_7a9c771a2bb79a 170,172,174,177,179-180,182,187,194-197,199
 apps/cli/tests/m2-browser-flow.test.ts
   s_2550c06a6517c2::t_55a6aefbb0cdbd 150
+  s_ec00a65105f5ad::t_7f87838519c0b8 150
 apps/cli/tests/run-auth.test.ts
   s_2550c06a6517c2::t_3535a0b7503d2d 1-15,54-70,112-125,140-264
+  s_ec00a65105f5ad::t_3ca60683eead00 1-7,112-125,140-149,151-161,238-264
+  s_d476afb2e104d1::t_e5d57d50b9b89d 8-15,54-63,68-70,150,162-202
+  s_f2f9bdd7cbfe01::t_01034a2dc11766 64-67,203-237
 packages/cli-core/src/runtime/index.ts
   s_2550c06a6517c2::t_e85eff31c43823 313
+  s_1dee26ade86b69::t_66c513372cfe64 313
 packages/cli-core/src/runtime/run-process.ts
   s_2550c06a6517c2::t_e8a7e9b9a3aba9 118-131
+  s_1dee26ade86b69::t_382beb427677b9 118,122-126,129-131
+  s_ee46f5c9a2fd11::t_1deec5c60ce4ed 119-121,127-128
 packages/cli-core/tests/process-supervisor.test.ts
   s_2550c06a6517c2::t_32c58455a9cac6 179
+  s_ec00a65105f5ad::t_06cc5e8d6cd136 179
 packages/cli-core/tests/run-process.test.ts
   s_2550c06a6517c2::t_93a7094bed9331 2-9,40-52
+  s_ee46f5c9a2fd11::t_c5551f3fd2a3e7 2-9,40-52
 packages/cli-tools/src/tools/git-tools.ts
   s_2550c06a6517c2::t_f71cee28ba0154 2,10-11,32,65,95
+  s_1dee26ade86b69::t_50168a68b42b0e 2,10-11,32,65,95
 packages/cli-tools/src/tools/worktree-writers.ts
   s_2550c06a6517c2::t_135396991c2fcb 4,29
+  s_1dee26ade86b69::t_963f2e2e98c5d5 4,29
 packages/cli-tools/tests/git-tools.test.ts
   s_2550c06a6517c2::t_d4c719123d53d3 159-170
+  s_1dee26ade86b69::t_1548fa1618f53f 159-170
 packages/cli-tools/tests/mcp-transport-http.test.ts
   s_2550c06a6517c2::t_c5d406dd8b4d0b 15,33
+  s_ec00a65105f5ad::t_59954241ff44a5 15,33
 packages/cli-tools/tests/worktree-writers.test.ts
   s_2550c06a6517c2::t_8000e785368e8c 81-92
+  s_1dee26ade86b69::t_efa0886d09ab04 81-92
 turbo.json
   s_2550c06a6517c2::t_c657ef382f0579 32,59-60
+  s_1dee26ade86b69::t_44f30146b8d033 32
+  s_ec00a65105f5ad::t_118e2b5d91ef6d 59-60
 ---
 {
   "schema_version": "authorship/3.0.0",
@@ -47,10 +81,50 @@ turbo.json
   "base_commit_sha": "322815c60bb01aa315ea64c8729eb53df3d252eb",
   "prompts": {},
   "sessions": {
+    "s_1dee26ade86b69": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "102f30ba-822a-4614-a044-ebcdbc4bcb50",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
     "s_2550c06a6517c2": {
       "agent_id": {
         "tool": "claude",
         "id": "2d0c20b1-1faa-4758-a9f9-672b6d41660e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_d476afb2e104d1": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "f529840b-a02d-404c-bf98-12ffb28fe790",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_ec00a65105f5ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7d2447f7-3da7-4f65-9556-3ed3408a0cae",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_ee46f5c9a2fd11": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "3f1ab46b-3936-4d19-a238-cd1ccfc432c7",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_f2f9bdd7cbfe01": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "572deaf4-f3ce-4e00-9883-5969b432ae6a",
         "model": "claude-sonnet-5-6"
       },
       "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
