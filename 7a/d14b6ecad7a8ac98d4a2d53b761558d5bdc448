@@ -1,0 +1,21 @@
+apps/cli/src/commands/builtin/logout.ts
+  s_f2f9bdd7cbfe01::t_4803c22b3343d4 1-7,36,59-62
+apps/cli/tests/run-auth.test.ts
+  s_f2f9bdd7cbfe01::t_01034a2dc11766 64-67,203-237
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "7ad14b6ecad7a8ac98d4a2d53b761558d5bdc448",
+  "prompts": {},
+  "sessions": {
+    "s_f2f9bdd7cbfe01": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "572deaf4-f3ce-4e00-9883-5969b432ae6a",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
