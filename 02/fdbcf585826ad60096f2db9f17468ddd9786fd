@@ -1,0 +1,19 @@
+verify/tla/parallel-reads.tla.ts
+  s_2ad92f7b887a37::t_a388a2de10811a 1-197
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "02fdbcf585826ad60096f2db9f17468ddd9786fd",
+  "prompts": {},
+  "sessions": {
+    "s_2ad92f7b887a37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d03cded4-fce4-4142-9300-56cb205f2012",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
