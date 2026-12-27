@@ -1,0 +1,59 @@
+README.md
+  s_2550c06a6517c2::t_620ee4a7feb5f3 128-129
+apps/cli/src/args.ts
+  s_2550c06a6517c2::t_81f4ad9b7e9954 256,267,288,291-295
+apps/cli/src/auth/credential-check.ts
+  s_2550c06a6517c2::t_fb74374283e9c6 6,10
+apps/cli/src/commands/auth-state.ts
+  s_2550c06a6517c2::t_9384619291611e 7,10
+apps/cli/src/commands/builtin/logout.ts
+  s_2550c06a6517c2::t_6491b7dd008048 1-7,10,18,21,32-33,36,38,41,45-55,59-62
+apps/cli/src/commands/run-auth.ts
+  s_2550c06a6517c2::t_38f87a71f63093 4,31,45,338,344,372,375
+apps/cli/tests/args.test.ts
+  s_2550c06a6517c2::t_c46e281e78b5f6 6,104-132,185,199
+apps/cli/tests/credential-check.test.ts
+  s_2550c06a6517c2::t_b1d16eacc0e834 31-39,71-92
+apps/cli/tests/execution-profile-wire.test.ts
+  s_2550c06a6517c2::t_48b7c2aed7d819 2,49-50,83-113,170,172,174,177,179-180,182,187,194-197,199
+apps/cli/tests/m2-browser-flow.test.ts
+  s_2550c06a6517c2::t_55a6aefbb0cdbd 150
+apps/cli/tests/run-auth.test.ts
+  s_2550c06a6517c2::t_3535a0b7503d2d 1-15,54-70,112-125,140-264
+packages/cli-core/src/runtime/index.ts
+  s_2550c06a6517c2::t_e85eff31c43823 313
+packages/cli-core/src/runtime/run-process.ts
+  s_2550c06a6517c2::t_e8a7e9b9a3aba9 118-131
+packages/cli-core/tests/process-supervisor.test.ts
+  s_2550c06a6517c2::t_32c58455a9cac6 179
+packages/cli-core/tests/run-process.test.ts
+  s_2550c06a6517c2::t_93a7094bed9331 2-9,40-52
+packages/cli-tools/src/tools/git-tools.ts
+  s_2550c06a6517c2::t_f71cee28ba0154 2,10-11,32,65,95
+packages/cli-tools/src/tools/worktree-writers.ts
+  s_2550c06a6517c2::t_135396991c2fcb 4,29
+packages/cli-tools/tests/git-tools.test.ts
+  s_2550c06a6517c2::t_d4c719123d53d3 159-170
+packages/cli-tools/tests/mcp-transport-http.test.ts
+  s_2550c06a6517c2::t_c5d406dd8b4d0b 15,33
+packages/cli-tools/tests/worktree-writers.test.ts
+  s_2550c06a6517c2::t_8000e785368e8c 81-92
+turbo.json
+  s_2550c06a6517c2::t_c657ef382f0579 32,59-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "322815c60bb01aa315ea64c8729eb53df3d252eb",
+  "prompts": {},
+  "sessions": {
+    "s_2550c06a6517c2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2d0c20b1-1faa-4758-a9f9-672b6d41660e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
