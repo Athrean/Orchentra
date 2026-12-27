@@ -1,0 +1,25 @@
+.gitignore
+  s_b93f94cc93cabe::t_3f53f40a49786f 78-80
+benchmarks/harbor/README.md
+  s_b93f94cc93cabe::t_e6b64652ac1697 1-85
+benchmarks/harbor/orchentra_agent.py
+  s_b93f94cc93cabe::t_21c86d5c28f443 1-546
+benchmarks/harbor/tests/test_orchentra_agent.py
+  s_b93f94cc93cabe::t_919e844071d476 1-762
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "10f362f0543c54ffeb0414b4cf305c10ad5101b1",
+  "prompts": {},
+  "sessions": {
+    "s_b93f94cc93cabe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "872430b0-00a1-41b7-a633-ecc877257c5c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
