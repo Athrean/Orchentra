@@ -1,0 +1,25 @@
+README.md
+  s_ec00a65105f5ad::t_2ef953f6d51974 128-129
+apps/cli/src/args.ts
+  s_ec00a65105f5ad::t_900439e2e5f823 267,288,291-295
+apps/cli/tests/args.test.ts
+  s_ec00a65105f5ad::t_03afb54f9ca7a8 6,104-132,185,199
+apps/cli/tests/execution-profile-wire.test.ts
+  s_ec00a65105f5ad::t_7a9c771a2bb79a 170,172,174,177,179-180,182,187,194-197,199
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "3afc3c677c93932d28de22959f60d8a422e8ec0b",
+  "prompts": {},
+  "sessions": {
+    "s_ec00a65105f5ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7d2447f7-3da7-4f65-9556-3ed3408a0cae",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
