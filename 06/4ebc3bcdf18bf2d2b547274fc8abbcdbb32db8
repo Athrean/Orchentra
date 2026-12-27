@@ -1,0 +1,23 @@
+packages/cli-core/src/runtime/tool-output-budget.ts
+  s_1aca698273d3df::t_d3c2600024932b 17
+packages/cli-core/src/runtime/tool-step.ts
+  s_1aca698273d3df::t_edf16d91772497 25-33,83-84,91
+packages/cli-tools/tests/tool-output-recovery.test.ts
+  s_1aca698273d3df::t_bf8a9e15b1a0fa 17-18,50,117-145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "064ebc3bcdf18bf2d2b547274fc8abbcdbb32db8",
+  "prompts": {},
+  "sessions": {
+    "s_1aca698273d3df": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a27474b9-9a61-4661-8284-f4aba49f9251",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
