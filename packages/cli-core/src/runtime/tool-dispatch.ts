@@ -153,6 +153,11 @@ async function runTool(
     }
   }
 
+  // The run can be aborted while the hook or the permission check is pending, prompt included.
+  if (host.deps.signal?.aborted) {
+    return { payload: { id: call.id, content: `aborted before ${call.name} started`, isError: true }, permission }
+  }
+
   try {
     const r = await host.deps.tools.execute(call.name, call.input, ctx)
 

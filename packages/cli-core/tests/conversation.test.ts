@@ -841,6 +841,62 @@ describe('ConversationRuntime', () => {
     expect(Date.now() - start).toBeLessThan(2_500)
   })
 
+  const abortsDuringPermission: [string, (abort: AbortController) => Partial<ConversationDeps>][] = [
+    [
+      'while the approval prompt is open',
+      (abort) => ({
+        enforcer: createEnforcer(),
+        enforcerAskUser: async () => {
+          abort.abort()
+          return 'allow-once'
+        },
+      }),
+    ],
+    [
+      'during a permission check that needs no prompt',
+      (abort) => ({
+        enforcer: {
+          enforce: async () => {
+            abort.abort()
+            return { kind: 'allow' }
+          },
+        },
+        enforcerAskUser: async () => 'deny',
+      }),
+    ],
+  ]
+
+  test.each(abortsDuringPermission)('a run abort %s never runs the tool', async (_when, permissionDeps) => {
+    const provider = fakeProvider([
+      [
+        { kind: 'tool-use', call: { id: 'tc1', name: 'bash', input: { command: 'touch x' } } },
+        { kind: 'finish', stopReason: 'tool_use' },
+      ],
+    ])
+    let executed = false
+    const tools: ToolRegistry = {
+      list: () => [{ name: 'bash', description: 'bash', inputSchema: {} }],
+      has: (n) => n === 'bash',
+      execute: async () => {
+        executed = true
+        return { content: 'ok', isError: false }
+      },
+    }
+    const abort = new AbortController()
+    const rt = new ConversationRuntime(makeConfig(), {
+      ...makeDeps(provider, tools),
+      ...permissionDeps(abort),
+      permissionMode: 'workspace-write',
+      signal: abort.signal,
+    })
+    const events = await collect(rt, 'run bash')
+
+    expect(executed).toBe(false)
+    expect(events.find((e) => e.kind === 'tool_result')).toMatchObject({
+      result: { content: 'aborted before bash started', isError: true },
+    })
+  })
+
   test('denies outside-workspace write_file before executing the tool', async () => {
     const provider = fakeProvider([
       [
