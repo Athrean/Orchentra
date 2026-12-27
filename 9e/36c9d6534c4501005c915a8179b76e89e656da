@@ -1,0 +1,25 @@
+packages/cli-core/tests/sandbox-linux.test.ts
+  s_ab1e7352028370::t_7fc01fed7c5d86 19,74-76,108-110,113
+packages/cli-core/tests/sandbox-macos.test.ts
+  s_ab1e7352028370::t_4c24c7cca9d2dc 5,40-41,45
+packages/cli-core/tests/shell-path.ts
+  s_ab1e7352028370::t_0cd85348f70dc3 1-17
+packages/cli-tools/tests/bash-tool-sandbox.test.ts
+  s_ab1e7352028370::t_5d8b54adfb7e6b 5,31,60,85-86,91,95,106,109
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "9e36c9d6534c4501005c915a8179b76e89e656da",
+  "prompts": {},
+  "sessions": {
+    "s_ab1e7352028370": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a3cd7822-174f-4518-96a7-fdf1120706a6",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
