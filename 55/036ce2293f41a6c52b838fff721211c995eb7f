@@ -1,0 +1,19 @@
+crates/orchentra-sandbox/README.md
+  s_ec00a65105f5ad::t_a1ed75687735cc 42
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "55036ce2293f41a6c52b838fff721211c995eb7f",
+  "prompts": {},
+  "sessions": {
+    "s_ec00a65105f5ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "7d2447f7-3da7-4f65-9556-3ed3408a0cae",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
