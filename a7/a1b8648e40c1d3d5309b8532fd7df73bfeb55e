@@ -1,0 +1,23 @@
+packages/cli-core/src/runtime/tool-dispatch.ts
+  s_2550c06a6517c2::t_f118539acdaf22 156-160
+packages/cli-core/tests/conversation.test.ts
+  s_2550c06a6517c2::t_936028365602b9 844-899
+verify/tla/parallel-reads.tla.ts
+  s_2550c06a6517c2::t_4f61ebaae8792a 1-209
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a7a1b8648e40c1d3d5309b8532fd7df73bfeb55e",
+  "prompts": {},
+  "sessions": {
+    "s_2550c06a6517c2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2d0c20b1-1faa-4758-a9f9-672b6d41660e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
