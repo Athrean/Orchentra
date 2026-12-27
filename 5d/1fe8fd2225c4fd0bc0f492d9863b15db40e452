@@ -1,0 +1,45 @@
+packages/cli-core/src/runtime/tool-dispatch.ts
+  s_2550c06a6517c2::t_f118539acdaf22 156-160
+  s_f80471a332be5a::t_cb02533f4d2424 156-160
+packages/cli-core/tests/conversation.test.ts
+  s_2550c06a6517c2::t_936028365602b9 844-899
+  s_f80471a332be5a::t_d34011fbcbb603 844-899
+verify/tla/parallel-reads.tla.ts
+  s_2550c06a6517c2::t_4f61ebaae8792a 1-209
+  s_2ad92f7b887a37::t_a388a2de10811a 7-17,19-50,53-54,58,65-67,78-92,95,97-101,103-104,110-111,112-114,117-168,170-171,173-186,192-193,199-209
+  s_f80471a332be5a::t_8ead465dfa8139 1-6,18,51-52,55-57,59-64,68-77,93-94,96,102,105-109,115-116,169,172,187-191,194-198
+crates/orchentra-sandbox/README.md
+  s_2550c06a6517c2::t_07934f1a624e77 40-41,43-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "5d1fe8fd2225c4fd0bc0f492d9863b15db40e452",
+  "prompts": {},
+  "sessions": {
+    "s_2550c06a6517c2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2d0c20b1-1faa-4758-a9f9-672b6d41660e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_2ad92f7b887a37": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "d03cded4-fce4-4142-9300-56cb205f2012",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_f80471a332be5a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "95e8a26c-c4c4-40bb-a15f-347999f5bdf2",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}

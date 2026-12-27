@@ -1,0 +1,59 @@
+.gitignore
+  s_b93f94cc93cabe::t_3f53f40a49786f 78-80
+  s_89be27573df31a::t_53bb4fb5dff066 78-80
+benchmarks/harbor/README.md
+  s_b93f94cc93cabe::t_e6b64652ac1697 1-85
+  s_89be27573df31a::t_a272d616224abc 1-25,27-32,34-38,41-75,77-85
+  s_8b2ee0e0485eaa::t_01fa685971c1c5 33,39-40
+  s_22092f94d3761e::t_e685a6c74ba727 26,76
+benchmarks/harbor/orchentra_agent.py
+  s_b93f94cc93cabe::t_21c86d5c28f443 1-546
+  s_89be27573df31a::t_aecbf9e96b8bb5 1-7,9-10,12-15,17-18,20-23,25-48,51-82,102-109,112-155,158-163,218-237,241-273,278-294,309-317,320-338,345-356,364-365,369-377,380,383-397,402,430-546
+  s_8b2ee0e0485eaa::t_0efea9c26a6593 8,16,19,49-50,83-101,110-111,164-167,174-175,208-217,238-240,318-319,357-358,362-363,366-368,378-379,381-382,398-401,403-429
+  s_22092f94d3761e::t_4b3cb2e6dd15de 11,24,156-157,168-173,176-207,274-277,295-308,339-344,359-361
+benchmarks/harbor/tests/test_orchentra_agent.py
+  s_b93f94cc93cabe::t_919e844071d476 1-762
+  s_89be27573df31a::t_5ac12cb5fddf89 1,3-5,7-8,10-11,13-73,83-290,291,294,298-304,306-329,354-427,600-628,706-762
+  s_8b2ee0e0485eaa::t_d0819ca00a9b9f 2,9,74-82,292-293,295-297,305,330-353,428-465,489-516,518-542,629-666,691-705
+  s_22092f94d3761e::t_bc255038121ae9 6,12,466-488,517,544-600,667-690
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "4570ef9cfb9b1f89536ed5754b2a9c0a3fa015b0",
+  "prompts": {},
+  "sessions": {
+    "s_22092f94d3761e": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "56728807-d1b4-482d-b976-e8a2040d205d",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_89be27573df31a": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "97e585aa-6fa0-4169-9fb6-d2f32999bef1",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_8b2ee0e0485eaa": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "af3d5e4b-05ae-4187-976a-027f8874d7dd",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_b93f94cc93cabe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "872430b0-00a1-41b7-a633-ecc877257c5c",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
