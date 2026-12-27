@@ -1,0 +1,49 @@
+apps/cli/src/hooks/run-hook.ts
+  s_2550c06a6517c2::t_0206f8f545291d 1,41,72-73,76-82
+apps/cli/tests/hooks/run-hook.test.ts
+  s_2550c06a6517c2::t_ba7a881256edcb 34-48,102-103,105,111-126,128-129,139-140,142,146-183
+packages/cli-core/src/index.ts
+  s_2550c06a6517c2::t_620582a4651a8c 7
+packages/cli-core/src/permissions/bash-read-only.ts
+  s_2550c06a6517c2::t_3cbb13cd32c068 1-2,14-15,109-113
+packages/cli-core/src/permissions/destructive.ts
+  s_2550c06a6517c2::t_15f8f464a89a9a 1-2,36-38,40
+packages/cli-core/src/permissions/enforcer.ts
+  s_2550c06a6517c2::t_fc1ea161f71f87 8,157-161
+packages/cli-core/src/permissions/policy.ts
+  s_2550c06a6517c2::t_9cb85b5331407e 4,40-43,47-48,50-52,61
+packages/cli-core/src/permissions/shell-substitution.ts
+  s_2550c06a6517c2::t_2412f4d05a8b59 1-284
+packages/cli-core/src/runtime/process-supervisor.ts
+  s_2550c06a6517c2::t_bdd59a07e92b98 299-303,307
+packages/cli-core/tests/enforcer.test.ts
+  s_2550c06a6517c2::t_b1b001a19de28f 1049-1111
+packages/cli-core/tests/policy.test.ts
+  s_2550c06a6517c2::t_db5532b9d7a335 3,272-376
+packages/cli-tools/src/bash-validation.ts
+  s_2550c06a6517c2::t_e4513f3c7b053a 1,527-531,551-552,712,716,727,732,742,745,781,787,790,792-793,1073,1490-1491,1493-1495,1497-1502
+packages/cli-tools/src/tools/bash-tool.ts
+  s_2550c06a6517c2::t_20d5e3f0bdcdcb 7,31-33,114-115,140-149,151-155,162-166,182-184,186-188,190-191,193-198,202,205-208,212-241,247-248,251,272-292,302-306
+packages/cli-tools/tests/bash-tool-abort.test.ts
+  s_2550c06a6517c2::t_d7fee467e07432 1-184
+packages/cli-tools/tests/bash-validation.test.ts
+  s_2550c06a6517c2::t_ed7cf33f8ffa86 11,13,206-217,238-247
+packages/cli-tools/tests/typed-tool-results.test.ts
+  s_2550c06a6517c2::t_d79c289220c0bf 200-221
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "80d73e1179f661e7aa319af3892af97ec788cf8c",
+  "prompts": {},
+  "sessions": {
+    "s_2550c06a6517c2": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2d0c20b1-1faa-4758-a9f9-672b6d41660e",
+        "model": "claude-sonnet-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
