@@ -1,0 +1,51 @@
+packages/cli-core/src/permissions/bash-read-only.ts
+  s_c34780bf757d0d::t_c9d409d56f5670 1,14-15,109
+packages/cli-core/src/permissions/destructive.ts
+  s_b93f94cc93cabe::t_73aaec8382496b 1-2,34-37,39,41,45
+packages/cli-core/src/permissions/enforcer.ts
+  s_c34780bf757d0d::t_fe4f58daf6f111 156
+packages/cli-core/src/permissions/pattern.ts
+  s_257321b787f133::t_1b463f7f38dacb 1-14
+packages/cli-core/src/permissions/policy.ts
+  s_257321b787f133::t_d3767ab302143a 3-4,39,41-42,47-49,55,57-62,64
+packages/cli-core/src/permissions/shell-substitution.ts
+  s_b93f94cc93cabe::t_ecded762af3db7 37-45,48-49,176-178
+packages/cli-core/src/permissions/store.ts
+  s_257321b787f133::t_a179933e08a173 3-5,19,49-56,59-64
+packages/cli-core/tests/shell-permissions.test.ts
+  s_c34780bf757d0d::t_31db4d680f7591 1-166
+packages/cli-core/src/permissions/shell-input.ts
+  s_c34780bf757d0d::t_ae206fa7dc86d5 2,35,47-58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "cf60ed3dde50c61d0ebfe953df5622c29eb35ab6",
+  "prompts": {},
+  "sessions": {
+    "s_257321b787f133": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a2bafd-84f2-7ac1-bfe0-0f847981f154",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_b93f94cc93cabe": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "872430b0-00a1-41b7-a633-ecc877257c5c",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_c34780bf757d0d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2457ade3-0a3f-4eea-895a-b30bc8eeaa25",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
