@@ -1,0 +1,57 @@
+apps/cli/src/tui/components/tool-diff-preview.ts
+  s_257321b787f133::t_af1a9d17f5f383 19,21-29,34,39-40
+apps/cli/tests/execution-profile-wire.test.ts
+  s_c34780bf757d0d::t_88f8c0440ff537 122
+apps/cli/tests/tool-diff-preview.test.ts
+  s_c34780bf757d0d::t_fa1f3caf010560 34-47
+packages/cli-core/src/runtime/execution-profile.ts
+  s_257321b787f133::t_1de9be77b0ee12 46-47
+packages/cli-tools/src/file-ops.ts
+  s_273c6130822978::t_087071a683fe51 41,46-50,456-460,462-475,478-479,481-491,495,497-498,502,504-507,509-517,519-538,540,964-970,979,985-1005
+packages/cli-tools/src/tools/file-edit-tool.ts
+  s_c34780bf757d0d::t_445c11cfad1bad 2,6-7,9-15,20,26-36,38,42-44,47-48,50-62,64-65,71-90
+packages/cli-tools/tests/edit-hardening.test.ts
+  s_1a513562dab2ad::t_6406ac4ba12105 1,8-9,130-296
+packages/cli-tools/tests/lean-tool-profile.test.ts
+  s_257321b787f133::t_bfc02ad8829fd6 20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2199fdb615556733f755a39fd7c12d92b9d8e7f9",
+  "prompts": {},
+  "sessions": {
+    "s_1a513562dab2ad": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a2bafd-8643-7e71-b63a-3e35356ac81f",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_257321b787f133": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a2bafd-84f2-7ac1-bfe0-0f847981f154",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_273c6130822978": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2bafd-8643-7e71-b63a-3e35356ac81f",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_c34780bf757d0d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "2457ade3-0a3f-4eea-895a-b30bc8eeaa25",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
