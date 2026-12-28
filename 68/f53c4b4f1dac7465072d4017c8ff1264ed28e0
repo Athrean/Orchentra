@@ -1,0 +1,19 @@
+turbo.json
+  s_5b8d20dfca637d::t_ce400618508c09 17,33,44,61-62
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "68f53c4b4f1dac7465072d4017c8ff1264ed28e0",
+  "prompts": {},
+  "sessions": {
+    "s_5b8d20dfca637d": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "98e0a2d4-848c-44b9-9b46-0ab3ccafc44f",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
