@@ -3,7 +3,6 @@ import { createInterface } from 'node:readline/promises'
 import {
   clearCredentialAsync,
   credentialsPath,
-  getCredential,
   importAntigravityCliAuth,
   importCodexCliAuth,
   loadClaudeCodeOauth,
@@ -19,7 +18,7 @@ import {
   type ProviderKey,
 } from '@orchentra/cli-api'
 import { promptSelect } from '../ui/select'
-import { authStateHint } from './auth-state'
+import { authState, authStateHint } from './auth-state'
 
 /**
  * Providers signed in through a browser rather than a pasted key. `anthropic`
@@ -348,52 +347,13 @@ export async function runLogout(provider: string, loadKeychain = tryLoadKeytar):
   return 0
 }
 
-export async function runAuthStatus(): Promise<number> {
+export async function runAuthStatus(loadKeychain = tryLoadKeytar): Promise<number> {
   process.stdout.write(`Credential store: ${credentialsPath()}\n\n`)
-  const rows = LOGIN_PROVIDERS.map((provider) => ({ provider, status: describe(provider) }))
-  const width = Math.max(...rows.map((row) => row.provider.length))
-  for (const row of rows) process.stdout.write(`  ${row.provider.padEnd(width)}  ${row.status}\n`)
+  const keychain = await loadKeychain()
+  const width = Math.max(...LOGIN_PROVIDERS.map((provider) => provider.length))
+  for (const provider of LOGIN_PROVIDERS) {
+    process.stdout.write(`  ${provider.padEnd(width)}  ${await authState(provider, keychain)}\n`)
+  }
   process.stdout.write('\nEnv vars override stored credentials.\n')
   return 0
-}
-
-/**
- * `getCredential` is the authority — it reads the file AND the keychain. This
- * used to be gated on `listCredentialProviders()` first, which reads only the
- * file, so a key stored by `orchentra login <p> --api-key` (keychain-only)
- * reported `not signed in` on the very next line while the provider that
- * needed it worked fine.
- */
-function describe(provider: ProviderKey): string {
-  const envMap: Partial<Record<ProviderKey, readonly string[]>> = {
-    anthropic: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
-    gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_OAUTH_TOKEN'],
-    openai: ['OPENAI_API_KEY'],
-    openrouter: ['OPENROUTER_API_KEY'],
-    xai: ['XAI_API_KEY'],
-    dashscope: ['DASHSCOPE_API_KEY'],
-    zen: ['ZEN_API_KEY'],
-    github: ['ORCHENTRA_GITHUB_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN'],
-  }
-  for (const variable of envMap[provider] ?? []) {
-    if (process.env[variable]?.trim()) return `env:${variable}`
-  }
-  const credential = getCredential(provider)
-  if (!credential) return 'not signed in'
-  const bits: string[] = []
-  if (credential.accessToken) bits.push('oauth')
-  if (credential.apiKey) bits.push('api-key')
-  if (credential.accountEmail) bits.push(credential.accountEmail)
-  if (credential.expiresAt) {
-    const seconds = Math.round((credential.expiresAt - Date.now()) / 1000)
-    bits.push(seconds > 0 ? `expires ${formatSeconds(seconds)}` : 'expired (will refresh)')
-  }
-  return `stored (${bits.join(', ')})`
-}
-
-function formatSeconds(seconds: number): string {
-  if (seconds < 60) return `${seconds}s`
-  if (seconds < 3600) return `${Math.round(seconds / 60)}m`
-  if (seconds < 86400) return `${Math.round(seconds / 3600)}h`
-  return `${Math.round(seconds / 86400)}d`
 }

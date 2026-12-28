@@ -3,12 +3,14 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { authStateHint } from '../src/commands/auth-state'
+import { AuthStatusCommand } from '../src/commands/builtin/auth-status'
 import { LogoutCommand } from '../src/commands/builtin/logout'
 import type { CommandContext } from '../src/commands/registry'
 import { LOGIN_PROVIDERS, runAuthStatus, runLogin, runLogout, type LoginIo } from '../src/commands/run-auth'
 import {
   getCredential,
   KEYCHAIN_SERVICE,
+  loadCredentials,
   saveCredential,
   type KeychainShim,
   type ProviderKey,
@@ -235,6 +237,45 @@ test('bare /logout offers and clears a keychain-only sign-in', async () => {
   }
 })
 
+for (const [surface, status] of [
+  ['orchentra auth status', (keychain: KeychainShim) => runAuthStatus(async () => keychain)],
+  ['/auth', (keychain: KeychainShim) => new AuthStatusCommand(async () => keychain).execute([], {} as CommandContext)],
+] as const) {
+  test(`${surface} lists keychain-only sign-ins and leaves both stores alone`, async () => {
+    const variables = ['XDG_CONFIG_HOME', 'OPENROUTER_API_KEY', 'XAI_API_KEY', 'ZEN_API_KEY'] as const
+    const previous = variables.map((name) => [name, process.env[name]] as const)
+    for (const name of variables) delete process.env[name]
+    const dir = mkdtempSync(join(tmpdir(), 'orchentra-status-keychain-'))
+    process.env.XDG_CONFIG_HOME = dir
+    let output = ''
+    const stdout = spyOn(process.stdout, 'write').mockImplementation((text) => {
+      output += String(text)
+      return true
+    })
+    try {
+      const keychain = fakeKeychain()
+      await keychain.setPassword(KEYCHAIN_SERVICE, 'openrouter', JSON.stringify({ apiKey: 'fake-secret' }))
+      saveCredential('xai', { apiKey: 'fake-secret' })
+      const before = { file: loadCredentials(), keychain: [...keychain.entries] }
+
+      await status(keychain)
+
+      expect(output).toMatch(/openrouter +stored \(api-key\)\n/)
+      expect(output).toMatch(/xai +stored \(api-key\)\n/)
+      expect(output).toMatch(/zen +not signed in\n/)
+      expect(output).not.toContain('fake-secret')
+      expect({ file: loadCredentials(), keychain: [...keychain.entries] }).toEqual(before)
+    } finally {
+      stdout.mockRestore()
+      for (const [name, value] of previous) {
+        if (value === undefined) delete process.env[name]
+        else process.env[name] = value
+      }
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+}
+
 for (const [provider, variable] of [
   ['openrouter', 'OPENROUTER_API_KEY'],
   ['zen', 'ZEN_API_KEY'],
@@ -250,7 +291,7 @@ for (const [provider, variable] of [
       return true
     })
     try {
-      await runAuthStatus()
+      await runAuthStatus(async () => null)
       expect(output).toMatch(new RegExp(`${provider} +env:${variable}\\n`))
       expect(authStateHint(provider)).toBe(`env:${variable}`)
     } finally {
