@@ -37,12 +37,12 @@ orchentra-sandbox --ro / --rw . --rw /tmp -- sh -c 'make test'
 
 ## Exit status
 
-| Status | Meaning                                                                    |
-| ------ | -------------------------------------------------------------------------- |
+| Status | Meaning                                                                                                    |
+| ------ | ---------------------------------------------------------------------------------------------------------- |
 | 125    | Bad arguments, or the sandbox could not be applied (note: `exec`ed commands can also exit 125 themselves). |
-| 126    | The command could not be executed.                                         |
-| 127    | The command was not found.                                                 |
-| other  | The command's own status.                                                  |
+| 126    | The command could not be executed.                                                                         |
+| 127    | The command was not found.                                                                                 |
+| other  | The command's own status.                                                                                  |
 
 ## How Orchentra finds it
 
