@@ -299,6 +299,7 @@ export class RlmProgramEnvironment {
   private async createRuntime(): Promise<void> {
     try {
       const module = await newQuickJSWASMModule()
+      if (this.options.signal?.aborted) throw new ProgramEnvironmentError('RLM program execution aborted.')
       const runtime = module.newRuntime()
       this.runtime = runtime
       runtime.setMemoryLimit(this.limits.maxMemoryBytes)
@@ -393,6 +394,7 @@ export class RlmProgramEnvironment {
     } catch (error) {
       this.closed = true
       this.disposeRuntime()
+      if (this.options.signal?.aborted) throw new ProgramEnvironmentError('RLM program execution aborted.')
       throw new ProgramEnvironmentError(
         `Unable to initialize the RLM Wasm environment: ${error instanceof Error ? error.message : String(error)}`,
       )
