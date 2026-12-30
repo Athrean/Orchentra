@@ -1,0 +1,64 @@
+apps/cli/src/commands/builtin/session.ts
+  h_0e3d6b6eb02b89 158-163,165,167-170
+apps/cli/src/commands/builtin/terminal-parity.ts
+  h_0e3d6b6eb02b89 110,209,217,289
+apps/cli/src/hooks/hook-runner.ts
+  h_0e3d6b6eb02b89 144,176,193
+apps/cli/src/hooks/run-hook.ts
+  h_0e3d6b6eb02b89 8,35,78
+apps/cli/src/live-cli-factory.ts
+  h_0e3d6b6eb02b89 157-170,188-190,237,241
+apps/cli/src/live-cli-session.ts
+  h_0e3d6b6eb02b89 62,83-84,95,97,111-112,117-148
+apps/cli/src/tui/reducer.ts
+  h_0e3d6b6eb02b89 371,446-448,450-459,462-466
+apps/cli/src/tui/status/Footer.tsx
+  h_0e3d6b6eb02b89 93,295,301-307
+apps/cli/tests/compact-resume.test.ts
+  h_0e3d6b6eb02b89 101-105
+apps/cli/tests/footer.test.tsx
+  h_0e3d6b6eb02b89 402-447
+apps/cli/tests/sessions/resume-workspace-scope.test.ts
+  h_0e3d6b6eb02b89 1-4,293-433
+apps/cli/tests/tui/reducer.test.ts
+  h_0e3d6b6eb02b89 3,361-405
+apps/cli/tests/tui/transcript-window.test.tsx
+  h_0e3d6b6eb02b89 124-142
+packages/cli-api/src/openai/codex-backend.ts
+  h_0e3d6b6eb02b89 7,47-71,74,79,91-103,140-142,150-155,158
+packages/cli-api/src/openai/codex-oauth.ts
+  h_0e3d6b6eb02b89 5-11,283-325,390-394,412-417,431-435,437-439,442-444
+packages/cli-api/tests/codex-backend.test.ts
+  h_0e3d6b6eb02b89 29-37,227-286
+packages/cli-api/tests/codex-oauth.test.ts
+  h_0e3d6b6eb02b89 311-570
+packages/cli-core/src/permissions/bash-read-only.ts
+  h_0e3d6b6eb02b89 118,190,196-197,442
+packages/cli-core/src/permissions/policy-loader.ts
+  h_0e3d6b6eb02b89 48,117-120,122-128,132-139
+packages/cli-core/src/permissions/store.ts
+  h_0e3d6b6eb02b89 1,40,42,44-47,49,75-77,85,90,92,99,103,109,111-118,120
+packages/cli-core/src/runtime/compaction-notes.ts
+  h_0e3d6b6eb02b89 46-50
+packages/cli-core/src/runtime/session.ts
+  h_0e3d6b6eb02b89 1,38,58-72,85-87,96-113,212-220
+packages/cli-core/tests/bash-read-only.test.ts
+  h_0e3d6b6eb02b89 57-67,135,145-146
+packages/cli-core/tests/permission-store.test.ts
+  h_0e3d6b6eb02b89 124-154
+packages/cli-core/tests/policy-loader.test.ts
+  h_0e3d6b6eb02b89 1-2,66,75-76,80-84,110-127
+packages/cli-core/tests/session.test.ts
+  h_0e3d6b6eb02b89 1,171-237
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "edcc96d6967cb3b964678d2a917bc5803ef96b2a",
+  "prompts": {},
+  "humans": {
+    "h_0e3d6b6eb02b89": {
+      "author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
