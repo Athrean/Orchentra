@@ -57,7 +57,7 @@ function definition(
 function scriptDefinitions(filePath: string, source: string): IndexedDefinition[] {
   // Load the syntax parser only for scripts. It distinguishes JSX, template
   // expressions, regular expressions and object return types from body braces.
-  const ts: typeof import('typescript') = require('typescript')
+  const ts: typeof import('typescript') = import.meta.require('typescript')
   const file = ts.createSourceFile(filePath, source, ts.ScriptTarget.Latest)
   const result: IndexedDefinition[] = []
   function add(name: string, kind: SymbolKind, start: number, end: number, headerEnd = end) {

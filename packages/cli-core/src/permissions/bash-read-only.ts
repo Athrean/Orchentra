@@ -19,14 +19,11 @@ const PURE_READ = new Set([
   'cat',
   'head',
   'tail',
-  'less',
-  'more',
   'wc',
   'ls',
   'find',
   'grep',
   'rg',
-  'awk',
   'sed',
   'echo',
   'printf',
@@ -62,13 +59,11 @@ const PURE_READ = new Set([
   'sha256sum',
   'md5sum',
   'b3sum',
-  'xxd',
   'hexdump',
   'od',
   'strings',
   'tree',
   'jq',
-  'yq',
 ])
 
 const GIT_READ_SUBCOMMANDS = new Set([
@@ -79,7 +74,6 @@ const GIT_READ_SUBCOMMANDS = new Set([
   'branch',
   'tag',
   'remote',
-  'fetch',
   'ls-files',
   'ls-tree',
   'cat-file',
@@ -87,7 +81,6 @@ const GIT_READ_SUBCOMMANDS = new Set([
   'describe',
   'shortlog',
   'blame',
-  'reflog',
   'config',
 ])
 
@@ -171,10 +164,16 @@ function isReadOnlyCommand(command: string): boolean {
   const head = tokens[0]
   if (!head) return false
   const args = tokens.slice(1)
+  // Expansion can manufacture options that were absent during tokenization.
+  if (['find', 'env', 'sort', 'sed', 'git', 'gh', 'rg'].includes(head) && /[{$`]/.test(command)) return false
   if (head === 'git') return isReadOnlyGit(args)
   if (head === 'gh') return isReadOnlyGh(args)
   if (!PURE_READ.has(head)) return false
   switch (head) {
+    case 'uniq':
+      return args.length === 0
+    case 'rg':
+      return !args.some((arg) => arg.startsWith('--pre') || arg.startsWith('--host'))
     case 'find':
       return !args.some((arg) => MUTATING_FIND_ACTIONS.has(arg))
     case 'env':
@@ -191,6 +190,14 @@ function isReadOnlyCommand(command: string): boolean {
 function isReadOnlyGit(args: readonly string[]): boolean {
   const sub = args[0] ?? ''
   if (!GIT_READ_SUBCOMMANDS.has(sub)) return false
+  const rest = args.slice(1)
+  if (rest.some((arg) => arg.startsWith('--out') || arg.startsWith('--ext-diff') || arg.startsWith('--textconv'))) return false
+  if (sub === 'tag') return rest.length === 0 || rest.every((arg) => ['-l', '--list'].includes(arg))
+  if (sub === 'remote') return rest.length === 0 || rest.every((arg) => ['-v', '--verbose'].includes(arg))
+  if (sub === 'config') {
+    return (rest.length === 1 && ['-l', '--list'].includes(rest[0]!)) ||
+      (rest.length === 2 && ['--get', '--get-all'].includes(rest[0]!) && !rest[1]!.startsWith('-'))
+  }
   if (sub === 'branch') return isReadOnlyGitBranch(args.slice(1))
   return true
 }
@@ -280,9 +287,10 @@ function isReadOnlySort(args: readonly string[]): boolean {
 }
 
 function isReadOnlySed(args: readonly string[]): boolean {
-  for (const arg of args) {
-    if (arg.startsWith('--i')) return false
-    if (arg.startsWith('-') && !arg.startsWith('--') && /[iI]/.test(arg.slice(1))) return false
-  }
-  return true
+  const index = args[0] === '-n' ? 1 : 0
+  const script = args[index] ?? ''
+  // Only simple print ranges and substitutions. Additional options can supply
+  // another script, and arbitrary sed programs can write files or run commands.
+  if (args.slice(index + 1).some((arg) => arg.startsWith('-'))) return false
+  return /^\d+(?:,\d+)?p$/.test(script) || /^s\/[^/\\\r\n]*\/[^/\\\r\n]*\/[gpI0-9]*$/.test(script)
 }
