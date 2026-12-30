@@ -16,6 +16,9 @@ export interface SandboxRequestOverrides {
 
 export interface SandboxCapabilityProbe {
   namespaceSupported(): boolean
+  filesystemSupported?(cwd: string): boolean
+  /** Why `filesystemSupported` said no, when there is more to say than that it is unavailable. */
+  filesystemFallbackReason?(): string | undefined
   containerEnvironment(): ContainerEnvironment
 }
 
@@ -37,7 +40,8 @@ export function resolveSandboxStatusForRequest(
   const container = probe.containerEnvironment()
   const namespaceSupported = probe.namespaceSupported()
   const networkSupported = namespaceSupported
-  const filesystemActive = request.enabled && request.filesystem_mode !== 'off'
+  const filesystemRequested = request.enabled && request.filesystem_mode !== 'off'
+  const filesystemActive = filesystemRequested && (probe.filesystemSupported?.(cwd) ?? false)
   const fallbackReasons: string[] = []
 
   if (request.enabled && request.namespace_restrictions && !namespaceSupported) {
@@ -46,12 +50,18 @@ export function resolveSandboxStatusForRequest(
   if (request.enabled && request.network_isolation && !networkSupported) {
     fallbackReasons.push('network isolation unavailable (requires Linux with `unshare`)')
   }
+  if (filesystemRequested && !filesystemActive) {
+    const reason = probe.filesystemFallbackReason?.()
+    fallbackReasons.push(`filesystem isolation unavailable${reason ? `: ${reason}` : ''}`)
+  }
   if (request.enabled && request.filesystem_mode === 'allow-list' && request.allowed_mounts.length === 0) {
     fallbackReasons.push('filesystem allow-list requested without configured mounts')
   }
 
+  const namespaceActive = request.enabled && request.namespace_restrictions && namespaceSupported
+  const networkActive = request.enabled && request.network_isolation && networkSupported
   const active =
-    request.enabled &&
+    (namespaceActive || networkActive || filesystemActive) &&
     (!request.namespace_restrictions || namespaceSupported) &&
     (!request.network_isolation || networkSupported)
 
@@ -61,9 +71,9 @@ export function resolveSandboxStatusForRequest(
     supported: namespaceSupported,
     active,
     namespace_supported: namespaceSupported,
-    namespace_active: request.enabled && request.namespace_restrictions && namespaceSupported,
+    namespace_active: namespaceActive,
     network_supported: networkSupported,
-    network_active: request.enabled && request.network_isolation && networkSupported,
+    network_active: networkActive,
     filesystem_mode: request.filesystem_mode,
     filesystem_active: filesystemActive,
     allowed_mounts: normalizeMounts(request.allowed_mounts, cwd),

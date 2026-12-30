@@ -24,7 +24,7 @@ describe('Transcript banner spacing', () => {
       return lastFrame() ?? ''
     })
 
-    expect(out).toContain('\n\n > /config\n\n')
+    expect(out).toContain('\n\n ❯ /config\n\n')
   })
 
   test('keeps a blank line between a card header and its body', () => {

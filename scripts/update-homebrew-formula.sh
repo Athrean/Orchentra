@@ -6,7 +6,7 @@
 #   scripts/update-homebrew-formula.sh v0.9.0
 #
 # Each sha256 line is matched by its trailing "# <target>" comment, not by
-# position, so the four hashes can never be swapped.
+# position, so the hashes can never be swapped.
 
 set -euo pipefail
 
@@ -32,7 +32,7 @@ curl -fsSL "https://github.com/${REPO}/releases/download/${TAG}/checksums.txt" -
 sed "s/^  version \"[^\"]*\"/  version \"${VERSION}\"/" "${FORMULA}" > "${tmp}/formula.rb"
 
 # Splice the real hash into the sha256 line tagged with each target.
-for target in darwin-arm64 darwin-x64 linux-arm64 linux-x64; do
+for target in darwin-arm64 darwin-x64 linux-arm64 linux-x64 sandbox-linux-arm64 sandbox-linux-x64; do
   hash="$(awk -v a="orchentra-${target}" '$2 == a || $2 == "*"a {print $1}' "${tmp}/checksums.txt" | head -n1)"
   if [[ -z "${hash}" ]]; then
     echo "error: no checksum for orchentra-${target} in ${TAG} checksums.txt" >&2

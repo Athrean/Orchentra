@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { DoneReason, ToolArtifact, ToolEvidence, UsageTotals } from './events'
+import type { DoneReason, ToolArtifact, ToolEffectStep, ToolEvidence, UsageTotals } from './events'
 import { emptyUsage } from './events'
 import type { ImageContent } from './image'
 
@@ -64,6 +64,10 @@ export interface ModelJobResult extends ModelJobSnapshot {
   readonly images?: readonly ImageContent[]
   readonly evidence?: readonly ToolEvidence[]
   readonly artifacts?: readonly ToolArtifact[]
+  /** True when nested work changed workspace files. */
+  readonly mutatesWorkspace?: boolean
+  /** Ordered nested effects from a recursive child run. */
+  readonly effects?: readonly ToolEffectStep[]
 }
 
 export interface ModelFunctionOutcome {
@@ -76,6 +80,8 @@ export interface ModelFunctionOutcome {
   readonly images?: readonly ImageContent[]
   readonly evidence?: readonly ToolEvidence[]
   readonly artifacts?: readonly ToolArtifact[]
+  readonly mutatesWorkspace?: boolean
+  readonly effects?: readonly ToolEffectStep[]
   /** Opaque host state used only for a same-run recursive resume. */
   readonly resumeState?: unknown
 }
@@ -338,6 +344,8 @@ export class ModelJobManager implements ModelFunctionHost {
         ...(outcome.images ? { images: outcome.images } : {}),
         ...(outcome.evidence ? { evidence: outcome.evidence } : {}),
         ...(outcome.artifacts ? { artifacts: outcome.artifacts } : {}),
+        ...(outcome.mutatesWorkspace === true ? { mutatesWorkspace: true } : {}),
+        ...(outcome.effects ? { effects: outcome.effects } : {}),
       }
       job.result = result
       if (contextHandle) {

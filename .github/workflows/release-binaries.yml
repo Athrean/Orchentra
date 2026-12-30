@@ -1,8 +1,9 @@
 name: Release binaries
 
 # Tag-triggered: on `git push` of a `v*` tag, compile the four standalone
-# binaries, checksum them, and attach them (plus checksums.txt) to that tag's
-# GitHub release. Re-running on the same tag re-uploads with --clobber.
+# binaries and the two Linux sandbox helpers, checksum them, and attach them
+# (plus checksums.txt) to that tag's GitHub release. Re-running on the same tag
+# re-uploads with --clobber.
 
 on:
   push:
@@ -13,7 +14,47 @@ permissions:
   contents: write
 
 jobs:
+  # Native runners, so each helper is tested on the architecture it ships for.
+  # musl links it statically, independent of the user's C library.
+  sandbox-helper:
+    strategy:
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-24.04
+            target: x86_64-unknown-linux-musl
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+            target: aarch64-unknown-linux-musl
+    runs-on: ${{ matrix.runner }}
+    defaults:
+      run:
+        working-directory: crates/orchentra-sandbox
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Add Rust target
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Test sandbox helper
+        run: cargo test --locked --release --target ${{ matrix.target }}
+
+      - name: Build sandbox helper
+        run: |
+          cargo build --locked --release --target ${{ matrix.target }}
+          cp target/${{ matrix.target }}/release/orchentra-sandbox orchentra-sandbox-linux-${{ matrix.arch }}
+
+      - name: Upload sandbox helper
+        uses: actions/upload-artifact@v4
+        with:
+          name: orchentra-sandbox-linux-${{ matrix.arch }}
+          path: crates/orchentra-sandbox/orchentra-sandbox-linux-${{ matrix.arch }}
+          if-no-files-found: error
+
   release-binaries:
+    needs: sandbox-helper
     runs-on: ubuntu-latest
 
     steps:
@@ -32,6 +73,13 @@ jobs:
         working-directory: apps/cli
         run: ./scripts/build-binaries.sh
 
+      - name: Download sandbox helpers
+        uses: actions/download-artifact@v4
+        with:
+          pattern: orchentra-sandbox-linux-*
+          path: apps/cli/dist
+          merge-multiple: true
+
       - name: Checksum binaries
         working-directory: apps/cli/dist
         run: sha256sum orchentra-* > checksums.txt
@@ -42,7 +90,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
         run: |
-          assets=(orchentra-darwin-arm64 orchentra-darwin-x64 orchentra-linux-arm64 orchentra-linux-x64 checksums.txt)
+          assets=(orchentra-darwin-arm64 orchentra-darwin-x64 orchentra-linux-arm64 orchentra-linux-x64 orchentra-sandbox-linux-arm64 orchentra-sandbox-linux-x64 checksums.txt)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${assets[@]}" --clobber
           else

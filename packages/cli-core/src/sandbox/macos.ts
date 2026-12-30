@@ -1,7 +1,11 @@
+import { commandShell } from '../runtime/run-process'
 import { detectContainerEnvironment } from './container'
 import { buildMacosSandboxProfile } from './macos-profile'
 import type { SandboxCapabilityProbe } from './resolve'
 import type { SandboxCommand, SandboxStatus } from './types'
+
+/** Absolute so a binary earlier on PATH (some PATH dirs are sandbox-writable) can't replace the sandbox itself. */
+const SANDBOX_EXEC = '/usr/bin/sandbox-exec'
 
 export function buildMacosSandboxCommand(command: string, cwd: string, status: SandboxStatus): SandboxCommand | null {
   if (!status.enabled) return null
@@ -19,8 +23,8 @@ export function buildMacosSandboxCommand(command: string, cwd: string, status: S
   if (process.env.PATH !== undefined) env.push(['PATH', process.env.PATH])
 
   return {
-    program: 'sandbox-exec',
-    args: ['-p', profile, 'sh', '-lc', command],
+    program: SANDBOX_EXEC,
+    args: ['-p', profile, commandShell(), '-lc', command],
     env,
   }
 }
@@ -28,6 +32,7 @@ export function buildMacosSandboxCommand(command: string, cwd: string, status: S
 export function macosCapabilityProbe(): SandboxCapabilityProbe {
   return {
     namespaceSupported: () => false,
+    filesystemSupported: () => process.platform === 'darwin',
     containerEnvironment: () => detectContainerEnvironment(),
   }
 }

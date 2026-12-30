@@ -8,7 +8,9 @@ import {
   classifyCommand,
   validateCommand,
   extractFirstCommand,
+  commandMutatesWorkspace,
 } from '../src/bash-validation'
+import { isBashReadOnly } from '../../cli-core/src/permissions/bash-read-only'
 
 describe('validateReadOnly', () => {
   test('blocks rm in read-only mode', () => {
@@ -201,6 +203,18 @@ describe('validateCommand (full pipeline)', () => {
   test('pipeline allows safe read in read-only', () => {
     expect(validateCommand('ls -la', 'read-only', '/workspace')).toEqual({ kind: 'allow' })
   })
+
+  test('read-only mode checks commands inside substitutions', () => {
+    for (const command of [
+      'echo $(git push)',
+      'cat <(touch x)',
+      'echo `npm install`',
+      'echo $(echo $(sed -i s/a/b/ x))',
+    ]) {
+      expect([command, validateCommand(command, 'read-only', '/workspace').kind]).toEqual([command, 'block'])
+    }
+    expect(validateCommand("echo '$(git push)'", 'read-only', '/workspace')).toEqual({ kind: 'allow' })
+  })
 })
 
 describe('extractFirstCommand', () => {
@@ -219,5 +233,15 @@ describe('extractFirstCommand', () => {
 
   test('extracts from sudo', () => {
     expect(extractFirstCommand('sudo rm -rf /tmp')).toBe('sudo')
+  })
+})
+
+describe('substitutions nested too deeply to scan', () => {
+  const command = `echo ${'$('.repeat(20_000)}`
+
+  test('are blocked, count as mutating and are not read-only', () => {
+    expect(validateCommand(command, 'danger-full-access', '/tmp').kind).toBe('block')
+    expect(commandMutatesWorkspace(command)).toBe(true)
+    expect(isBashReadOnly(command)).toBe(false)
   })
 })

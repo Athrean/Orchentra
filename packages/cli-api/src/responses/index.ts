@@ -1,1 +1,1 @@
-export { ResponsesProvider, buildResponsesBody, type ResponsesConfig } from './client'
+export { OPENAI_RESPONSES_CONFIG, ResponsesProvider, buildResponsesBody, type ResponsesConfig } from './client'

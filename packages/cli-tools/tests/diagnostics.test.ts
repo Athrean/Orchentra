@@ -1,6 +1,9 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import type { ToolContext } from '@orchentra/cli-core'
-import { parseDiagnostics, diagnosticsReport } from '../src/diagnostics'
+import { detectDefaultDiagnosticsCommand, parseDiagnostics, diagnosticsReport } from '../src/diagnostics'
 import { diagnosticsTool } from '../src/tools/diagnostics-tool'
 
 describe('parseDiagnostics', () => {
@@ -29,6 +32,108 @@ describe('parseDiagnostics', () => {
       { file: 'src/a.ts', line: 2, col: 1, severity: 'warning', message: 'TS6133: unused.' },
       { file: 'src/b.ts', line: 7, col: 3, severity: 'error', message: 'Unexpected token' },
     ])
+  })
+})
+
+describe('compiler output', () => {
+  test('clears a pending header on blank lines', () => {
+    const raw = ['error: unrelated header', '', '  --> src/other.ts:1:2'].join('\n')
+    expect(parseDiagnostics(raw)).toEqual([])
+  })
+
+  test('pairs each header with its primary location only', () => {
+    const raw = [
+      'error[E0308]: mismatched types',
+      '  --> src/main.blood:14:9',
+      '   |',
+      '  --> src/other.blood:10:1',
+      'warning: unused variable `x`',
+      '  --> src/lib.rs:8:5',
+      'error: aborting due to previous error',
+      'other output',
+      '  --> unrelated.rs:1:2',
+    ].join('\r\n')
+    expect(parseDiagnostics(raw)).toEqual([
+      { file: 'src/main.blood', line: 14, col: 9, severity: 'error', message: 'mismatched types' },
+      { file: 'src/lib.rs', line: 8, col: 5, severity: 'warning', message: 'unused variable `x`' },
+    ])
+  })
+
+  test('parses colored compiler blocks and replaces a header without a location', () => {
+    const raw = [
+      'error: build failed',
+      '\x1b[33mwarning[unused]\x1b[0m: unused binding',
+      '  \x1b[34m-->\x1b[0m src/lib.rs:3:2',
+    ].join('\n')
+    expect(parseDiagnostics(raw)).toEqual([
+      { file: 'src/lib.rs', line: 3, col: 2, severity: 'warning', message: 'unused binding' },
+    ])
+  })
+
+  test('parses cargo short and go vet diagnostics alongside multiline output', () => {
+    const report = diagnosticsReport(
+      'src/lib.rs:8:5: error[E0308]: mismatched types\nerror[E0308]: mismatched types\n --> src/lib.rs:8:5\n' +
+        '# example\n./main.go:4:3: unreachable code',
+    )
+    expect(report.diagnostics).toEqual([
+      { file: 'src/lib.rs', line: 8, col: 5, severity: 'error', message: 'mismatched types' },
+      { file: './main.go', line: 4, col: 3, severity: 'error', message: 'unreachable code' },
+    ])
+  })
+
+  test('parses go vet lines with an optional vet prefix', () => {
+    expect(parseDiagnostics('vet: ./pkg/main.go:4:3: unreachable code')).toEqual([
+      { file: './pkg/main.go', line: 4, col: 3, severity: 'error', message: 'unreachable code' },
+    ])
+  })
+})
+
+describe('workspace diagnostics command', () => {
+  let cwd: string
+  beforeEach(() => {
+    cwd = mkdtempSync(join(tmpdir(), 'diagnostics-'))
+  })
+  afterEach(() => rmSync(cwd, { recursive: true, force: true }))
+
+  test('explicit root markers take priority over loose Blood sources', () => {
+    expect(detectDefaultDiagnosticsCommand(cwd)).toBe('tsc --noEmit')
+    mkdirSync(join(cwd, 'src'))
+    for (const [file, command] of [
+      ['src/main.blood', 'blood check'],
+      ['go.mod', 'go vet ./...'],
+      ['Cargo.toml', 'cargo check --message-format=short'],
+      ['tsconfig.json', 'tsc --noEmit'],
+      ['Blood.toml', 'blood check'],
+    ]) {
+      writeFileSync(join(cwd, file), '')
+      expect(detectDefaultDiagnosticsCommand(cwd)).toBe(command)
+    }
+  })
+
+  test('empty and omitted commands use detection and still pass through validation', async () => {
+    writeFileSync(join(cwd, 'lib.blood'), '')
+    expect(detectDefaultDiagnosticsCommand(cwd)).toBe('blood check')
+    writeFileSync(join(cwd, 'Cargo.toml'), '')
+    const ctx: ToolContext = { sessionId: 'diag-test', cwd, permissionMode: 'read-only' }
+    for (const args of [{}, { command: '  ' }]) {
+      const result = await diagnosticsTool.execute(args, ctx)
+      expect(result.isError).toBe(true)
+      expect(result.content).toContain('cargo')
+    }
+    const override = await diagnosticsTool.execute({ command: 'echo "file.go:1:1: bad"' }, ctx)
+    expect(override.content).toContain('file.go:1:1: error: bad')
+  })
+
+  test('non-zero exit with no parsed diagnostics is an error with the output tail', async () => {
+    const ctx: ToolContext = { sessionId: 'diag-test', cwd, permissionMode: 'workspace-write' }
+    const result = await diagnosticsTool.execute(
+      { command: "echo 'linker error: missing symbol' >&2; exit 3" },
+      ctx,
+    )
+    expect(result.isError).toBe(true)
+    expect(result.content).toContain('exited with code 3')
+    expect(result.content).toContain('linker error: missing symbol')
+    expect(result.content).not.toBe('no diagnostics')
   })
 })
 

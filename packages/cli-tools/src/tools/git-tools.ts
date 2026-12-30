@@ -1,5 +1,5 @@
 import type { ToolDefinition, ToolResult, ToolContext, ProcessResult } from '@orchentra/cli-core'
-import { gitCommandEnv, runProcess } from '@orchentra/cli-core'
+import { gitCommandEnv, runGit } from '@orchentra/cli-core'
 
 // 30KB output ceiling per call; raise if an agent legitimately needs fuller
 // diffs (rare — it can scope with `path`).
@@ -7,8 +7,14 @@ const MAX_OUTPUT_BYTES = 30_000
 
 type GitRun = ProcessResult
 
-async function runGit(args: string[], cwd: string): Promise<GitRun> {
-  return runProcess(['git', ...args], { cwd, env: gitCommandEnv() })
+// status and diff normally save refreshed file times to the index, under its lock.
+// The flag stops status; diff ignores it and needs the setting.
+const READ_ONLY = ['--no-optional-locks', '-c', 'diff.autoRefreshIndex=false']
+
+const scheduling = { pure: true, idempotent: true, concurrencySafe: true, resourceClass: 'process' as const }
+
+async function git(args: string[], cwd: string): Promise<GitRun> {
+  return runGit([...READ_ONLY, ...args], { cwd, env: gitCommandEnv() })
 }
 
 function cap(text: string): string {
@@ -27,9 +33,10 @@ export const gitStatusTool: ToolDefinition = {
   description:
     'Show the working-tree status (current branch, ahead/behind, staged/unstaged/untracked files). Read-only.',
   level: 'read',
+  scheduling,
   inputSchema: { type: 'object', properties: {}, additionalProperties: false },
   async execute(_args: unknown, ctx: ToolContext): Promise<ToolResult> {
-    const run = await runGit(['status', '--branch', '--porcelain=v1'], ctx.cwd)
+    const run = await git(['status', '--branch', '--porcelain=v1'], ctx.cwd)
     if (run.exitCode !== 0) return gitError(run)
     const lines = run.stdout.split('\n')
     const branch = lines[0]?.replace(/^## /, '') ?? ''
@@ -49,6 +56,7 @@ export const gitDiffTool: ToolDefinition = {
   description:
     'Show pending changes as a unified diff. `staged: true` diffs the index; `path` scopes to a file or dir. Read-only.',
   level: 'read',
+  scheduling,
   inputSchema: {
     type: 'object',
     properties: {
@@ -59,10 +67,11 @@ export const gitDiffTool: ToolDefinition = {
   },
   async execute(args: unknown, ctx: ToolContext): Promise<ToolResult> {
     const input = (args ?? {}) as DiffInput
-    const gitArgs = ['diff']
+    // Configured diff programs can write files, and their output is not a unified diff.
+    const gitArgs = ['diff', '--no-ext-diff', '--no-textconv']
     if (input.staged) gitArgs.push('--staged')
     if (input.path) gitArgs.push('--', input.path)
-    const run = await runGit(gitArgs, ctx.cwd)
+    const run = await git(gitArgs, ctx.cwd)
     if (run.exitCode !== 0) return gitError(run)
     const out = run.stdout.trim()
     return { content: cap(out.length === 0 ? 'no changes' : out), isError: false }
@@ -78,6 +87,7 @@ export const gitLogTool: ToolDefinition = {
   name: 'git_log',
   description: 'List recent commits (hash, date, author, subject), newest first. Read-only.',
   level: 'read',
+  scheduling,
   inputSchema: {
     type: 'object',
     properties: {
@@ -92,7 +102,7 @@ export const gitLogTool: ToolDefinition = {
     const limit = Math.min(Math.max(requested, 1), 100)
     const gitArgs = ['log', `-n${limit}`, '--pretty=format:%h %ad %an — %s', '--date=short']
     if (input.path) gitArgs.push('--', input.path)
-    const run = await runGit(gitArgs, ctx.cwd)
+    const run = await git(gitArgs, ctx.cwd)
     if (run.exitCode !== 0) return gitError(run)
     const out = run.stdout.trim()
     return { content: cap(out.length === 0 ? 'no commits' : out), isError: false }

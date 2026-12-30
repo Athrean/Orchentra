@@ -711,6 +711,22 @@ describe('toAnthropicMessages', () => {
     ])
   })
 
+  test('keeps tool calls and skips unsigned reasoning when switching from GPT to Claude', () => {
+    const call = { id: 'call-1', name: 'read_file', input: { path: '/tmp/a' } }
+    const msgs: ChatMessage[] = [
+      {
+        role: 'assistant',
+        content: '',
+        thinking: [
+          { thinking: 'plan', encryptedContent: 'enc_1' },
+          { thinking: 'partial', signature: '' },
+        ],
+        toolCalls: [call],
+      },
+    ]
+    expect(toAnthropicMessages(msgs)).toEqual([{ role: 'assistant', content: [{ type: 'tool_use', ...call }] }])
+  })
+
   test('thinking on a plain assistant text message is not sent back', () => {
     const msgs: ChatMessage[] = [
       { role: 'assistant', content: 'done', thinking: [{ thinking: 'wrapped up', signature: 's' }] },

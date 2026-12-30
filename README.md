@@ -125,7 +125,9 @@ Example:
 }
 ```
 
-`executionProfile` is `direct` by default. `rlm` selects the experimental Recursive Language Model profile; the same choice is available per invocation with `--execution-profile rlm`. Compare the profiles on one model and corpus with `orchentra eval --ab-execution-profiles -m <model>`.
+The model comes from the first of these that is set: `--model`, the `ORCHENTRA_MODEL` environment variable, project settings, user settings, the saved default, the built-in default.
+
+`executionProfile` is `direct` by default. `rlm` selects the experimental Recursive Language Model profile; the same choice is available per invocation with `--execution-profile rlm`. `minimal` exposes only the core shell, interactive terminal (`pty`), file and search tools (no MCP, skills or sub-agents), for headless and benchmark runs. One-shot runs (`-p`) in `minimal` also skip the completion gate, so exit code 0 means the model finished, not that its work was verified. Compare the profiles on one model and corpus with `orchentra eval --ab-execution-profiles -m <model>`.
 
 ## Skills And Hooks
 

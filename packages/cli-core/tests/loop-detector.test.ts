@@ -90,6 +90,52 @@ describe('LoopDetector', () => {
   })
 })
 
+describe('LoopDetector keeps distinct tool calls distinct', () => {
+  const distinctCalls: Record<string, { name: string; inputs: unknown[] }> = {
+    'paging one file by offset': {
+      name: 'read_file',
+      inputs: [0, 200, 400, 600, 800, 1000].map((offset) => ({ path: 'src/a.ts', offset, limit: 200 })),
+    },
+    'same basename in different directories': {
+      name: 'read_file',
+      inputs: ['a', 'b', 'c', 'd', 'e', 'f'].map((dir) => ({ path: `packages/${dir}/index.ts` })),
+    },
+    'different git SHAs': {
+      name: 'bash',
+      inputs: ['9b9b0a7', '8c5df3b', 'c5e4aee', '48c5dea', '54adb99', '26258b1'].map((sha) => ({
+        command: `git show ${sha}`,
+      })),
+    },
+    'numbered test files': {
+      name: 'bash',
+      inputs: [1, 2, 3, 4, 5, 6].map((n) => ({ command: `pytest tests/test_${n}.py` })),
+    },
+    'values that look like secrets': {
+      name: 'bash',
+      inputs: [1, 2, 3, 4, 5, 6].map((n) => ({ command: `MAX_TOKENS=${n}00 ./run.sh` })),
+    },
+    'a retry-named field nested in real input': {
+      name: 'http',
+      inputs: [1, 2, 3, 4, 5, 6].map((n) => ({ body: { attempt: n } })),
+    },
+  }
+
+  for (const [label, { name, inputs }] of Object.entries(distinctCalls)) {
+    test(label, () => {
+      const detector = new LoopDetector()
+      const checks = inputs.map((input, i) => detector.record({ id: `t${i}`, name, input }))
+      expect(checks.map((c) => c.count)).toEqual([1, 1, 1, 1, 1, 1])
+      expect(checks.some((c) => c.looping)).toBe(false)
+    })
+  }
+
+  test('identical calls still loop when only key order differs', () => {
+    const detector = new LoopDetector({ repeatThreshold: 2 })
+    detector.record({ id: 't1', name: 'read_file', input: { path: 'a.ts', offset: 0 } })
+    expect(detector.record({ id: 't2', name: 'read_file', input: { offset: 0, path: 'a.ts' } }).looping).toBe(true)
+  })
+})
+
 describe('ConversationRuntime loop detection', () => {
   test('a seeded repeating tool-call loop is broken with reason loop_detected', async () => {
     // Seed a stuck agent: every step issues the same tool call with only a

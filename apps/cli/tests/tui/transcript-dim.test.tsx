@@ -22,7 +22,7 @@ describe('TranscriptRowView dim flag for tool_call rows', () => {
     const { lastFrame } = render(<TranscriptRowView row={row} />)
     const frame = lastFrame() ?? ''
     expect(frame).toContain('Bash')
-    expect(frame).toContain('⏺')
+    expect(frame).toContain('●')
   })
 
   test('dim row still shows the row content (just at muted palette)', () => {
@@ -30,7 +30,7 @@ describe('TranscriptRowView dim flag for tool_call rows', () => {
     const { lastFrame } = render(<TranscriptRowView row={row} dim />)
     const frame = lastFrame() ?? ''
     expect(frame).toContain('Bash')
-    expect(frame).toContain('⏺')
+    expect(frame).toContain('●')
   })
 
   test('streaming row never accepts dim styling', () => {

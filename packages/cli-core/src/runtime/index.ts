@@ -4,6 +4,7 @@ export type {
   ToolResultPayload,
   ToolArtifact,
   ToolEvidence,
+  ToolEffectStep,
   DoneReason,
   UserMessageEvent,
   TextEvent,
@@ -135,6 +136,7 @@ export {
   isExecutionProfile,
   resolveExecutionProfile,
   executionProfilePrompt,
+  agentSystemPrompt,
 } from './execution-profile'
 export type { SpineBudgetControls, SpinePromptOptions } from './spine'
 export { spinePrompt } from './spine'
@@ -222,8 +224,6 @@ export type {
   ValidateSkillResult,
 } from './skills'
 
-export { findStreamSafeBoundary, MarkdownStreamState } from './markdown/stream-boundary'
-
 export { InMemoryTaskStore } from './task-store'
 
 export type { SystemPromptInput, SystemPrompt } from './system-prompt'
@@ -238,9 +238,9 @@ export type { CompactionInput, CompactionResult, TokenEstimator, LlmSummarizer }
 export { shouldCompact, compact, compactWithSummary, estimateMessagesTokens, defaultEstimator } from './compaction'
 
 export type { ToolOutputBudgetResult } from './tool-output-budget'
-export { budgetToolOutput } from './tool-output-budget'
+export { budgetToolOutput, DEFAULT_TOOL_OUTPUT_BUDGET_CHARS } from './tool-output-budget'
 
-export type { ConversationConfig, ConversationDeps, RunInput } from './conversation'
+export type { ConversationConfig, ConversationDeps, RunInput, RuntimeHost } from './conversation'
 export { ConversationRuntime } from './conversation'
 
 export type {
@@ -310,7 +310,15 @@ export {
 export type { GitCommitEntry, GitContext } from './git-context'
 export { detectGitContext, renderGitContext } from './git-context'
 export type { ProcessResult, RunProcessOptions } from './run-process'
-export { gitCommandEnv, gitDiscoveryEnv, gitOutput, runProcess, runProcessSync } from './run-process'
+export {
+  commandShell,
+  gitCommandEnv,
+  gitDiscoveryEnv,
+  gitOutput,
+  runGit,
+  runProcess,
+  runProcessSync,
+} from './run-process'
 
 export type {
   HookEvent,
@@ -365,7 +373,7 @@ export type {
   ReadinessProbe,
   SupervisorOptions,
 } from './process-supervisor'
-export { ProcessSupervisor, sanitizeChildEnv, isSecretEnvName } from './process-supervisor'
+export { ProcessSupervisor, sanitizeChildEnv, isSecretEnvName, signalProcessGroup } from './process-supervisor'
 
 export type {
   A11yNode,
@@ -428,6 +436,7 @@ export type {
 export type {
   ProgramEnvironmentLimits,
   ProgramOperationRecord,
+  ProgramEffectStep,
   ProgramEffects,
   ProgramExecutionResult,
   ProgramEnvironmentOptions,

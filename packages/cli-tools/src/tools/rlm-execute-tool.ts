@@ -1,5 +1,7 @@
 import {
   PROGRAM_CAPABILITY_SIGNATURES,
+  ProgramEnvironmentError,
+  type ProgramEffects,
   type ToolContext,
   type ToolDefinition,
   type ToolResult,
@@ -7,6 +9,16 @@ import {
 
 interface RlmExecuteInput {
   code: string
+}
+
+function effectFields(effects: ProgramEffects): Partial<ToolResult> {
+  return {
+    ...(effects.images.length > 0 ? { images: [...effects.images] } : {}),
+    ...(effects.evidence.length > 0 ? { evidence: [...effects.evidence] } : {}),
+    ...(effects.artifacts.length > 0 ? { artifacts: [...effects.artifacts] } : {}),
+    ...(effects.mutatesWorkspace ? { mutatesWorkspace: true } : {}),
+    ...(effects.steps && effects.steps.length > 0 ? { effectSteps: [...effects.steps] } : {}),
+  }
 }
 
 export const rlmExecuteTool: ToolDefinition = {
@@ -35,12 +47,15 @@ export const rlmExecuteTool: ToolDefinition = {
         content: `${JSON.stringify(result.value)}${operationSummary}`,
         isError: false,
         data: result,
-        ...(result.effects.images.length > 0 ? { images: [...result.effects.images] } : {}),
-        ...(result.effects.evidence.length > 0 ? { evidence: [...result.effects.evidence] } : {}),
-        ...(result.effects.artifacts.length > 0 ? { artifacts: [...result.effects.artifacts] } : {}),
+        ...effectFields(result.effects),
       }
     } catch (error) {
-      return { content: error instanceof Error ? error.message : String(error), isError: true }
+      const effects = error instanceof ProgramEnvironmentError ? error.effects : undefined
+      return {
+        content: error instanceof Error ? error.message : String(error),
+        isError: true,
+        ...(effects ? effectFields(effects) : {}),
+      }
     }
   },
 }

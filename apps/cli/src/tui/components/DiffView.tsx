@@ -1,9 +1,11 @@
 import React from 'react'
 import { Box, Text } from 'ink'
+import { useColumns, wrapWords } from '../columns'
 import { THEME } from '../theme'
 
 export interface DiffViewProps {
   readonly text: string
+  readonly width?: number
   readonly maxLines?: number
 }
 
@@ -47,6 +49,7 @@ export function classifyDiffLine(line: string): DiffLine {
 }
 
 export function DiffView(props: DiffViewProps): React.ReactElement {
+  const width = useColumns(props.width)
   const { text, maxLines = 40 } = props
   const allLines = text.split('\n')
   const truncated = allLines.length > maxLines
@@ -54,34 +57,38 @@ export function DiffView(props: DiffViewProps): React.ReactElement {
   const lines = shown.map(classifyDiffLine)
 
   return (
-    <Box flexDirection="column">
+    <Box width={width} flexDirection="column">
       {lines.map((line, i) => (
-        <DiffRow key={i} line={line} />
+        <DiffRow key={i} line={line} width={width} />
       ))}
       {truncated ? <Text dimColor>{`…(${allLines.length - maxLines} more lines)`}</Text> : null}
     </Box>
   )
 }
 
-function DiffRow({ line }: { readonly line: DiffLine }): React.ReactElement {
-  switch (line.kind) {
-    case 'file':
-      return <Text color={THEME.diffFile}>{`file ${formatGitFileHeader(line.text)}`}</Text>
-    case 'add':
-      return <Text color={THEME.diffAdd}>{`add  ${line.text}`}</Text>
-    case 'del':
-      return <Text color={THEME.diffDel}>{`del  ${line.text}`}</Text>
-    case 'hunk':
-      return (
-        <Text color={THEME.diffHunk} dimColor>
-          {`hunk ${line.text}`}
+function DiffRow({ line, width }: { readonly line: DiffLine; readonly width: number }): React.ReactElement {
+  const { kind, text } = line
+  const color = {
+    file: THEME.diffFile,
+    add: THEME.diffAdd,
+    del: THEME.diffDel,
+    hunk: THEME.diffHunk,
+    meta: undefined,
+    context: undefined,
+  }[kind]
+  const dim = kind === 'meta' || kind === 'hunk'
+  return (
+    <Box>
+      <Text color={color} dimColor={dim}>
+        {(kind === 'context' ? '' : kind).padEnd(5)}
+      </Text>
+      <Box width={width - 5}>
+        <Text color={color} dimColor={dim}>
+          {wrapWords(kind === 'file' ? formatGitFileHeader(text) : text, width - 5)}
         </Text>
-      )
-    case 'meta':
-      return <Text dimColor>{`meta ${line.text}`}</Text>
-    case 'context':
-      return <Text>{`     ${line.text}`}</Text>
-  }
+      </Box>
+    </Box>
+  )
 }
 
 function formatGitFileHeader(line: string): string {

@@ -106,7 +106,7 @@ describe('/theme slash handler', () => {
       // command did not crash
       expect(result).toBe(true)
       // The active theme has NOT been changed.
-      expect(loadActiveTheme()).toBe('dark')
+      expect(loadActiveTheme()).toBe('claude')
       const warn = emitted.find((e) => e.kind === 'note' && e.tone === 'warn')
       expect(warn).toBeDefined()
     } finally {
@@ -127,7 +127,7 @@ describe('/theme slash handler', () => {
       await cmd.execute([], noUiCtx)
       const text = printed.join('')
       expect(text.toLowerCase()).toContain('theme')
-      expect(text).toContain('dark')
+      expect(text).toContain('claude')
     } finally {
       process.stdout.write = orig
     }

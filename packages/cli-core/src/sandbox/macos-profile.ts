@@ -17,6 +17,8 @@ export function buildMacosSandboxProfile(cwd: string, status: SandboxStatus): st
   }
 
   if (status.filesystem_active) {
+    // git and shell redirects open it for writing.
+    lines.push('(allow file-write* (literal "/dev/null"))')
     for (const path of writableSubpaths(cwd, status)) {
       lines.push(`(allow file-write* (subpath ${escapeSbString(path)}))`)
     }
@@ -25,7 +27,7 @@ export function buildMacosSandboxProfile(cwd: string, status: SandboxStatus): st
   return lines.join('\n') + '\n'
 }
 
-function writableSubpaths(cwd: string, status: SandboxStatus): string[] {
+export function writableSubpaths(cwd: string, status: SandboxStatus): string[] {
   const cwdNorm = cwd.replace(/\/+$/, '')
   const home = process.env.HOME?.replace(/\/+$/, '')
   const out = new Set<string>([

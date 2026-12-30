@@ -4,13 +4,16 @@ import {
   CompletionPolicy,
   ConversationRuntime,
   createEnforcer,
+  createRunState,
   HookRunner,
+  recordToolResult,
   RlmProgramEnvironment,
   RunContextStore,
   type Provider,
   type RuntimeEvent,
   type ToolContext,
   type ToolDefinition,
+  type ToolResult,
   type TraceEvent,
   type TraceManifest,
 } from '@orchentra/cli-core'
@@ -407,4 +410,274 @@ describe('rlmExecuteTool', () => {
       ).toHaveLength(0)
     },
   )
+
+  test('preserves intra-program evidence order across edits, verification, and exceptions', async () => {
+    const env = new RlmProgramEnvironment({
+      contextStore: new RunContextStore('ordering-program'),
+      listTools: () => [],
+      callTool: async (name) => {
+        if (name === 'read_file') {
+          return {
+            id: name,
+            content: 'read',
+            isError: false,
+            evidence: [{ kind: 'file-read', summary: 'read file' }],
+          }
+        }
+        if (name === 'edit_file') {
+          return {
+            id: name,
+            content: 'edited',
+            isError: false,
+            artifacts: [{ uri: '/tmp/app.ts', kind: 'file', action: 'modified' }],
+            evidence: [{ kind: 'diff', summary: '1 hunk' }],
+          }
+        }
+        return {
+          id: name,
+          content: 'verified',
+          isError: false,
+          evidence: [{ kind: 'exit-status', summary: 'exit code 0' }],
+        }
+      },
+    })
+    const ctx: ToolContext = { sessionId: 's', cwd: '/tmp', programEnvironment: env }
+    try {
+      const exitPolicy = new CompletionPolicy({
+        obligations: [{ id: 'verify', description: 'verification passes', evidenceKinds: ['exit-status'] }],
+        k: 1,
+      })
+
+      let state = createRunState('edit then verify', exitPolicy.obligations, '2026-07-15T00:00:00.000Z')
+      const verified = await rlmExecuteTool.execute(
+        {
+          code: `(async () => {
+            await tools.call('edit_file', {})
+            await tools.call('verify', {})
+          })()`,
+        },
+        ctx,
+      )
+      expect(verified.isError).toBe(false)
+      state = recordToolResult(state, { id: 'rlm-edit-verify', ...verified }, '2026-07-15T00:00:01.000Z')
+      expect(exitPolicy.assert(state).passed).toBe(true)
+
+      const readPolicy = new CompletionPolicy({
+        obligations: [{ id: 'read', description: 'file was read', evidenceKinds: ['file-read'] }],
+        k: 1,
+      })
+      let readState = createRunState('read then edit', readPolicy.obligations, '2026-07-15T00:00:00.000Z')
+      const staleRead = await rlmExecuteTool.execute(
+        {
+          code: `(async () => {
+            await tools.call('read_file', {})
+            await tools.call('edit_file', {})
+          })()`,
+        },
+        ctx,
+      )
+      readState = recordToolResult(readState, { id: 'rlm-read-edit', ...staleRead }, '2026-07-15T00:00:01.000Z')
+      expect(readPolicy.assert(readState).passed).toBe(false)
+
+      let priorState = createRunState('edit then throw', exitPolicy.obligations, '2026-07-15T00:00:00.000Z')
+      priorState = recordToolResult(
+        priorState,
+        {
+          id: 'verify-before',
+          content: 'tests passed',
+          isError: false,
+          evidence: [{ kind: 'exit-status', summary: 'exit code 0' }],
+        },
+        '2026-07-15T00:00:01.000Z',
+      )
+      expect(exitPolicy.assert(priorState).passed).toBe(true)
+      const failed = await rlmExecuteTool.execute(
+        {
+          code: `(async () => {
+            await tools.call('edit_file', {})
+            throw new Error('program blew up')
+          })()`,
+        },
+        ctx,
+      )
+      expect(failed.isError).toBe(true)
+      expect(failed.mutatesWorkspace).toBe(true)
+      priorState = recordToolResult(priorState, { id: 'rlm-edit-throw', ...failed }, '2026-07-15T00:00:02.000Z')
+      expect(exitPolicy.assert(priorState).passed).toBe(false)
+    } finally {
+      await env.close()
+    }
+  })
+
+  test('propagates mutation flags from recursive RLM children to the parent gate', async () => {
+    let rootStep = 0
+    const provider: Provider = {
+      async *stream(request) {
+        const child = request.systemStatic.includes('bounded recursive child')
+        if (child) {
+          const hasToolResult = request.messages.some((message) => message.role === 'tool')
+          if (!hasToolResult) {
+            yield {
+              kind: 'tool-use' as const,
+              call: { id: 'child-mutate', name: 'child_bash', input: {} },
+            }
+            yield { kind: 'finish' as const, stopReason: 'tool_use' as const }
+            return
+          }
+          yield { kind: 'text-delta' as const, delta: 'child done' }
+          yield { kind: 'finish' as const, stopReason: 'end_turn' as const }
+          return
+        }
+        if (rootStep++ === 0) {
+          yield {
+            kind: 'tool-use' as const,
+            call: {
+              id: 'root-child',
+              name: 'rlm_execute',
+              input: { code: `(async () => rlm.query('mutate through child'))()` },
+            },
+          }
+          yield { kind: 'finish' as const, stopReason: 'tool_use' as const }
+          return
+        }
+        yield { kind: 'finish' as const, stopReason: 'end_turn' as const }
+      },
+    }
+    const childBash: ToolDefinition = {
+      name: 'child_bash',
+      description: 'mutating shell fixture',
+      level: 'write',
+      inputSchema: { type: 'object', additionalProperties: false },
+      async execute() {
+        return {
+          content: 'mutated',
+          isError: false,
+          mutatesWorkspace: true,
+          evidence: [{ kind: 'exit-status', summary: 'exit code 0' }],
+        }
+      },
+    }
+    const registry = new DefaultToolRegistry([rlmExecuteTool, childBash])
+    const runtime = new ConversationRuntime(
+      {
+        model: 'test',
+        maxOutputTokens: 1_024,
+        contextWindowTokens: 100_000,
+        compactionThreshold: 0.7,
+        keepRecentOnCompact: 4,
+        budget: { maxSteps: 10, maxTokens: 100_000 },
+        sessionId: 'rlm-child-mutation-test',
+        cwd: '/tmp',
+        executionProfile: 'rlm',
+      },
+      {
+        provider,
+        tools: registry,
+        systemPrompt: buildSystemPrompt({ staticParts: ['test'], dynamicParts: [] }),
+        traceSink: { append: () => {}, finalize: () => {} },
+      },
+    )
+    const events: RuntimeEvent[] = []
+    const completionPolicy = new CompletionPolicy({
+      obligations: [{ id: 'verify', description: 'verification succeeds', evidenceKinds: ['exit-status'] }],
+      k: 1,
+      maxRetries: 0,
+    })
+    for await (const event of runtime.run({
+      userMessage: 'propagate child mutation',
+      completionPolicy,
+    })) {
+      events.push(event)
+    }
+
+    const outerResult = events.find(
+      (event): event is Extract<RuntimeEvent, { kind: 'tool_result' }> =>
+        event.kind === 'tool_result' && event.result.id === 'root-child',
+    )
+    expect(outerResult?.result.mutatesWorkspace).toBe(true)
+    const gate = events.find(
+      (event): event is Extract<RuntimeEvent, { kind: 'gate_decision' }> => event.kind === 'gate_decision',
+    )
+    expect(gate?.decision.outcome).toBe('assert_failed')
+    expect(events.find((event) => event.kind === 'done')?.reason).toBe('gate_failed')
+  })
+
+  // The parent never waits: the child (or grandchild) outlives the program that started it.
+  const program = (body: string): [string, unknown] => ['rlm_execute', { code: `(async () => { ${body} })()` }]
+  test.each<[string, [string, unknown][]]>([
+    ['a child mutated', [['verify', {}], program(`await rlm.start('mutate')`)]],
+    [
+      'the child of a throwing parent mutated',
+      [['verify', {}], program(`await rlm.start('mutate'); throw new Error('boom')`)],
+    ],
+    ['a grandchild mutated', [['verify', {}], program(`await rlm.query('delegate')`)]],
+    ['a child verified while a direct tool was editing', [program(`await rlm.start('verify')`), ['mutate', {}]]],
+  ])('gate fails without any jobs.wait when %s', async (_label, rootCalls) => {
+    let rootStep = 0
+    const provider: Provider = {
+      async *stream(request) {
+        const user = request.messages.find((message) => message.role === 'user')?.content
+        const answered = request.messages.some((message) => message.role === 'tool')
+        let call: { id: string; name: string; input: unknown } | undefined
+        if (user === 'mutate' || user === 'verify') {
+          if (!answered) call = { id: user, name: user, input: {} }
+        } else if (user === 'delegate') {
+          const input = { code: `(async () => { await rlm.start('mutate') })()` }
+          if (!answered) call = { id: 'delegate', name: 'rlm_execute', input }
+          else await mutated
+        } else {
+          const next = rootCalls[rootStep++]
+          if (next) call = { id: `root-${rootStep}`, name: next[0], input: next[1] }
+        }
+        if (call) yield { kind: 'tool-use' as const, call }
+        yield { kind: 'finish' as const, stopReason: call ? ('tool_use' as const) : ('end_turn' as const) }
+      },
+    }
+    let markMutated = (): void => {}
+    const mutated = new Promise<void>((resolve) => (markMutated = resolve))
+    const fixture = (name: string, run: () => Promise<Partial<ToolResult>>): ToolDefinition => ({
+      name,
+      description: name,
+      level: 'write',
+      inputSchema: { type: 'object', additionalProperties: false },
+      execute: async () => ({ content: name, isError: false, ...(await run()) }),
+    })
+    const runtime = new ConversationRuntime(
+      {
+        model: 'test',
+        maxOutputTokens: 1_024,
+        contextWindowTokens: 100_000,
+        compactionThreshold: 0.7,
+        keepRecentOnCompact: 4,
+        budget: { maxSteps: 10, maxTokens: 100_000 },
+        sessionId: 'rlm-unawaited-child',
+        cwd: '/tmp',
+        executionProfile: 'rlm',
+      },
+      {
+        provider,
+        tools: new DefaultToolRegistry([
+          rlmExecuteTool,
+          fixture('verify', async () => ({ evidence: [{ kind: 'exit-status', summary: 'exit code 0' }] })),
+          fixture('mutate', async () => {
+            await new Promise((resolve) => setTimeout(resolve, 10))
+            markMutated()
+            return { mutatesWorkspace: true }
+          }),
+        ]),
+        systemPrompt: buildSystemPrompt({ staticParts: ['test'], dynamicParts: [] }),
+        traceSink: { append: () => {}, finalize: () => {} },
+      },
+    )
+    const completionPolicy = new CompletionPolicy({
+      obligations: [{ id: 'verify', description: 'verification succeeds', evidenceKinds: ['exit-status'] }],
+      k: 1,
+      maxRetries: 0,
+    })
+    const outcomes: string[] = []
+    for await (const event of runtime.run({ userMessage: 'root', completionPolicy })) {
+      if (event.kind === 'gate_decision') outcomes.push(event.decision.outcome)
+    }
+    expect(outcomes).toEqual(['assert_failed'])
+  })
 })

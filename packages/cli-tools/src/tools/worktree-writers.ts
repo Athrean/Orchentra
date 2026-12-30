@@ -1,7 +1,7 @@
-import { cp, mkdtemp, rm, stat } from 'node:fs/promises'
+import { cp, mkdir, mkdtemp, readdir, rm, stat } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { gitDiscoveryEnv, runProcess } from '@orchentra/cli-core'
+import { gitDiscoveryEnv, runGit } from '@orchentra/cli-core'
 
 /**
  * Worktree isolation for parallel write-capable sub-agents (M6 phase-1).
@@ -26,7 +26,7 @@ interface GitOutcome {
 // hooked repo — a relative GIT_INDEX_FILE even breaks outright inside a
 // worktree, where .git is a file. Spawn git with a scrubbed environment.
 async function git(args: string[], cwd: string, stdin?: string): Promise<GitOutcome> {
-  const { stdout, stderr, exitCode } = await runProcess(['git', ...args], {
+  const { stdout, stderr, exitCode } = await runGit(args, {
     cwd,
     env: gitDiscoveryEnv(),
     stdin,
@@ -120,21 +120,41 @@ export async function applySliceDiff(repoRoot: string, patch: string): Promise<v
 }
 
 /**
+ * Salvage one artifact dir into the parent repo, entry by entry. Slices are
+ * cleaned up concurrently into the same parent `.orchentra/` tree; copying
+ * the directory itself lets two `cp` calls race to create the shared target
+ * dir (EEXIST on Bun), so create it with an idempotent recursive mkdir first
+ * and copy each child separately.
+ */
+async function salvageDir(from: string, to: string): Promise<void> {
+  if (!(await exists(from))) return
+  await mkdir(to, { recursive: true })
+  for (const entry of await readdir(from)) {
+    const dest = join(to, entry)
+    // A trace already salvaged into the parent (e.g. a retried run) wins.
+    if (await exists(dest)) continue
+    await cp(join(from, entry), dest, { recursive: true, force: false, errorOnExist: false })
+  }
+}
+
+/**
  * Remove a throwaway worktree, first salvaging the child's trace dirs into
  * the parent repo so the trace ids linked from the parent manifest survive.
  */
 export async function removeWorktree(repoRoot: string, dir: string): Promise<void> {
-  for (const sub of ['traces', 'quarantine']) {
-    const from = join(dir, '.orchentra', sub)
-    if (await exists(from)) {
-      await cp(from, join(repoRoot, '.orchentra', sub), { recursive: true, force: false, errorOnExist: false })
+  try {
+    for (const sub of ['traces', 'quarantine']) {
+      await salvageDir(join(dir, '.orchentra', sub), join(repoRoot, '.orchentra', sub))
     }
-  }
-  const outcome = await git(['worktree', 'remove', '--force', dir], repoRoot)
-  if (!outcome.ok) {
-    // The worktree dir may already be gone; make git forget it either way.
-    await rm(dir, { recursive: true, force: true })
-    await git(['worktree', 'prune'], repoRoot)
+  } finally {
+    // Always remove, even if salvage failed: a copy error must not leak the
+    // throwaway worktree and its git bookkeeping.
+    const outcome = await git(['worktree', 'remove', '--force', dir], repoRoot)
+    if (!outcome.ok) {
+      // The worktree dir may already be gone; make git forget it either way.
+      await rm(dir, { recursive: true, force: true })
+      await git(['worktree', 'prune'], repoRoot)
+    }
   }
 }
 

@@ -50,6 +50,10 @@ export function handleMainInput(args: MainInputHandlerArgs): void {
   // is idle; mid-turn the buffer is not the active surface.
   if (cur.turn.state === 'idle' && args.chordEditor(input, key)) return
 
+  if (cur.turn.state !== 'idle' && args.keybindings?.resolve(input, key) === 'command-palette') {
+    return dispatch({ type: 'flow/start', flow: { kind: 'command-palette' } })
+  }
+
   // While a turn is running the buffer becomes a type-ahead surface: the user
   // can compose and Enter-queue messages that submit in order once idle.
   // Esc/Ctrl+C still cancel the turn.

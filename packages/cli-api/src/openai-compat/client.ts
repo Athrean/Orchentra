@@ -150,8 +150,8 @@ export class OpenAiCompatProvider implements Provider {
   constructor(config: OpenAiCompatConfig, apiKey?: string, baseUrl?: string) {
     this.config = config
     const stored = config.credentialKey ? getCredential(config.credentialKey) : null
-    this.apiKey = apiKey ?? process.env[config.apiKeyEnv] ?? stored?.apiKey ?? ''
-    this.baseUrl = (baseUrl ?? process.env[config.baseUrlEnv] ?? config.defaultBaseUrl).replace(/\/$/, '')
+    this.apiKey = apiKey ?? (process.env[config.apiKeyEnv]?.trim() || stored?.apiKey || '')
+    this.baseUrl = (baseUrl || process.env[config.baseUrlEnv]?.trim() || config.defaultBaseUrl).replace(/\/$/, '')
   }
 
   private stripModelPrefix(model: string): string {
@@ -168,11 +168,7 @@ export class OpenAiCompatProvider implements Provider {
     // which echo the requested model id verbatim. Local stays request-side
     // verified only (no fake certainty).
     const enforceProvenance = this.config.enforceProvenance ?? !this.config.modelPrefix
-    const body = buildRequestBody(
-      { ...request, model: wireModel },
-      supportsReasoningEffort(this.config, wireModel),
-      this.config.providerName === 'OpenAI',
-    )
+    const body = buildRequestBody({ ...request, model: wireModel }, this.config)
 
     const response = await fetchWithRetry(
       () =>
@@ -283,11 +279,7 @@ export class OpenAiCompatProvider implements Provider {
   }
 }
 
-function buildRequestBody(
-  request: ProviderRequest,
-  includeReasoningEffort = false,
-  includeUsage = false,
-): Record<string, unknown> {
+function buildRequestBody(request: ProviderRequest, config: OpenAiCompatConfig): Record<string, unknown> {
   assertVisionSupport(request.messages, request.model)
   const messages: OpenAiMessage[] = []
 
@@ -306,15 +298,17 @@ function buildRequestBody(
     stream: true,
   }
 
-  if (includeUsage) body.stream_options = { include_usage: true }
+  const isOpenAi = config.providerName === 'OpenAI'
+  const includeReasoningEffort = supportsReasoningEffort(config, request.model)
+  if (isOpenAi) body.stream_options = { include_usage: true }
 
   if (request.maxOutputTokens) {
-    body.max_tokens = request.maxOutputTokens
+    if (isOpenAi && includeReasoningEffort) body.max_completion_tokens = request.maxOutputTokens
+    else body.max_tokens = request.maxOutputTokens
   }
 
   if (includeReasoningEffort && request.effort) {
-    // OpenAI's reasoning_effort only accepts low|medium|high; the higher
-    // Orchentra tiers clamp down to 'high' on the wire.
+    // Keep chat-compatible endpoints on the conservative effort tiers.
     body.reasoning_effort = request.effort === 'xhigh' || request.effort === 'max' ? 'high' : request.effort
   }
 
@@ -326,18 +320,10 @@ function buildRequestBody(
 }
 
 function supportsReasoningEffort(config: OpenAiCompatConfig, model: string): boolean {
-  const lower = model.toLowerCase()
   if (config.providerName === 'OpenRouter') {
-    return lower.startsWith('openai/gpt-oss') || lower.startsWith('openai/gpt-5') || lower.includes('reasoning')
+    return /^~?openai\/(gpt-oss|gpt-[5-9]|codex|o[1-9])|reasoning/i.test(model)
   }
-  if (config.providerName !== 'OpenAI') return false
-  return (
-    lower.startsWith('o1') ||
-    lower.startsWith('o3') ||
-    lower.startsWith('o4') ||
-    lower.startsWith('gpt-5') ||
-    lower.includes('reasoning')
-  )
+  return config.providerName === 'OpenAI' && /^(o[1-9]|gpt-[5-9]|codex)|reasoning/i.test(model)
 }
 
 function imageUrlPart(image: ImageContent): OpenAiContentPart {

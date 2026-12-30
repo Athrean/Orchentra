@@ -45,6 +45,19 @@ jobs:
       - name: Lint
         run: bun run lint
 
+      - name: Fast lint
+        run: bun run lint:fast
+
+      - name: Model checks
+        run: bun run verify:tla
+
+      - name: Rust sandbox checks
+        working-directory: crates/orchentra-sandbox
+        run: |
+          cargo fmt --check
+          cargo clippy --all-targets -- -D warnings
+          cargo test
+
       - name: Test
         run: bun run test:precommit
 

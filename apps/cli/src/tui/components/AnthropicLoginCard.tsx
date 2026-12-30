@@ -1,29 +1,29 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Box, Text, useInput } from 'ink'
-import { spawn } from 'node:child_process'
 import { startAnthropicLogin, completeAnthropicLogin, type AnthropicPendingLogin } from '@orchentra/cli-api'
 import { readClipboard, writeClipboard } from '../../ui/clipboard'
 import { THEME } from '../theme'
+import { SPINNER } from '../figures'
+import { pickShimmer, useShimmer } from '../hooks/use-shimmer'
+import { openInBrowser, useFlashThenComplete, type LoginCardResult } from './login-shared'
 
-const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
 const CODE_PATTERN = /^[A-Za-z0-9_-]{16,}#[A-Za-z0-9_-]{16,}$/
 
 export interface AnthropicLoginCardProps {
-  readonly onComplete: (result: { ok: boolean; message: string; path?: string }) => void
+  readonly onComplete: (result: LoginCardResult) => void
 }
 
 type Phase =
   | { kind: 'waiting'; pending: AnthropicPendingLogin }
   | { kind: 'pasting'; pending: AnthropicPendingLogin; buffer: string }
   | { kind: 'exchanging' }
-  | { kind: 'done'; ok: boolean; message: string }
+  | ({ kind: 'done' } & LoginCardResult)
 
 export function AnthropicLoginCard(props: AnthropicLoginCardProps): React.ReactElement {
   const [phase, setPhase] = useState<Phase>(() => {
     const pending = startAnthropicLogin()
     return { kind: 'waiting', pending }
   })
-  const [spinnerFrame, setSpinnerFrame] = useState(0)
   const [toast, setToast] = useState<string | null>(null)
   const initialClipRef = useRef<string>('')
   const completedRef = useRef(false)
@@ -35,12 +35,9 @@ export function AnthropicLoginCard(props: AnthropicLoginCardProps): React.ReactE
     openInBrowser(phase.pending.authUrl)
   }, [phase.kind === 'waiting' ? phase.pending.authUrl : null])
 
-  // Spinner.
-  useEffect(() => {
-    if (phase.kind !== 'waiting' && phase.kind !== 'exchanging') return
-    const id = setInterval(() => setSpinnerFrame((f) => (f + 1) % SPINNER.length), 100)
-    return () => clearInterval(id)
-  }, [phase.kind])
+  const tick = useShimmer({ active: phase.kind === 'waiting' || phase.kind === 'exchanging', intervalMs: 100 })
+  const spinner = pickShimmer(SPINNER, tick)
+  useFlashThenComplete(phase.kind === 'done' ? phase : null, props.onComplete)
 
   // Toast auto-clear.
   useEffect(() => {
@@ -67,13 +64,10 @@ export function AnthropicLoginCard(props: AnthropicLoginCardProps): React.ReactE
     setPhase({ kind: 'exchanging' })
     try {
       const result = await completeAnthropicLogin({ pasted, verifier: pending.verifier })
-      setPhase({ kind: 'done', ok: true, message: 'Connected to Claude' })
-      // Schedule onComplete after render so the success state flashes briefly.
-      setTimeout(() => props.onComplete({ ok: true, message: 'Connected to Claude', path: result.persistedPath }), 600)
+      setPhase({ kind: 'done', ok: true, message: 'Connected to Claude', path: result.persistedPath })
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err)
       setPhase({ kind: 'done', ok: false, message: msg })
-      setTimeout(() => props.onComplete({ ok: false, message: msg }), 1200)
     }
   }
 
@@ -136,14 +130,14 @@ export function AnthropicLoginCard(props: AnthropicLoginCardProps): React.ReactE
         Sign in with Claude Pro / Max
       </Text>
       <Box height={1} />
-      {renderPhase(phase, spinnerFrame, toast)}
+      {renderPhase(phase, spinner, toast)}
       <Box height={1} />
       <Text dimColor>{renderHint(phase)}</Text>
     </Box>
   )
 }
 
-function renderPhase(phase: Phase, spinnerFrame: number, toast: string | null): React.ReactElement {
+function renderPhase(phase: Phase, spinner: string, toast: string | null): React.ReactElement {
   if (phase.kind === 'waiting') {
     return (
       <Box flexDirection="column">
@@ -151,7 +145,7 @@ function renderPhase(phase: Phase, spinnerFrame: number, toast: string | null): 
           <Text color={THEME.brand}>✓</Text> Browser opened to claude.ai
         </Text>
         <Text>
-          <Text color={THEME.accent}>{SPINNER[spinnerFrame]}</Text> Waiting for code — copy it from the browser
+          <Text color={THEME.accent}>{spinner}</Text> Waiting for code — copy it from the browser
         </Text>
         <Text dimColor>The code will be auto-detected from your clipboard.</Text>
         {toast ? <Text color={THEME.brand}>{toast}</Text> : null}
@@ -174,7 +168,7 @@ function renderPhase(phase: Phase, spinnerFrame: number, toast: string | null): 
   if (phase.kind === 'exchanging') {
     return (
       <Text>
-        <Text color={THEME.accent}>{SPINNER[spinnerFrame]}</Text> Exchanging tokens…
+        <Text color={THEME.accent}>{spinner}</Text> Exchanging tokens…
       </Text>
     )
   }
@@ -192,22 +186,4 @@ function renderHint(phase: Phase): string {
   if (phase.kind === 'pasting') return 'Enter to submit · Esc to go back'
   if (phase.kind === 'exchanging') return 'Hang tight…'
   return phase.ok ? 'Press Enter to continue' : 'Press Enter to dismiss'
-}
-
-function openInBrowser(url: string): void {
-  const platform = process.platform
-  const cmd = platform === 'darwin' ? 'open' : platform === 'win32' ? 'start' : 'xdg-open'
-  try {
-    const child = spawn(cmd, platform === 'win32' ? ['', url] : [url], {
-      stdio: 'ignore',
-      detached: true,
-      shell: platform === 'win32',
-    })
-    child.on('error', () => {
-      /* ignore — user can copy URL manually */
-    })
-    child.unref()
-  } catch {
-    /* ignore */
-  }
 }

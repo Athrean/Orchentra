@@ -1,9 +1,10 @@
 import { afterAll, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gitStatusTool, gitDiffTool, gitLogTool } from '../src/tools/git-tools'
-import type { ToolContext } from '@orchentra/cli-core'
+import { DefaultToolRegistry } from '../src/tool-registry'
+import { buildSystemPrompt, ConversationRuntime, isParallelSafe, type ToolContext } from '@orchentra/cli-core'
 
 const dirs: string[] = []
 afterAll(() => {
@@ -154,5 +155,115 @@ describe('gitLogTool', () => {
     const one = await gitLogTool.execute({ limit: 1 }, ctx(dir))
     expect(one.content).toContain('third commit')
     expect(one.content).not.toContain('initial commit')
+  })
+})
+
+test('git tools report a missing git executable instead of throwing', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'orchentra-nogit-'))
+  dirs.push(dir)
+  await withGitEnv({ PATH: dir }, async () => {
+    for (const tool of [gitStatusTool, gitDiffTool, gitLogTool]) {
+      const result = await tool.execute({}, ctx(dir))
+      expect(result.isError).toBe(true)
+      expect(result.content).toContain('git')
+    }
+  })
+})
+
+describe('git tools as parallel reads', () => {
+  const calls = [
+    { id: 'status', name: 'git_status', input: {} },
+    { id: 'diff', name: 'git_diff', input: {} },
+    { id: 'staged', name: 'git_diff', input: { staged: true } },
+    { id: 'log', name: 'git_log', input: {} },
+  ]
+
+  test('leave the index and its lock alone, even when a file only looks modified', async () => {
+    const dir = makeRepo()
+    const index = join(dir, '.git', 'index')
+    const before = readFileSync(index)
+    for (const { name, input } of calls) {
+      // Same content, new mtime: plain `git status` and `git diff` save that to the index.
+      utimesSync(join(dir, 'a.txt'), new Date(), new Date(Date.now() - 60_000))
+      const result = await new DefaultToolRegistry().execute(name, input, ctx(dir))
+      expect(result.isError).toBe(false)
+      expect(result.content).not.toContain('a.txt')
+      expect(readFileSync(index).equals(before)).toBe(true)
+    }
+  })
+
+  test('work while another git process holds the index lock', async () => {
+    const dir = makeRepo()
+    writeFileSync(join(dir, 'a.txt'), 'changed\n')
+    const lock = join(dir, '.git', 'index.lock')
+    writeFileSync(lock, '')
+    const [status, diff] = await Promise.all([gitStatusTool.execute({}, ctx(dir)), gitDiffTool.execute({}, ctx(dir))])
+    expect(status.content).toContain(' M a.txt')
+    expect(diff.content).toContain('+changed')
+    expect(existsSync(lock)).toBe(true)
+  })
+
+  test('git_diff runs no configured diff or text-conversion program', async () => {
+    const dir = makeRepo()
+    writeFileSync(join(dir, '.gitattributes'), '*.txt diff=custom\n')
+    git(dir, 'config', 'diff.external', 'touch external-ran; true')
+    git(dir, 'config', 'diff.custom.textconv', 'touch textconv-ran; cat')
+    writeFileSync(join(dir, 'a.txt'), 'first line\nsecond line\n')
+    const res = await gitDiffTool.execute({}, ctx(dir))
+    expect(res.content).toContain('+second line')
+    expect(existsSync(join(dir, 'external-ran'))).toBe(false)
+    expect(existsSync(join(dir, 'textconv-ran'))).toBe(false)
+  })
+
+  test('overlap when requested in one turn, with results in call order', async () => {
+    const dir = makeRepo()
+    const bin = mkdtempSync(join(tmpdir(), 'orchentra-fake-git-'))
+    dirs.push(bin)
+    // Stands in for git: succeeds only once all four calls have started.
+    const script = `#!/bin/sh
+: > "${bin}/started.$$"
+for _ in 1 2 3 4 5 6 7 8 9 10; do
+  set -- "${bin}"/started.*
+  [ $# -ge 4 ] && echo overlapped && exit 0
+  sleep 0.1
+done
+echo alone >&2
+exit 1
+`
+    writeFileSync(join(bin, 'git'), script, { mode: 0o755 })
+    let step = 0
+    const tools = new DefaultToolRegistry()
+    const runtime = new ConversationRuntime(
+      {
+        model: 'test',
+        maxOutputTokens: 1_024,
+        contextWindowTokens: 100_000,
+        compactionThreshold: 0.7,
+        keepRecentOnCompact: 4,
+        budget: { maxSteps: 4, maxTokens: 100_000 },
+        sessionId: 'git-parallel',
+        cwd: dir,
+      },
+      {
+        provider: {
+          async *stream() {
+            const first = step++ === 0
+            if (first) for (const call of calls) yield { kind: 'tool-use', call }
+            yield { kind: 'finish', stopReason: first ? 'tool_use' : 'end_turn' }
+          },
+        },
+        tools,
+        systemPrompt: buildSystemPrompt({ staticParts: ['test'], dynamicParts: [] }),
+        traceSink: { append: () => {}, finalize: () => {} },
+      },
+    )
+    const results: Array<[string, boolean]> = []
+    await withGitEnv({ PATH: `${bin}:${process.env.PATH}` }, async () => {
+      for await (const event of runtime.run({ userMessage: 'go' })) {
+        if (event.kind === 'tool_result') results.push([event.result.id, event.result.isError])
+      }
+    })
+    expect(results).toEqual(calls.map(({ id }) => [id, false]))
+    for (const { name } of calls) expect(isParallelSafe(tools.scheduling(name))).toBe(true)
   })
 })

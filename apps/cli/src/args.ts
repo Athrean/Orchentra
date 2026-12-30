@@ -1,5 +1,9 @@
 import {
+  ConfigLoader,
+  EFFORT_TIERS,
+  isEffortTier,
   isExecutionProfile,
+  type EffortTier,
   type ExecutionProfile,
   type LearningSplit,
   type PermissionMode,
@@ -19,10 +23,18 @@ export type CliAction =
       kind: 'prompt'
       prompt: string
       model: string
-      permissionMode: PermissionMode
+      /** Set only by an explicit flag, so that settings can fill the gap. */
+      permissionMode?: PermissionMode
       executionProfile?: ExecutionProfile
+      effort?: EffortTier
     }
-  | { kind: 'repl'; model: string; permissionMode: PermissionMode; executionProfile?: ExecutionProfile }
+  | {
+      kind: 'repl'
+      model: string
+      permissionMode?: PermissionMode
+      executionProfile?: ExecutionProfile
+      effort?: EffortTier
+    }
   | { kind: 'resume'; sessionPath: string }
   | { kind: 'session-replay'; idOrLatest: string }
   | {
@@ -86,7 +98,7 @@ const VALID_PERMISSION_MODES: PermissionMode[] = [
 export function parseArgs(argv: string[]): CliAction {
   const args = argv.slice(2)
   if (args.length === 0) {
-    return { kind: 'repl', model: defaultModel(), permissionMode: 'workspace-write' }
+    return { kind: 'repl', model: defaultModel() }
   }
 
   const first = args[0]
@@ -182,9 +194,10 @@ export function parseArgs(argv: string[]): CliAction {
   }
 
   let model = defaultModel()
-  let permissionMode: PermissionMode = 'workspace-write'
+  let permissionMode: PermissionMode | undefined
   let prompt = ''
   let resumePath: string | undefined
+  let effort: EffortTier | undefined
   let executionProfile: ExecutionProfile | undefined
 
   let i = 0
@@ -195,8 +208,13 @@ export function parseArgs(argv: string[]): CliAction {
       model = args[++i] ?? model
     } else if (arg.startsWith('--model=')) {
       model = arg.slice('--model='.length)
+    } else if (arg === '--effort') {
+      effort = parseEffortFlag(args[++i])
+    } else if (arg.startsWith('--effort=')) {
+      effort = parseEffortFlag(arg.slice('--effort='.length))
     } else if (arg === '--permission-mode') {
-      const val = args[++i]
+      const flag = args[++i]
+      const val = flag === 'full-access' ? 'danger-full-access' : flag
       if (!val || !VALID_PERMISSION_MODES.includes(val as PermissionMode)) {
         throw new Error(`invalid permission mode: ${val}. valid: ${VALID_PERMISSION_MODES.join(', ')}`)
       }
@@ -226,11 +244,16 @@ export function parseArgs(argv: string[]): CliAction {
     return { kind: 'resume', sessionPath: resumePath }
   }
 
+  const overrides = {
+    ...(permissionMode ? { permissionMode } : {}),
+    ...(executionProfile ? { executionProfile } : {}),
+    ...(effort ? { effort } : {}),
+  }
   if (prompt.length > 0) {
-    return { kind: 'prompt', prompt, model, permissionMode, ...(executionProfile ? { executionProfile } : {}) }
+    return { kind: 'prompt', prompt, model, ...overrides }
   }
 
-  return { kind: 'repl', model, permissionMode, ...(executionProfile ? { executionProfile } : {}) }
+  return { kind: 'repl', model, ...overrides }
 }
 
 export function renderHelp(): string {
@@ -249,7 +272,7 @@ USAGE
   orchentra doctor                        Check auth, provider, and workspace health
   orchentra mcp list                      List configured MCP servers + connection status
   orchentra mcp test <name>               Connect to one MCP server and print its tools
-  orchentra login <provider> [--api-key]  Sign in (anthropic|openai|antigravity|gemini|zen|xai|dashscope|github)
+  orchentra login <provider> [--api-key]  Sign in (anthropic|openai|antigravity|gemini|openrouter|zen|xai|dashscope|github)
   orchentra logout <provider>             Remove stored credentials for a provider
   orchentra reauth                        Re-run the first-run LLM provider setup
   orchentra whoami                        Show signed-in providers and credential sources
@@ -260,10 +283,11 @@ USAGE
 
 FLAGS
   -p, --prompt <text>                 One-shot prompt (non-interactive)
-  -m, --model <model>                 Model to use (overrides saved default)
-      --permission-mode <mode>        Permission mode: read-only, workspace-write, danger-full-access
+  -m, --model <model>                 Model to use (overrides ORCHENTRA_MODEL, settings and saved default)
+      --effort <tier>                 Reasoning effort: ${EFFORT_TIERS.join(', ')} (overrides settings)
+      --permission-mode <mode>        Permission mode: read-only, workspace-write, danger-full-access (or full-access); overrides settings
       --dangerously-skip-permissions  Shortcut for --permission-mode allow
-      --execution-profile <profile>   Inference profile: direct (default) or rlm (experimental)
+      --execution-profile <profile>   Inference profile: direct (default), rlm (experimental), or minimal (core tools only)
       --resume <path>                 Resume a previous session
       --corpus <dir>                  eval: corpus directory (default evals/)
       --id <id>                       eval: run a single eval by id
@@ -281,8 +305,16 @@ FLAGS
 `
 }
 
+/** The model to use when no `--model` flag is given: the environment first, then settings and the saved default. */
 function defaultModel(): string {
-  return process.env.ORCHENTRA_MODEL ?? process.env.ORCHESTRA_MODEL ?? getDefaultModel() ?? DEFAULT_MODEL_ID
+  return (
+    // `||`, so that a variable set to an empty string counts as unset.
+    process.env.ORCHENTRA_MODEL ||
+    process.env.ORCHESTRA_MODEL ||
+    ConfigLoader.defaultFor(process.cwd()).load().featureConfig.model ||
+    getDefaultModel() ||
+    DEFAULT_MODEL_ID
+  )
 }
 
 function parseSessionArgs(rest: string[]): CliAction {
@@ -431,9 +463,16 @@ function parseLearningSplit(value: string | undefined): LearningSplit {
   return value as LearningSplit
 }
 
+function parseEffortFlag(value: string | undefined): EffortTier {
+  if (!isEffortTier(value)) {
+    throw new Error(`--effort: expected ${EFFORT_TIERS.join(', ')}, got '${value ?? ''}'`)
+  }
+  return value
+}
+
 function parseExecutionProfileFlag(value: string | undefined): ExecutionProfile {
   if (!isExecutionProfile(value)) {
-    throw new Error(`--execution-profile: expected direct or rlm, got '${value ?? ''}'`)
+    throw new Error(`--execution-profile: expected direct or rlm or minimal, got '${value ?? ''}'`)
   }
   return value
 }

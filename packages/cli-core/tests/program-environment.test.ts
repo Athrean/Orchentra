@@ -5,7 +5,16 @@ import {
   RlmProgramEnvironment,
   type ProgramEnvironmentOptions,
 } from '../src/runtime/program-environment'
-import type { ModelFunctionHost, ModelJobResult, ModelJobSnapshot } from '../src/runtime/model-functions'
+import {
+  ModelJobManager,
+  type ModelFunctionHost,
+  type ModelJobResult,
+  type ModelJobSnapshot,
+} from '../src/runtime/model-functions'
+import { CompletionPolicy } from '../src/runtime/completion-policy'
+import { emptyUsage, type ToolEffectStep, type ToolResultPayload } from '../src/runtime/events'
+import { createRunState, recordToolResult } from '../src/runtime/run-state'
+import type { ProgramEffects } from '../src/runtime/program-environment'
 
 function environment(overrides: Partial<ProgramEnvironmentOptions> = {}): RlmProgramEnvironment {
   return new RlmProgramEnvironment({
@@ -14,6 +23,27 @@ function environment(overrides: Partial<ProgramEnvironmentOptions> = {}): RlmPro
     callTool: async (name) => ({ id: 'tool-1', content: `called ${name}`, isError: false }),
     ...overrides,
   })
+}
+
+interface FaultInjectableContext {
+  callFunction: (...args: unknown[]) => unknown
+  newString: (value: string) => { alive: boolean }
+}
+
+function injectCallFunctionFaults(env: RlmProgramEnvironment): (failureCount: number) => void {
+  const context = (env as unknown as { context: FaultInjectableContext }).context
+  const original = context.callFunction
+  let failures = 0
+  context.callFunction = function (this: FaultInjectableContext, ...args: unknown[]): unknown {
+    if (failures > 0) {
+      failures--
+      throw new Error('injected settlement failure')
+    }
+    return original.apply(this, args)
+  }
+  return (failureCount) => {
+    failures = failureCount
+  }
 }
 
 describe('RlmProgramEnvironment', () => {
@@ -139,6 +169,70 @@ describe('RlmProgramEnvironment', () => {
     }
   })
 
+  test('preserves ordered effects and mutation info across edits, verification, and exceptions', async () => {
+    const env = environment({
+      listTools: () => [
+        { name: 'read_file', description: 'read', inputSchema: { type: 'object' } },
+        { name: 'edit_file', description: 'edit', inputSchema: { type: 'object' } },
+        { name: 'verify', description: 'verify', inputSchema: { type: 'object' } },
+      ],
+      callTool: async (name) => {
+        if (name === 'read_file') {
+          return {
+            id: name,
+            content: 'read',
+            isError: false,
+            evidence: [{ kind: 'file-read', summary: 'read file' }],
+          }
+        }
+        if (name === 'edit_file') {
+          return {
+            id: name,
+            content: 'edited',
+            isError: false,
+            artifacts: [{ uri: '/tmp/app.ts', kind: 'file', action: 'modified' }],
+            evidence: [{ kind: 'diff', summary: '1 hunk' }],
+          }
+        }
+        return {
+          id: name,
+          content: 'verified',
+          isError: false,
+          evidence: [{ kind: 'exit-status', summary: 'exit code 0' }],
+        }
+      },
+    })
+    try {
+      const success = await env.execute(`(async () => {
+        await tools.call('read_file', {})
+        await tools.call('edit_file', {})
+        await tools.call('verify', {})
+      })()`)
+      expect(success.effects.steps?.map((step) => step.evidence?.map((item) => item.kind))).toEqual([
+        ['file-read'],
+        ['diff'],
+        ['exit-status'],
+      ])
+      expect(success.effects.steps?.[1]?.artifacts).toEqual([{ uri: '/tmp/app.ts', kind: 'file', action: 'modified' }])
+      expect(success.effects.mutatesWorkspace).toBe(true)
+
+      const failure = await env
+        .execute(
+          `(async () => {
+          await tools.call('edit_file', {})
+          throw new Error('program blew up after edit')
+        })()`,
+        )
+        .catch((error) => error)
+      expect(failure).toBeInstanceOf(ProgramEnvironmentError)
+      const effects = (failure as ProgramEnvironmentError).effects
+      expect(effects?.mutatesWorkspace).toBe(true)
+      expect(effects?.steps?.[0]?.artifacts).toEqual([{ uri: '/tmp/app.ts', kind: 'file', action: 'modified' }])
+    } finally {
+      await env.close()
+    }
+  })
+
   test('overlaps only explicitly safe tool calls and caps admission at four', async () => {
     const state = { running: 0, peak: 0 }
     const env = environment({
@@ -242,7 +336,7 @@ describe('RlmProgramEnvironment', () => {
         peakQueries = Math.max(peakQueries, activeQueries)
         await new Promise((resolve) => setTimeout(resolve, 5))
         activeQueries--
-        return { ...result, callKind: kind }
+        return { ...result, jobId: `query-${String(input)}`, callKind: kind }
       },
       start: async (kind, input) => {
         calls.push(`start:${kind}:${String(input)}`)
@@ -287,6 +381,9 @@ describe('RlmProgramEnvironment', () => {
       expect(calls).toEqual([
         'query:leaf:extract',
         'start:recursive:investigate',
+        // The environment watches the child itself, so its effects are recorded
+        // even if the program never waits.
+        'wait:model-job-1',
         'status:model-job-1',
         'send:model-job-1:new evidence',
         'cancel:model-job-1',
@@ -383,6 +480,117 @@ describe('RlmProgramEnvironment', () => {
     }
   })
 
+  test('closes cleanly after a stack overflow even when a larger stack limit is requested', async () => {
+    // Regression: 512KB exceeded Bun/JSC's native WASM stack before QuickJS's
+    // own guard, throwing a host RangeError through WASM and leaking GC
+    // objects so runtime.dispose() aborted on gc_obj_list.
+    const env = environment({ limits: { maxStackBytes: 1024 * 1024 } })
+    try {
+      await expect(env.execute('(function recurse(){ return recurse() })()')).rejects.toThrow(/stack overflow/i)
+      expect((await env.execute('6 * 7')).value).toBe(42)
+    } finally {
+      await env.close()
+    }
+  })
+
+  test('clamps the stack cap to 64KB so deeply nested JSON recursion stays catchable', async () => {
+    // Nested JSON.stringify recursion still crashed 25/25 runs at 256KB;
+    // 64KB is the verified-safe cap on both Bun and Node.
+    const env = environment({ limits: { maxStackBytes: 1024 * 1024 } })
+    try {
+      await expect(
+        env.execute(`var o = {}, p = o
+          for (let i = 0; i < 200000; i++) { p.a = {}; p = p.a }
+          JSON.stringify(o)`),
+      ).rejects.toThrow(/stack overflow/i)
+      expect((await env.execute('6 * 7')).value).toBe(42)
+    } finally {
+      await env.close()
+    }
+  })
+
+  test('disposes temporary settlement handles when promise resolution throws', async () => {
+    const env = environment()
+    try {
+      await env.execute('1')
+      const context = (env as unknown as { context: FaultInjectableContext }).context
+      const createdStrings: Array<{ alive: boolean }> = []
+      const newString = context.newString.bind(context)
+      context.newString = (value: string) => {
+        const handle = newString(value)
+        createdStrings.push(handle)
+        return handle
+      }
+      const failNextCalls = injectCallFunctionFaults(env)
+      failNextCalls(1)
+      await expect(env.execute('(async () => tools.list())()')).rejects.toThrow('injected settlement failure')
+      expect(createdStrings.length).toBeGreaterThan(0)
+      expect(createdStrings.every((handle) => !handle.alive)).toBe(true)
+      expect((await env.execute('6 * 7')).value).toBe(42)
+    } finally {
+      await env.close()
+    }
+  })
+
+  test('disposes temporary rejection handles when promise rejection throws', async () => {
+    const env = environment({
+      callTool: async () => {
+        throw new Error('tool failed')
+      },
+    })
+    try {
+      await env.execute('1')
+      const failNextCalls = injectCallFunctionFaults(env)
+      failNextCalls(1)
+      await expect(env.execute(`(async () => tools.call('broken', {}))()`)).rejects.toThrow(
+        'injected settlement failure',
+      )
+      expect((await env.execute('6 * 7')).value).toBe(42)
+    } finally {
+      await env.close()
+    }
+  })
+
+  test('disposes the fallback rejection handle when both settlement attempts throw', async () => {
+    const env = environment({ limits: { maxWallTimeMs: 20 } })
+    try {
+      await env.execute('1')
+      const failNextCalls = injectCallFunctionFaults(env)
+      failNextCalls(2)
+      await expect(env.execute('(async () => tools.list())()')).rejects.toThrow('wall-time limit exceeded')
+    } finally {
+      await env.close()
+    }
+  })
+
+  test('rejects bridge admission during close after a fire-and-forget follow-up', async () => {
+    const env = environment()
+    try {
+      await expect(env.execute('tools.list().then(() => tools.list()); throw new Error("stop")')).rejects.toThrow(
+        'stop',
+      )
+    } finally {
+      await env.close()
+    }
+  })
+
+  test('disposes the runtime even if pending-job execution throws during close', async () => {
+    const env = environment()
+    await env.execute('1')
+    const state = env as unknown as {
+      runtime: { alive: boolean; executePendingJobs: () => unknown } | null
+      context: { alive: boolean } | null
+    }
+    const runtime = state.runtime!
+    runtime.executePendingJobs = () => {
+      throw new Error('injected pending-job failure')
+    }
+    await expect(env.close()).rejects.toThrow('injected pending-job failure')
+    expect(runtime.alive).toBe(false)
+    expect(state.runtime).toBeNull()
+    expect(state.context).toBeNull()
+  })
+
   test('times out a promise with no progress and rejects fire-and-forget operations', async () => {
     const pending = environment({ limits: { maxWallTimeMs: 20 } })
     try {
@@ -417,5 +625,170 @@ describe('RlmProgramEnvironment', () => {
     const env = environment({ signal: abort.signal })
     await expect(env.execute('1 + 1')).rejects.toThrow('aborted')
     await env.close()
+  })
+})
+
+describe('async child effects', () => {
+  const VERIFIED: ToolEffectStep = { evidence: [{ kind: 'exit-status', summary: 'exit code 0' }] }
+  const MUTATED: ToolEffectStep = { mutatesWorkspace: true }
+  const policy = new CompletionPolicy({
+    obligations: [{ id: 'verify', description: 'verification passes', evidenceKinds: ['exit-status'] }],
+    k: 1,
+  })
+
+  /** Real job manager whose children produce `effects`, optionally held open until `finish()`. */
+  function setup(
+    effects: readonly ToolEffectStep[],
+    held = false,
+    limits: ProgramEnvironmentOptions['limits'] = {},
+  ): { env: RlmProgramEnvironment; finish: () => void; close: () => Promise<void> } {
+    let finish = (): void => {}
+    const gate = held ? new Promise<void>((resolve) => (finish = resolve)) : Promise.resolve()
+    const jobs = new ModelJobManager({
+      model: 'test',
+      depth: 0,
+      run: async () => {
+        await gate
+        return { model: 'test', text: 'child done', isError: false, doneReason: 'stop', usage: emptyUsage(), effects }
+      },
+      storeResult: async () => {
+        await new Promise((resolve) => setTimeout(resolve, 2))
+        return undefined
+      },
+    })
+    const env = environment({
+      modelFunctions: jobs,
+      limits,
+      callTool: async (name): Promise<ToolResultPayload> => {
+        if (name === 'finish_child') finish()
+        return {
+          id: name,
+          content: name,
+          isError: false,
+          ...(name === 'edit' ? MUTATED : {}),
+          ...(name === 'verify' ? { evidence: [...VERIFIED.evidence!] } : {}),
+        }
+      },
+    })
+    return {
+      env,
+      finish: () => finish(),
+      close: async () => {
+        await env.close()
+        await jobs.close()
+      },
+    }
+  }
+
+  /** Gate verdict for a run that was verified before the given program effects. */
+  function gatePasses(...executions: readonly ProgramEffects[]): boolean {
+    let state = createRunState('goal', policy.obligations)
+    for (const effectSteps of [[VERIFIED], ...executions.map((effects) => effects.steps ?? [])]) {
+      state = recordToolResult(state, { id: 'step', content: '', isError: false, effectSteps }, 'now')
+    }
+    return policy.assert(state).passed
+  }
+
+  test('repeated jobs.wait never replays child evidence past a later edit', async () => {
+    const { env, close } = setup([VERIFIED])
+    try {
+      const first = await env.execute(`(async () => {
+        globalThis.job = await rlm.start('verify')
+        await jobs.wait(job.jobId)
+        await tools.call('edit')
+        await jobs.wait(job.jobId)
+      })()`)
+      expect(first.effects.evidence).toHaveLength(1)
+      expect(gatePasses(first.effects)).toBe(false)
+
+      const again = await env.execute('(async () => { await jobs.wait(job.jobId) })()')
+      expect(again.effects.evidence).toEqual([])
+      expect(gatePasses(first.effects, again.effects)).toBe(false)
+
+      const fresh = await env.execute(`(async () => { await tools.call('verify') })()`)
+      expect(gatePasses(first.effects, again.effects, fresh.effects)).toBe(true)
+    } finally {
+      await close()
+    }
+  })
+
+  test('waiting on a finished query does not replay its evidence', async () => {
+    const { env, close } = setup([VERIFIED])
+    try {
+      const result = await env.execute(`(async () => {
+        const child = await rlm.query('verify')
+        await tools.call('edit')
+        await jobs.wait(child.jobId)
+      })()`)
+      expect(gatePasses(result.effects)).toBe(false)
+    } finally {
+      await close()
+    }
+  })
+
+  test.each(['return', 'throw'])('jobs.status alone captures a completed child mutation (%s)', async (ending) => {
+    const { env, close } = setup([VERIFIED, MUTATED])
+    try {
+      const effects = await env
+        .execute(
+          `(async () => {
+            const job = await rlm.start('mutate')
+            while ((await jobs.status(job.jobId)).status === 'running') {}
+            ${ending === 'throw' ? "throw new Error('parent failed')" : ''}
+          })()`,
+        )
+        .then(
+          (result) => result.effects,
+          (error: ProgramEnvironmentError) => error.effects!,
+        )
+      expect(effects.mutatesWorkspace).toBe(true)
+      expect(effects.steps).toHaveLength(2)
+      expect(gatePasses(effects)).toBe(false)
+    } finally {
+      await close()
+    }
+  })
+
+  test('a child that finishes after its program ended is delivered once by drainEffects', async () => {
+    const { env, finish, close } = setup([MUTATED], true)
+    try {
+      const failed = (await env
+        .execute(`(async () => { await rlm.start('mutate'); throw new Error('parent failed') })()`)
+        .catch((error) => error)) as ProgramEnvironmentError
+      expect(failed.effects?.mutatesWorkspace).toBeUndefined()
+      finish()
+      await env.settle()
+      expect(gatePasses(env.drainEffects())).toBe(false)
+      expect(env.drainEffects().steps).toBeUndefined()
+    } finally {
+      await close()
+    }
+  })
+
+  test('settle captures a query still running when its program hit the wall-time limit', async () => {
+    const { env, finish, close } = setup([MUTATED], true, { maxWallTimeMs: 20 })
+    try {
+      await expect(env.execute(`(async () => { await rlm.query('mutate') })()`)).rejects.toThrow('wall-time')
+      setTimeout(finish, 5)
+      await env.settle()
+      expect(gatePasses(env.drainEffects())).toBe(false)
+    } finally {
+      await close()
+    }
+  })
+
+  test('child evidence that overlapped a parent edit is not verification of that edit', async () => {
+    const { env, close } = setup([VERIFIED], true)
+    try {
+      const result = await env.execute(`(async () => {
+        const job = await rlm.start('verify')
+        await tools.call('edit')
+        await tools.call('finish_child')
+        await jobs.wait(job.jobId)
+      })()`)
+      expect(gatePasses(result.effects)).toBe(false)
+    } finally {
+      await close()
+    }
   })
 })

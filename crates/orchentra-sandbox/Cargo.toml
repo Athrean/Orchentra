@@ -1,0 +1,14 @@
+[package]
+name = "orchentra-sandbox"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4.8"
+
+[profile.release]
+lto = true
+panic = "abort"
+strip = true

@@ -10,11 +10,13 @@
     "build": "turbo run build",
     "dev": "turbo run dev",
     "lint": "turbo run lint",
+    "lint:fast": "oxlint packages apps/cli/src",
     "format": "git ls-files -co --exclude-standard -z -- '*.ts' '*.tsx' '*.md' '*.json' '*.yml' '*.yaml' | xargs -0 prettier --write",
     "test": "bun run test:precommit",
     "test:precommit": "bun test packages/cli-core/tests packages/cli-api/tests packages/cli-browser/tests packages/cli-tools/tests apps/cli/tests",
     "test:regressions": "bun run apps/cli/src/main.ts regressions",
     "typecheck": "turbo run typecheck",
+    "verify:tla": "npx -y tla@0.0.24 \"verify/tla/*.tla.ts\" -noTE",
     "prepare": "husky"
   },
   "lint-staged": {
@@ -35,6 +37,7 @@
     "eslint-plugin-turbo": "^2.8.17",
     "husky": "^9.1.7",
     "lint-staged": "^16.4.0",
+    "oxlint": "1.99.0",
     "prettier": "^3.2.0",
     "turbo": "^2.1.0",
     "typescript": "^5.9.3"

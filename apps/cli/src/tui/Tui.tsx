@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Box, useApp, useInput, usePaste, useStdin, useStdout } from 'ink'
 import { randomUUID } from 'node:crypto'
 import type { AskUserRequest, PermissionMode, RuntimeEvent } from '@orchentra/cli-core'
@@ -24,10 +24,12 @@ import { QueuedMessages } from './components/QueuedMessages'
 import { countWrappedLines } from './use-line-count'
 import { Suggestions } from './components/Suggestions'
 import { Footer } from './status/Footer'
+import { useFactory } from './components/Factory'
 import { Transcript } from './components/Transcript'
 import { ActiveCard } from './components/ActiveCard'
 import { buildToolDiffPreview } from './components/tool-diff-preview'
 import { getStatuslineConfig, isWorkspaceTrusted } from '../session-config'
+import { refreshModelCatalog } from '../model-catalog-cache'
 import type { BannerOptions } from '../render/banner'
 
 export interface TuiProps {
@@ -62,7 +64,9 @@ export function Tui(props: TuiProps): React.ReactElement {
   // Keep a ref to current state for handlers that need fresh values without
   // re-binding `useInput` on every keystroke.
   const stateRef = useRef(state)
-  stateRef.current = state
+  useLayoutEffect(() => {
+    stateRef.current = state
+  }, [state])
 
   const shellHistoryRef = useRef<string[]>([])
 
@@ -84,8 +88,22 @@ export function Tui(props: TuiProps): React.ReactElement {
   }, [wrappedLines, modalCollapsed])
   const isMultilineModal = wrappedLines >= MULTILINE_THRESHOLD && !modalCollapsed
 
+  const [workers, setWorkers] = useState<Record<string, string[]>>({})
   const wireEvents = useCallback(() => {
     const sink = (event: RuntimeEvent): void => {
+      if (event.kind === 'tool_use' && event.call.name === 'agent') {
+        const input = event.call.input as { tasks?: unknown; prompt?: string; description?: string } | null
+        const labels = Array.isArray(input?.tasks)
+          ? input.tasks.map(String)
+          : [String(input?.description || input?.prompt || event.call.id)]
+        setWorkers((prev) => ({ ...prev, [event.call.id]: labels }))
+      } else if (event.kind === 'tool_result' && toolCallNamesRef.current.get(event.result.id) === 'agent') {
+        setWorkers((prev) => {
+          const next = { ...prev }
+          delete next[event.result.id]
+          return next
+        })
+      }
       handleRuntimeEvent(event, dispatch, { streamingIdRef, reasoningIdRef, toolCallNamesRef })
     }
     cli.setEventSink(sink)
@@ -102,6 +120,7 @@ export function Tui(props: TuiProps): React.ReactElement {
     loadHistory().then((entries) => {
       if (mounted) dispatch({ type: 'history/load', entries })
     })
+    void refreshModelCatalog().catch(() => {})
     const unwire = wireEvents()
     for (const notice of cli.consumeStartupNotices()) {
       dispatch({
@@ -185,18 +204,6 @@ export function Tui(props: TuiProps): React.ReactElement {
     }
     // Runs once on mount; the gate only applies to the directory the CLI opened in.
   }, [])
-
-  // Spinner & elapsed timer ticker.
-  const [spinnerFrame, setSpinnerFrame] = useState(0)
-  useEffect(() => {
-    if (state.turn.state === 'idle') return
-    const startedAt = state.turn.startedAt ?? Date.now()
-    const id = setInterval(() => {
-      setSpinnerFrame((f) => f + 1)
-      dispatch({ type: 'turn/tick', elapsedMs: Date.now() - startedAt })
-    }, 100)
-    return () => clearInterval(id)
-  }, [state.turn.state, state.turn.startedAt])
 
   // Rotate the loading verb every ~8s while a turn runs so long reasoning
   // loops feel alive instead of stuck on a single word.
@@ -295,6 +302,7 @@ export function Tui(props: TuiProps): React.ReactElement {
       } finally {
         streamingIdRef.current = null
         dispatch({ type: 'transcript/stream-end' })
+        setWorkers({})
         dispatch({ type: 'turn/end' })
       }
     },
@@ -402,19 +410,23 @@ export function Tui(props: TuiProps): React.ReactElement {
   const showSuggestions = state.suggestions.open && state.turn.state === 'idle' && state.historySearch === null
   // Input stays live while a turn runs so the user can type ahead; queued
   // messages drain in order once idle (see the drain effect above).
-  const inputDisabled = false
+  const factory = useFactory(cli, state, cwd, cols, workers)
   const suggestionsWidth = useMemo(() => Math.max(40, Math.min(cols - 2, 100)), [cols])
 
   return (
     <Box flexDirection="column">
       <Transcript
+        left={factory.left}
+        right={factory.right}
         rows={state.transcript}
         streamingRowId={state.streamingRowId}
         generation={`${state.screenGeneration}:${props.resizeGeneration ?? 0}`}
         banner={state.screenGeneration === 0 ? props.banner : undefined}
       />
       <Box flexDirection="column">
+        {factory.swarm}
         <ActiveFlowHost
+          onView={factory.toggle}
           flow={state.activeFlow}
           cli={cli}
           registry={registry}
@@ -434,7 +446,7 @@ export function Tui(props: TuiProps): React.ReactElement {
             cursor={state.cursor}
             pastes={state.pastes}
             placeholder="Type a message, /command, @file, or !shell"
-            disabled={inputDisabled}
+            disabled={false}
           />
         ) : (
           <InputBox
@@ -442,7 +454,7 @@ export function Tui(props: TuiProps): React.ReactElement {
             cursor={state.cursor}
             pastes={state.pastes}
             placeholder="Type a message, /command, @file, or !shell"
-            disabled={inputDisabled}
+            disabled={false}
           />
         )}
         {showSuggestions ? <Suggestions state={state.suggestions} width={suggestionsWidth} /> : null}
@@ -453,13 +465,12 @@ export function Tui(props: TuiProps): React.ReactElement {
           effort={cli.getEffort?.()}
           cwd={cwd}
           branch={props.branch}
-          sessionId={cli.getSessionId()}
+          sessionId={factory.session}
           turn={state.turn}
-          spinnerFrame={spinnerFrame}
           exitHintActive={state.exitHintUntil !== null}
           exitHintKey={state.exitHintKey ?? undefined}
-          contextStats={cli.getContextStats?.()}
-          tasks={cli.listTaskSummaries?.()}
+          contextStats={factory.stats}
+          tasks={factory.tasks}
           statusline={statuslineConfig}
         />
       </Box>

@@ -61,3 +61,13 @@ describe('headless tool prompt', () => {
     expect(await ask(baseReq)).toBe('cancel')
   })
 })
+
+test('omits pattern approval without a suggestion', async () => {
+  const ask = createHeadlessAskToolUser({
+    isTty: () => true,
+    writePrompt: (text) => expect(text).not.toContain('allow this pattern'),
+    writeNotice: () => {},
+    readLineRaw: async () => '2',
+  })
+  expect(await ask({ ...baseReq, suggestedPattern: '' })).toBe('cancel')
+})

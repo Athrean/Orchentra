@@ -12,6 +12,7 @@ interface MockServer {
 function startMock(handler: (req: Request, body: unknown) => Response | Promise<Response>): MockServer {
   const received: Array<{ headers: Record<string, string>; body: unknown }> = []
   const server = Bun.serve({
+    hostname: '127.0.0.1',
     port: 0,
     async fetch(req) {
       const headers: Record<string, string> = {}
@@ -29,7 +30,7 @@ function startMock(handler: (req: Request, body: unknown) => Response | Promise<
       return handler(req, body)
     },
   })
-  return { server, url: `http://localhost:${server.port}`, received }
+  return { server, url: `http://127.0.0.1:${server.port}`, received }
 }
 
 let mockJson: MockServer

@@ -31,6 +31,36 @@ describe('buildToolDiffPreview', () => {
     expect(lines).toEqual(['diff --git a/f.ts b/f.ts', '-a', '-b', '+a', '+c'])
   })
 
+  test('labels a single replace_all before the changed lines', () => {
+    const diff = buildToolDiffPreview(
+      'edit_file',
+      JSON.stringify({ path: 'f.ts', old_string: 'a', new_string: 'b', replace_all: true }),
+    )
+    expect(diff?.split('\n')).toEqual(['diff --git a/f.ts b/f.ts', '@@ replace_all @@', '-a', '+b'])
+  })
+
+  test('shows all edit_file batch entries in input order before approval', () => {
+    const diff = buildToolDiffPreview(
+      'edit_file',
+      JSON.stringify({
+        path: 'f.ts',
+        edits: [
+          { old_string: 'a', new_string: 'b' },
+          { old_string: 'c', new_string: '', replace_all: true },
+        ],
+      }),
+    )
+    expect(diff?.split('\n')).toEqual([
+      'diff --git a/f.ts b/f.ts',
+      '@@ replace_all in edit 2 @@',
+      '@@ edit 1/2 @@',
+      '-a',
+      '+b',
+      '@@ edit 2/2 (replace_all) @@',
+      '-c',
+    ])
+  })
+
   test('returns null for non-file-editing tools', () => {
     expect(buildToolDiffPreview('bash', JSON.stringify({ command: 'ls' }))).toBeNull()
     expect(buildToolDiffPreview('read_file', JSON.stringify({ path: 'x' }))).toBeNull()

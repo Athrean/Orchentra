@@ -171,3 +171,13 @@ describe('ConfirmationPrompt — keyboard', () => {
     expect(chosen).toBeNull()
   })
 })
+
+test('omits pattern approval and ignores its shortcut without a suggestion', () => {
+  const choices: PromptChoice[] = []
+  const { lastFrame, stdin } = render(
+    <ConfirmationPrompt request={{ ...baseReq, allowPattern: '' }} onChoose={(choice) => choices.push(choice)} />,
+  )
+  expect(lastFrame()).not.toContain('allow this pattern')
+  stdin.write('2')
+  expect(choices).toEqual([])
+})

@@ -4,9 +4,10 @@ import type { Dispatch } from 'react'
 import type { LiveCli } from '../../live-cli'
 import type { CommandRegistry } from '../../commands/builtin'
 import { setActiveRepo, setDefaultModel, setStatuslineConfig, trustWorkspace } from '../../session-config'
+import { loginProviderToSection, refreshModelCatalog } from '../../model-catalog-cache'
 import type { StatuslineConfig } from '../../statusline'
 import { AskUserPrompt } from '../components/AskUserPrompt'
-import { CommandPalette } from '../components/CommandPalette'
+import { CommandPalette, viewCommands, type ViewCommand } from '../components/CommandPalette'
 import { ConfirmationPrompt } from '../components/ConfirmationPrompt'
 import { EffortSlider } from '../components/EffortSlider'
 import { LoginPickerCard } from '../components/LoginPickerCard'
@@ -28,6 +29,7 @@ export interface ActiveFlowHostProps {
   readonly getState: () => TuiState
   readonly exit: () => void
   readonly statuslineConfig: StatuslineConfig
+  readonly onView?: (view: ViewCommand) => void
   readonly setStatuslineConfig: (config: StatuslineConfig) => void
 }
 
@@ -67,6 +69,15 @@ export function ActiveFlowHost(props: ActiveFlowHostProps): React.ReactElement |
                 ? { kind: 'system', id: randomUUID(), text: `${okGlyph()} ${result.message}`, tone: 'info' }
                 : { kind: 'system', id: randomUUID(), text: result.message, tone: 'info' },
             })
+            // Refresh the newly signed-in provider's model list in the background
+            // so `/model` immediately reflects the latest models on that account.
+            if (result.ok && result.provider) {
+              const section = loginProviderToSection(result.provider)
+              if (section) {
+                const providers = section === 'opencode Go' ? ['opencode Go', 'opencode Zen'] : [section]
+                void refreshModelCatalog({ providers, force: true }).catch(() => {})
+              }
+            }
             // Point the session at a model the account we just signed into can
             // actually serve. Without this the sign-in succeeds and the very
             // next prompt still goes to the previous provider.
@@ -206,9 +217,19 @@ export function ActiveFlowHost(props: ActiveFlowHostProps): React.ReactElement |
     case 'command-palette':
       return (
         <CommandPalette
+          views={!!props.onView}
           registry={props.registry}
           onPick={(command) => {
             const state = props.getState()
+            const view = command.slice(1)
+            if (props.onView && Object.keys(viewCommands).includes(view)) {
+              dispatch({ type: 'flow/end' })
+              return props.onView(view as ViewCommand)
+            }
+            if (command === '/theme') return dispatch({ type: 'flow/start', flow: { kind: 'theme-picker' } })
+            if (command === '/model' && state.turn.state === 'idle') {
+              return dispatch({ type: 'flow/start', flow: { kind: 'model-picker', current: state.model } })
+            }
             const insert = `${command} `
             const next = state.buffer.slice(0, state.cursor) + insert + state.buffer.slice(state.cursor)
             dispatch({ type: 'flow/end' })

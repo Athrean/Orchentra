@@ -141,6 +141,7 @@ describe('deterministic harness scenarios', () => {
       })
       cli.setEventSink(() => {})
       cli.setTerseMode('ultra')
+      expect(cli.getBudgetControls().toolOutputBudgetChars).toBe(24_000)
       cli.setBudgetControls({
         maxCostUsd: 2,
         warnCostUsd: 1,

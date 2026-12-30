@@ -56,7 +56,7 @@ describe('LiveCli measured savings', () => {
 
     const savings = cli.getSavings()
     expect(savings.toolOutputTrims).toBe(1)
-    expect(savings.toolOutputCharsTrimmed).toBe(70_000) // 120k result − 50k default budget
+    expect(savings.toolOutputCharsTrimmed).toBe(96_000) // 120k result − 24k default budget
   })
 
   test('records forced compaction savings in getSavings()', async () => {

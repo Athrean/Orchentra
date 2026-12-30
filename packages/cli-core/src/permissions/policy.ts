@@ -1,5 +1,7 @@
 import type { ToolCall } from '../runtime/events'
 import { commandTail } from './classifier'
+import { permissionMatcher } from './pattern'
+import { shellLines, shellSubjects } from './shell-input'
 
 export interface PolicyRule {
   readonly tool: string
@@ -30,32 +32,41 @@ export type PolicyVerdict =
  * later in the file, even though the global deny-precedence still applies.
  * Ask sits between deny and allow so users can force prompts on otherwise
  * allowed commands (e.g. allow `git *` but ask on `git push *`).
+ *
+ * `pty` types into a shell, so `bash` deny and ask rules bind it too: one
+ * matching line is enough. `bash` allow rules do not carry over, because the
+ * text may be going to another program (`test = ...` typed into python). An
+ * allow rule for `pty` itself must match every possible input line.
+ *
+ * A deny or ask binds any simple command, including those in substitutions.
+ * An allow must cover them all. Excessive nesting matches only deny and ask.
  */
 export function evaluate(toolCall: ToolCall, ruleset: Ruleset): PolicyVerdict {
-  const canonical = canonicalize(toolCall)
+  const name = toolCall.name.toLowerCase()
+  const shell = shellLines(toolCall)
+  const subjects = shell ? shellSubjects(shell)?.map(commandTail) : [extractSubject(toolCall.input)]
+  // Preserve restrictions written against the entire chain.
+  const wholeLines = shell?.map(commandTail)
   let lastAllow: PolicyRule | null = null
   let lastAsk: PolicyRule | null = null
   let lastDeny: PolicyRule | null = null
   for (const rule of ruleset.rules) {
-    if (rule.tool.toLowerCase() !== toolCall.name.toLowerCase()) continue
-    if (!matches(rule.pattern, canonical)) continue
+    const ruleTool = rule.tool.toLowerCase()
+    const fromBash = shell && name === 'pty' && ruleTool === 'bash' && rule.decision !== 'allow'
+    if (ruleTool !== name && !fromBash) continue
+    const hit = permissionMatcher(rule.pattern)
+    if (rule.decision === 'allow') {
+      if (subjects?.every(hit)) lastAllow = rule
+      continue
+    }
+    if (subjects && !subjects.some(hit) && !wholeLines?.some(hit)) continue
     if (rule.decision === 'deny') lastDeny = rule
-    else if (rule.decision === 'ask') lastAsk = rule
-    else lastAllow = rule
+    else lastAsk = rule
   }
   if (lastDeny) return { kind: 'deny', rule: lastDeny }
   if (lastAsk) return { kind: 'ask', rule: lastAsk }
   if (lastAllow) return { kind: 'allow', rule: lastAllow }
   return { kind: 'no-match' }
-}
-
-function canonicalize(toolCall: ToolCall): string {
-  if (toolCall.name === 'bash') {
-    const cmd = bashCommand(toolCall.input)
-    if (!cmd) return ''
-    return commandTail(cmd)
-  }
-  return extractSubject(toolCall.input)
 }
 
 const SUBJECT_KEYS = [
@@ -84,27 +95,4 @@ function extractSubject(input: unknown): string {
     if (typeof v === 'string') return v
   }
   return ''
-}
-
-function bashCommand(input: unknown): string | null {
-  if (input && typeof input === 'object' && 'command' in input) {
-    const cmd = (input as { command: unknown }).command
-    if (typeof cmd === 'string') return cmd
-  }
-  return null
-}
-
-/**
- * Glob match. `*` matches any run of characters (including spaces), `**` is
- * an alias for the same (kept for users who prefer the explicit deep-glob
- * spelling). Anchored on both ends.
- */
-function matches(pattern: string, value: string): boolean {
-  const normalized = pattern.replace(/\*\*/g, '*')
-  const re = new RegExp('^' + normalized.split('*').map(escapeRegex).join('.*') + '$')
-  return re.test(value)
-}
-
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }

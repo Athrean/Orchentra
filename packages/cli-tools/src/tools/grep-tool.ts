@@ -65,7 +65,8 @@ export const grepTool: ToolDefinition = {
         ctx.workspaceRoots ?? ctx.cwd,
       )
 
-      const header = `${result.numFiles} files matched`
+      const matchCount = result.numMatches === undefined ? '' : ` (${result.numMatches} total matches)`
+      const header = `${result.numFiles} files matched${matchCount}`
       const body = result.content ?? result.filenames.join('\n')
       return {
         content: `${header}\n${body}`,

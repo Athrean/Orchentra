@@ -119,15 +119,33 @@ describe('resolveSandboxStatusForRequest', () => {
     expect(status.fallback_reason).toContain('allow-list')
   })
 
+  test.each([
+    ['requested filesystem isolation is unavailable → inactive', { namespace_restrictions: false }, false, false],
+    ['nothing is requested → inactive', { namespace_restrictions: false, filesystem_mode: 'off' }, true, false],
+    ['only the filesystem is confined → active', { namespace_restrictions: false }, true, true],
+  ] as const)('%s', (_, overrides, filesystemSupported, active) => {
+    const status = resolveSandboxStatusForRequest(resolveRequest(defaultSandboxConfig(), overrides), '/workspace', {
+      ...noopProbe,
+      filesystemSupported: () => filesystemSupported,
+    })
+    expect(status.active).toBe(active)
+  })
+
   test('filesystem_active true when enabled + mode != off', () => {
     const req = resolveRequest(defaultSandboxConfig(), {})
-    const status = resolveSandboxStatusForRequest(req, '/workspace', linuxProbe)
+    const status = resolveSandboxStatusForRequest(req, '/workspace', {
+      ...noopProbe,
+      filesystemSupported: () => true,
+    })
     expect(status.filesystem_active).toBe(true)
   })
 
   test('filesystem_active false when mode = off', () => {
     const req = resolveRequest(defaultSandboxConfig(), { filesystem_mode: 'off' })
-    const status = resolveSandboxStatusForRequest(req, '/workspace', linuxProbe)
+    const status = resolveSandboxStatusForRequest(req, '/workspace', {
+      ...noopProbe,
+      filesystemSupported: () => true,
+    })
     expect(status.filesystem_active).toBe(false)
   })
 })

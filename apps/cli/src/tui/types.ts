@@ -88,7 +88,6 @@ export interface PasteChip {
 export interface TurnStatus {
   readonly state: 'idle' | 'running' | 'cancelling'
   readonly startedAt: number | null
-  readonly elapsedMs: number
   readonly tokens: UsageTotals
   /** Whimsical present-continuous verb shown in the footer for this turn. */
   readonly verb: string | null
@@ -235,7 +234,6 @@ export type TuiAction =
   | { type: 'turn/start' }
   | { type: 'turn/cancelling' }
   | { type: 'turn/end' }
-  | { type: 'turn/tick'; elapsedMs: number }
   | { type: 'verb/rotate'; verb: string }
   | { type: 'tokens/set'; usage: UsageTotals }
   | { type: 'mode/cycle' }
@@ -262,5 +260,3 @@ export const PERMISSION_MODE_CYCLE: readonly PermissionMode[] = [
 // Deprecated: import from `theme.ts` instead. Kept as a re-export so the
 // existing call sites compile without churn.
 export { THEME } from './theme'
-import { THEME as _THEME } from './theme'
-export const BRAND_GREEN = _THEME.brand

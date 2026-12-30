@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, statSync, readFileSync } from 'node:fs'
+import { lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import {
   credentialsPath,
   loadCredentials,
@@ -13,12 +13,17 @@ import {
 } from '../src/credential-store'
 
 let home: string
+let previousConfigHome: string | undefined
 
 beforeEach(() => {
+  previousConfigHome = process.env.XDG_CONFIG_HOME
+  delete process.env.XDG_CONFIG_HOME
   home = mkdtempSync(join(tmpdir(), 'orchentra-cred-'))
 })
 
 afterEach(() => {
+  if (previousConfigHome === undefined) delete process.env.XDG_CONFIG_HOME
+  else process.env.XDG_CONFIG_HOME = previousConfigHome
   rmSync(home, { recursive: true, force: true })
 })
 
@@ -38,6 +43,17 @@ describe('save + load roundtrip', () => {
   test('saveCredential persists and getCredential returns it', () => {
     saveCredential('anthropic', { apiKey: 'sk-test' }, home)
     expect(getCredential('anthropic', home)).toEqual({ apiKey: 'sk-test' })
+  })
+
+  test('saving through a symlinked credentials file updates its target', () => {
+    const real = join(home, 'real.json')
+    writeFileSync(real, '{}')
+    const link = credentialsPath(home)
+    mkdirSync(dirname(link), { recursive: true })
+    symlinkSync(real, link)
+    saveCredential('openai', { accessToken: 'rotated' }, home)
+    expect(lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(JSON.parse(readFileSync(real, 'utf8')).providers.openai).toEqual({ accessToken: 'rotated' })
   })
 
   test('saveCredential preserves other providers', () => {

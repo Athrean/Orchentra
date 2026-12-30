@@ -1,3 +1,6 @@
+import { commandTail } from './classifier'
+import { shellCommands } from './shell-substitution'
+
 /**
  * Destructive command patterns enforced before any other permission check.
  * Mirrors the substring-and-first-token rules in
@@ -28,14 +31,18 @@ export interface DestructiveMatch {
 }
 
 export function detectDestructive(command: string): DestructiveMatch | null {
+  const commands = shellCommands(command)
+  if (!commands) return { name: 'unscannable nesting', reason: 'substitutions nested too deeply to check' }
+  // Keep whole-input patterns such as the fork bomb alongside simple commands.
+  const subjects = [command, ...commands.map(commandTail)]
   for (const [pattern, reason] of DESTRUCTIVE_PATTERNS) {
-    if (command.includes(pattern)) return { name: pattern, reason }
+    if (subjects.some((subject) => subject.includes(pattern))) return { name: pattern, reason }
   }
-  const first = command.trim().split(/\s+/)[0]?.split('/').pop() ?? ''
+  const firsts = subjects.map((c) => c.split(' ', 1)[0])
   for (const cmd of ALWAYS_DESTRUCTIVE_COMMANDS) {
-    if (first === cmd) return { name: cmd, reason: `'${cmd}' is inherently destructive` }
+    if (firsts.includes(cmd)) return { name: cmd, reason: `'${cmd}' is inherently destructive` }
   }
-  if (command.includes('rm ') && /\s-[a-zA-Z]*r/.test(command) && /\s-[a-zA-Z]*f/.test(command)) {
+  if (subjects.some((c) => c.includes('rm ') && /\s-[a-zA-Z]*r/.test(c) && /\s-[a-zA-Z]*f/.test(c))) {
     return { name: 'rm -rf', reason: 'recursive forced deletion' }
   }
   return null

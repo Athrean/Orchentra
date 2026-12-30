@@ -9,8 +9,9 @@ import { performance } from 'node:perf_hooks'
 import type { ContextDescriptor, ContextReadResult, RunContextStore } from './context-store'
 import { decodedByteLength } from './image'
 import type { ProviderToolSchema } from './provider'
-import type { ToolArtifact, ToolEvidence, ToolResultPayload } from './events'
-import type { ModelFunctionHost, ModelJobResult } from './model-functions'
+import type { ToolArtifact, ToolEffectStep, ToolEvidence, ToolResultPayload } from './events'
+import type { ModelFunctionHost, ModelJobResult, ModelJobSnapshot } from './model-functions'
+import { artifactsMutateWorkspace } from './run-state'
 import {
   ProgramOperationScheduler,
   type ProgramSchedulePolicy,
@@ -34,11 +35,22 @@ export interface ProgramEnvironmentLimits {
   readonly maxConcurrentOperations: number
 }
 
+// QuickJS's own stack guard must trip before the host WebAssembly engine's
+// native stack limit. A larger limit (e.g. 512KB) lets Bun/JSC throw a host
+// RangeError through the WASM frame instead of a catchable QuickJS exception,
+// skipping QuickJS's unwind cleanup and leaving objects on rt->gc_obj_list, so
+// runtime.dispose() aborts. Even 256KB crashes on deeply nested JSON.stringify
+// recursion (25/25 runs on Bun, 10/10 on Node); 64KB is the highest cap
+// verified clean on both Bun and Node. Compatibility bound: this supports
+// roughly 300 plain recursive calls and a few thousand nested JSON levels;
+// deeper recursion fails with a catchable stack overflow instead of aborting.
+const MAX_SAFE_WASM_STACK_BYTES = 64 * 1024
+
 export const DEFAULT_PROGRAM_ENVIRONMENT_LIMITS: ProgramEnvironmentLimits = {
   maxCodeChars: 32_000,
   maxResultChars: 64_000,
   maxMemoryBytes: 32 * 1024 * 1024,
-  maxStackBytes: 512 * 1024,
+  maxStackBytes: MAX_SAFE_WASM_STACK_BYTES,
   maxWallTimeMs: 120_000,
   maxOperationsPerExecution: 64,
   maxOperationsPerRun: 256,
@@ -60,10 +72,16 @@ export interface ProgramOperationRecord {
   readonly error?: string
 }
 
+export type ProgramEffectStep = ToolEffectStep
+
 export interface ProgramEffects {
   readonly images: readonly import('./image').ImageContent[]
   readonly evidence: readonly ToolEvidence[]
   readonly artifacts: readonly ToolArtifact[]
+  /** True when any program tool call changed workspace files. */
+  readonly mutatesWorkspace?: boolean
+  /** Ordered per-call effects so hosts can replay edits/verification in sequence. */
+  readonly steps?: readonly ProgramEffectStep[]
 }
 
 export interface ProgramExecutionResult {
@@ -89,9 +107,13 @@ export interface ProgramEnvironmentOptions {
 }
 
 export class ProgramEnvironmentError extends Error {
-  constructor(message: string) {
+  /** Partial effects captured before the program failed, when available. */
+  readonly effects?: ProgramEffects
+
+  constructor(message: string, effects?: ProgramEffects) {
     super(message)
     this.name = 'ProgramEnvironmentError'
+    this.effects = effects
   }
 }
 
@@ -109,17 +131,26 @@ export class RlmProgramEnvironment {
   private totalOperations = 0
   private executionOperations = 0
   private operationRecords: ProgramOperationRecord[] = []
-  private images: import('./image').ImageContent[] = []
-  private evidence: ToolEvidence[] = []
-  private artifacts: ToolArtifact[] = []
+  /** Effects not yet handed to the host, in the order they were observed. */
+  private steps: ProgramEffectStep[] = []
+  /** Counts observed workspace edits, so evidence gathered across one can be rejected. */
+  private mutationEpoch = 0
+  /** One watcher per child attempt; it records the child's effects when the child settles. */
+  private readonly childWatchers = new Map<string, Promise<void>>()
+  private readonly recordedChildren = new Set<string>()
   private activeDeadline = Number.POSITIVE_INFINITY
   private readonly scheduler: ProgramOperationScheduler
   private readonly pendingBridgeTasks = new Set<Promise<void>>()
   private pendingBridgeOperations = 0
 
   constructor(private readonly options: ProgramEnvironmentOptions) {
-    this.limits = { ...DEFAULT_PROGRAM_ENVIRONMENT_LIMITS, ...options.limits }
-    validateLimits(this.limits)
+    const requested = { ...DEFAULT_PROGRAM_ENVIRONMENT_LIMITS, ...options.limits }
+    validateLimits(requested)
+    this.limits = {
+      ...requested,
+      // Clamp instead of allowing a stack limit that aborts the whole process.
+      maxStackBytes: Math.min(requested.maxStackBytes, MAX_SAFE_WASM_STACK_BYTES),
+    }
     this.scheduler = new ProgramOperationScheduler({ maxConcurrent: this.limits.maxConcurrentOperations })
   }
 
@@ -145,9 +176,6 @@ export class RlmProgramEnvironment {
     this.running = true
     this.executionOperations = 0
     this.operationRecords = []
-    this.images = []
-    this.evidence = []
-    this.artifacts = []
     const started = performance.now()
     this.activeDeadline = started + this.limits.maxWallTimeMs
 
@@ -165,11 +193,7 @@ export class RlmProgramEnvironment {
         return {
           value,
           operations: [...this.operationRecords],
-          effects: {
-            images: [...this.images],
-            evidence: [...this.evidence],
-            artifacts: [...this.artifacts],
-          },
+          effects: this.drainEffects(),
           scheduler: this.scheduler.snapshot(),
           durationMs: Math.max(0, performance.now() - started),
         }
@@ -178,26 +202,79 @@ export class RlmProgramEnvironment {
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
+      const effects = this.drainEffects()
       if (message.includes('interrupted')) {
         throw new ProgramEnvironmentError(
           this.options.signal?.aborted ? 'RLM program execution aborted.' : 'RLM program wall-time limit exceeded.',
+          effects,
         )
       }
-      throw error instanceof ProgramEnvironmentError ? error : new ProgramEnvironmentError(message)
+      if (error instanceof ProgramEnvironmentError) {
+        throw new ProgramEnvironmentError(error.message, error.effects ?? effects)
+      }
+      throw new ProgramEnvironmentError(message, effects)
     } finally {
       this.activeDeadline = Number.POSITIVE_INFINITY
       this.running = false
     }
   }
 
+  /**
+   * Hand over every effect recorded since the last drain. `execute()` drains
+   * into its own result; hosts call this for async children that settled after
+   * the program that started them had already ended.
+   */
+  drainEffects(): ProgramEffects {
+    const steps = this.steps
+    this.steps = []
+    return {
+      images: steps.flatMap((step) => step.images ?? []),
+      evidence: steps.flatMap((step) => step.evidence ?? []),
+      artifacts: steps.flatMap((step) => step.artifacts ?? []),
+      ...(steps.some(stepMutatesWorkspace) ? { mutatesWorkspace: true } : {}),
+      ...(steps.length > 0 ? { steps } : {}),
+    }
+  }
+
+  /**
+   * Resolve once all work started so far has finished and been recorded:
+   * operations outliving a program that timed out, then async children.
+   */
+  async settle(): Promise<void> {
+    await Promise.allSettled(Array.from(this.pendingBridgeTasks))
+    await Promise.all(Array.from(this.childWatchers.values()))
+  }
+
+  /** Report a workspace edit made outside this environment, e.g. by a direct tool call. */
+  noteWorkspaceMutation(): void {
+    this.mutationEpoch++
+    this.steps = this.steps.map(withoutEvidence)
+  }
+
+  /**
+   * Record one operation's ordered effects. `startedEpoch` is the mutation
+   * epoch when the operation began: if the workspace changed since, its
+   * evidence may describe the old workspace and is dropped.
+   */
+  private recordEffectSteps(steps: readonly ProgramEffectStep[], startedEpoch: number): void {
+    const overlappedEdit = startedEpoch !== this.mutationEpoch
+    for (const step of steps) {
+      this.steps.push(overlappedEdit ? withoutEvidence(step) : step)
+      if (stepMutatesWorkspace(step)) this.mutationEpoch++
+    }
+  }
+
   async close(): Promise<void> {
     if (this.closed) return
     this.closed = true
-    await this.initializing?.catch(() => {})
-    await this.scheduler.close()
-    await Promise.allSettled(Array.from(this.pendingBridgeTasks))
-    this.executePendingJobs()
-    this.disposeRuntime()
+    try {
+      await this.initializing?.catch(() => {})
+      await this.scheduler.close()
+      await Promise.allSettled(Array.from(this.pendingBridgeTasks))
+      this.executePendingJobs()
+    } finally {
+      this.disposeRuntime()
+    }
   }
 
   private disposeRuntime(): void {
@@ -222,7 +299,9 @@ export class RlmProgramEnvironment {
   private async createRuntime(): Promise<void> {
     try {
       const module = await newQuickJSWASMModule()
+      if (this.options.signal?.aborted) throw new ProgramEnvironmentError('RLM program execution aborted.')
       const runtime = module.newRuntime()
+      this.runtime = runtime
       runtime.setMemoryLimit(this.limits.maxMemoryBytes)
       runtime.setMaxStackSize(this.limits.maxStackBytes)
       runtime.setInterruptHandler(
@@ -231,12 +310,15 @@ export class RlmProgramEnvironment {
       const context = runtime.newContext({
         intrinsics: { ...DefaultIntrinsics, Date: false },
       })
-      this.runtime = runtime
       this.context = context
 
       const bridge = context.newFunction(
         '__orchentra_call',
         (operationHandle: QuickJSHandle, payloadHandle: QuickJSHandle) => {
+          // Reject new work before allocating a deferred promise once shutdown
+          // has started; otherwise jobs drained during close() can create a
+          // settlement lifetime that no longer awaits cleanup.
+          if (this.closed) throw new ProgramEnvironmentError('RLM program environment is closed.')
           // QuickJS argument handles are borrowed for this callback only; copy
           // them to host strings before queueing asynchronous work.
           const operation = readString(context, operationHandle, 'operation')
@@ -245,26 +327,64 @@ export class RlmProgramEnvironment {
           const policy = this.schedulingFor(operation, args)
           const submittedAt = performance.now()
           const deferred = context.newPromise()
+          const settle = (kind: 'resolve' | 'reject', value: unknown): void => {
+            if (!context.alive) return
+            let settlementHandle: QuickJSHandle | undefined
+            try {
+              settlementHandle =
+                kind === 'resolve'
+                  ? context.newString(JSON.stringify({ ok: true, value }))
+                  : context.newError(value as Error)
+              if (kind === 'resolve') deferred.resolve(settlementHandle)
+              else deferred.reject(settlementHandle)
+            } catch (error) {
+              // Never strand the deferred promise's settlement or resolver
+              // handles if serialization or QuickJS settlement throws.
+              // handle.consume() skips dispose() when its callback throws, so
+              // release every temporary handle in explicit finally blocks.
+              let fallbackHandle: QuickJSHandle | undefined
+              try {
+                if (context.alive) {
+                  fallbackHandle = context.newError(error as Error)
+                  deferred.reject(fallbackHandle)
+                }
+              } catch {
+                // deferred.dispose() below still releases resolve/reject handles.
+              } finally {
+                fallbackHandle?.dispose()
+              }
+            } finally {
+              settlementHandle?.dispose()
+              deferred.dispose()
+            }
+          }
           this.pendingBridgeOperations++
-          const scheduled = this.scheduler.schedule(policy, () => this.dispatch(operation, args, policy, submittedAt))
-          const settled = scheduled
-            .then(
-              (value) => {
-                if (context.alive) context.newString(JSON.stringify({ ok: true, value })).consume(deferred.resolve)
-              },
-              (error: unknown) => {
-                if (context.alive) context.newError(error as Error).consume(deferred.reject)
-              },
-            )
-            .finally(() => {
-              this.pendingBridgeOperations--
-              this.pendingBridgeTasks.delete(settled)
-            })
+          let settled: Promise<void>
+          try {
+            const scheduled = this.scheduler.schedule(policy, () => this.dispatch(operation, args, policy, submittedAt))
+            settled = scheduled
+              .then(
+                (value) => settle('resolve', value),
+                (error: unknown) => settle('reject', error),
+              )
+              .finally(() => {
+                this.pendingBridgeOperations--
+                this.pendingBridgeTasks.delete(settled)
+              })
+          } catch (error) {
+            this.pendingBridgeOperations--
+            deferred.dispose()
+            throw error
+          }
           this.pendingBridgeTasks.add(settled)
           return deferred.handle
         },
       )
-      bridge.consume((fn) => context.setProp(context.global, '__orchentra_call', fn))
+      try {
+        context.setProp(context.global, '__orchentra_call', bridge)
+      } finally {
+        bridge.dispose()
+      }
 
       const bootstrap = context.evalCode(BOOTSTRAP_SOURCE, 'rlm-bootstrap.js', {
         type: 'global',
@@ -274,6 +394,7 @@ export class RlmProgramEnvironment {
     } catch (error) {
       this.closed = true
       this.disposeRuntime()
+      if (this.options.signal?.aborted) throw new ProgramEnvironmentError('RLM program execution aborted.')
       throw new ProgramEnvironmentError(
         `Unable to initialize the RLM Wasm environment: ${error instanceof Error ? error.message : String(error)}`,
       )
@@ -418,10 +539,12 @@ export class RlmProgramEnvironment {
       case 'tools.call': {
         const name = requiredString(args[0], 'name')
         if (name === 'rlm_execute') throw new ProgramEnvironmentError('Recursive rlm_execute calls are not allowed.')
+        const startedEpoch = this.mutationEpoch
         const result = await this.options.callTool(name, args[1] ?? {})
-        this.images.push(...(result.images ?? []))
-        this.evidence.push(...(result.evidence ?? []))
-        this.artifacts.push(...(result.artifacts ?? []))
+        this.recordEffectSteps(
+          [{ tool: name, ...(result.isError ? { isError: true } : {}), ...effectFields(result) }],
+          startedEpoch,
+        )
         let descriptor: ContextDescriptor | undefined
         const rich =
           result.data !== undefined ||
@@ -439,23 +562,37 @@ export class RlmProgramEnvironment {
         return sanitizeToolResult(result, descriptor)
       }
       case 'lm.query':
-        return this.captureModelResult(await this.requireModelFunctions().query('leaf', args[0], args[1]))
+        return this.queryModel('leaf', args)
       case 'lm.start':
-        return this.requireModelFunctions().start('leaf', args[0], args[1])
+        return this.startChild((host) => host.start('leaf', args[0], args[1]))
       case 'rlm.query':
-        return this.captureModelResult(await this.requireModelFunctions().query('recursive', args[0], args[1]))
+        return this.queryModel('recursive', args)
       case 'rlm.start':
-        return this.requireModelFunctions().start('recursive', args[0], args[1])
-      case 'jobs.status':
-        return this.requireModelFunctions().status(args[0])
-      case 'jobs.wait':
-        return this.captureModelResult(await this.requireModelFunctions().wait(args[0]))
+        return this.startChild((host) => host.start('recursive', args[0], args[1]))
+      case 'jobs.status': {
+        const status = this.requireModelFunctions().status(args[0])
+        // A finished child's effects must be on record before the program can
+        // act on the news that it finished.
+        const jobs = Array.isArray(status) ? (status as readonly ModelJobSnapshot[]) : [status as ModelJobSnapshot]
+        for (const job of jobs) {
+          if (job.status === 'running') continue
+          this.watchChild(job)
+          await this.childWatchers.get(childKey(job))
+        }
+        return status
+      }
+      case 'jobs.wait': {
+        const startedEpoch = this.mutationEpoch
+        const result = await this.requireModelFunctions().wait(args[0])
+        this.recordChild(result, startedEpoch)
+        return sanitizeModelResult(result)
+      }
       case 'jobs.cancel':
         return this.requireModelFunctions().cancel(args[0])
       case 'jobs.send':
         return this.requireModelFunctions().send(args[0], args[1])
       case 'jobs.resume':
-        return this.requireModelFunctions().resume(args[0], args[1])
+        return this.startChild((host) => host.resume(args[0], args[1]))
     }
   }
 
@@ -466,11 +603,46 @@ export class RlmProgramEnvironment {
     return this.options.modelFunctions
   }
 
-  private captureModelResult(result: ModelJobResult): unknown {
-    this.images.push(...(result.images ?? []))
-    this.evidence.push(...(result.evidence ?? []))
-    this.artifacts.push(...(result.artifacts ?? []))
+  private async queryModel(kind: 'leaf' | 'recursive', args: readonly unknown[]): Promise<unknown> {
+    const startedEpoch = this.mutationEpoch
+    const result = await this.requireModelFunctions().query(kind, args[0], args[1])
+    this.recordChild(result, startedEpoch)
     return sanitizeModelResult(result)
+  }
+
+  private async startChild(start: (host: ModelFunctionHost) => Promise<ModelJobSnapshot>): Promise<ModelJobSnapshot> {
+    const startedEpoch = this.mutationEpoch
+    return this.watchChild(await start(this.requireModelFunctions()), startedEpoch)
+  }
+
+  /** Record a started child when it settles, whether or not the program ever waits on it. */
+  private watchChild(job: ModelJobSnapshot, startedEpoch = this.mutationEpoch): ModelJobSnapshot {
+    const key = childKey(job)
+    if (!this.childWatchers.has(key)) {
+      const watcher = this.requireModelFunctions()
+        .wait(job.jobId)
+        .then(
+          (result) => this.recordChild(result, startedEpoch),
+          // The host refused the wait, so there is no result to record. An
+          // explicit jobs.wait still surfaces the same error to the program.
+          () => {},
+        )
+      this.childWatchers.set(key, watcher)
+    }
+    return job
+  }
+
+  /** Host results are cached per attempt, so each attempt is recorded at most once. */
+  private recordChild(result: ModelJobResult, startedEpoch: number): void {
+    const key = childKey(result)
+    if (this.recordedChildren.has(key)) return
+    this.recordedChildren.add(key)
+    const steps: ProgramEffectStep[] = result.effects?.length ? [...result.effects] : [effectFields(result)]
+    if (result.mutatesWorkspace === true && !steps.some(stepMutatesWorkspace)) steps.push({ mutatesWorkspace: true })
+    this.recordEffectSteps(
+      steps.filter((step) => Object.keys(step).length > 0),
+      startedEpoch,
+    )
   }
 
   private requireContext(): QuickJSContext {
@@ -541,11 +713,10 @@ export class RlmProgramEnvironment {
     const context = this.context
     if (!runtime || !context || !runtime.alive || !context.alive) return
     const jobs = runtime.executePendingJobs()
-    try {
-      context.unwrapResult(jobs)
-    } finally {
-      jobs.dispose()
-    }
+    // unwrapResult consumes the failure handle before throwing, so never
+    // dispose it again on the error path.
+    if (jobs.error) context.unwrapResult(jobs)
+    else jobs.dispose()
   }
 
   private now(): Date {
@@ -595,6 +766,27 @@ function buildBootstrapSource(contracts: readonly ProgramCapabilityContract[]): 
   `
 }
 
+function childKey(job: ModelJobSnapshot): string {
+  return `${job.jobId}:${job.attempt}`
+}
+
+function effectFields(source: ToolResultPayload | ModelJobResult): ProgramEffectStep {
+  return {
+    ...(source.images?.length ? { images: [...source.images] } : {}),
+    ...(source.evidence?.length ? { evidence: [...source.evidence] } : {}),
+    ...(source.artifacts?.length ? { artifacts: [...source.artifacts] } : {}),
+    ...(source.mutatesWorkspace === true ? { mutatesWorkspace: true } : {}),
+  }
+}
+
+function stepMutatesWorkspace(step: ProgramEffectStep): boolean {
+  return step.mutatesWorkspace === true || artifactsMutateWorkspace(step.artifacts)
+}
+
+function withoutEvidence({ evidence: _evidence, ...step }: ProgramEffectStep): ProgramEffectStep {
+  return step
+}
+
 function sanitizeRead(result: ContextReadResult): unknown {
   return {
     ...result,
@@ -637,6 +829,7 @@ function sanitizeModelResult(result: ModelJobResult): unknown {
       : result.text,
     truncated,
     isError: result.isError,
+    ...(result.mutatesWorkspace === true ? { mutatesWorkspace: true } : {}),
     images: result.images?.map((image) => ({ mediaType: image.mediaType, bytes: decodedByteLength(image.data) })),
     artifacts: result.artifacts,
     evidence: result.evidence,

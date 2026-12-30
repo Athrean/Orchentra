@@ -1,18 +1,39 @@
-import { getCredential, type ProviderKey } from '@orchentra/cli-api'
+import {
+  getCredential,
+  getCredentialAsync,
+  type KeychainShim,
+  type ProviderKey,
+  type StoredCredential,
+} from '@orchentra/cli-api'
 
 const ENV_VAR_MAP: Record<string, readonly string[]> = {
   anthropic: ['ANTHROPIC_API_KEY', 'ANTHROPIC_AUTH_TOKEN'],
   gemini: ['GEMINI_API_KEY', 'GOOGLE_API_KEY', 'GEMINI_OAUTH_TOKEN'],
   openai: ['OPENAI_API_KEY'],
+  openrouter: ['OPENROUTER_API_KEY'],
   xai: ['XAI_API_KEY'],
   dashscope: ['DASHSCOPE_API_KEY'],
+  zen: ['ZEN_API_KEY'],
   github: ['ORCHENTRA_GITHUB_TOKEN', 'GITHUB_TOKEN', 'GH_TOKEN'],
 }
 
 export function authStateHint(provider: ProviderKey): string {
   const envVar = envOverride(provider)
   if (envVar) return `env:${envVar}`
-  return describeStored(provider) ?? 'not signed in'
+  return describeStored(getCredential(provider))
+}
+
+/**
+ * Like {@link authStateHint}, but also asks the OS keychain, which the
+ * synchronous read reaches only on macOS with the default config folder.
+ */
+export async function authState(provider: ProviderKey, keychain: KeychainShim | null): Promise<string> {
+  const envVar = envOverride(provider)
+  if (envVar) return `env:${envVar}`
+  // Showing status must not move a credential from the file into the keychain.
+  return describeStored(
+    getCredential(provider) ?? (await getCredentialAsync(provider, undefined, keychain, { migrate: false })),
+  )
 }
 
 function envOverride(provider: string): string | null {
@@ -23,9 +44,8 @@ function envOverride(provider: string): string | null {
   return null
 }
 
-function describeStored(provider: ProviderKey): string | null {
-  const c = getCredential(provider)
-  if (!c) return null
+function describeStored(c: StoredCredential | null): string {
+  if (!c) return 'not signed in'
   const bits: string[] = []
   if (c.accessToken) bits.push('oauth')
   if (c.apiKey) bits.push('api-key')

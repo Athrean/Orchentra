@@ -1,3 +1,4 @@
+/// <reference lib="es2022.intl" />
 // Layout helpers for rendering GFM tables in the TUI. Kept pure (no Ink) so
 // the width/wrap math is unit-testable; MarkdownView composes the border glyphs
 // and inline styling on top of what these return.
@@ -6,6 +7,7 @@ import { tokenizeInline } from './inline'
 
 export type CellAlign = 'left' | 'center' | 'right'
 
+const graphemes = new Intl.Segmenter()
 const MIN_COL_WIDTH = 3
 const MAX_NATURAL_COL_WIDTH = 60
 // Per-column structural overhead of `│ … ` — one leading bar plus a padding
@@ -18,29 +20,17 @@ const CELL_OVERHEAD = 3
  * their backticks (+2); a link shows `text` plus ` (href)` when they differ.
  */
 export function inlineWidth(text: string): number {
-  let w = 0
-  for (const tok of tokenizeInline(text)) {
-    switch (tok.kind) {
-      case 'text':
-      case 'bold':
-      case 'italic':
-        w += glyphWidth(tok.value)
-        break
-      case 'code':
-        w += glyphWidth(tok.value) + 2
-        break
-      case 'link':
-        w += glyphWidth(tok.text) + (tok.text === tok.href ? 0 : glyphWidth(tok.href) + 3)
-        break
-    }
-  }
-  return w
+  return Bun.stringWidth(displayCell(text))
 }
 
-// Code-point count. Good enough for the ASCII-heavy content tables carry;
-// avoids pulling in a full grapheme/east-asian-width dependency.
-function glyphWidth(s: string): number {
-  return Array.from(s).length
+function displayCell(text: string): string {
+  return tokenizeInline(text)
+    .map((tok) => {
+      if (tok.kind === 'link') return tok.text === tok.href ? tok.text : `${tok.text} (${tok.href})`
+      if (tok.kind === 'code') return '`' + tok.value + '`'
+      return tok.value
+    })
+    .join('')
 }
 
 /**
@@ -80,12 +70,12 @@ export function computeColumnWidths(
 }
 
 /**
- * Word-wrap a cell's raw markdown to segments each no wider than `width`
+ * Word-wrap a cell's rendered text to segments each no wider than `width`
  * rendered columns. Words are kept whole where possible; a single word longer
- * than the column is hard-split by code point. Never returns an empty array.
+ * than the column is hard-split by grapheme. Never returns an empty array.
  */
 export function wrapCell(text: string, width: number): string[] {
-  const words = text
+  const words = displayCell(text)
     .trim()
     .split(/\s+/)
     .filter((w) => w.length > 0)
@@ -94,7 +84,7 @@ export function wrapCell(text: string, width: number): string[] {
   let cur = ''
   for (const word of words) {
     const candidate = cur.length === 0 ? word : `${cur} ${word}`
-    if (inlineWidth(candidate) <= width) {
+    if (Bun.stringWidth(candidate) <= width) {
       cur = candidate
       continue
     }
@@ -102,14 +92,14 @@ export function wrapCell(text: string, width: number): string[] {
       lines.push(cur)
       cur = ''
     }
-    if (inlineWidth(word) <= width) {
+    if (Bun.stringWidth(word) <= width) {
       cur = word
       continue
     }
-    // Overlong single word: hard-break by code point.
+
     let chunk = ''
-    for (const ch of Array.from(word)) {
-      if (inlineWidth(chunk + ch) > width && chunk.length > 0) {
+    for (const { segment: ch } of Array.from(graphemes.segment(word))) {
+      if (Bun.stringWidth(chunk + ch) > width && chunk.length > 0) {
         lines.push(chunk)
         chunk = ''
       }

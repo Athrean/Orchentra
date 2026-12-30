@@ -2,6 +2,7 @@ import { spawn as spawnChild } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { connect } from 'node:net'
 import { Readable } from 'node:stream'
+import { commandShell } from './run-process'
 
 /**
  * ProcessSupervisor — run-scoped lifecycle for background processes (dev
@@ -32,7 +33,7 @@ export interface ReadinessSpec {
 }
 
 export interface ProcessSpec {
-  /** Shell command line; run under `sh -c`. */
+  /** Shell command line; run with `-c` under `commandShell`. */
   readonly command: string
   readonly cwd: string
   /** Extra env layered onto the sanitized base env. */
@@ -134,6 +135,23 @@ export function sanitizeChildEnv(
   return out
 }
 
+/** Signal a `detached` child and everything it spawned; falls back to the child alone. */
+export function signalProcessGroup(
+  child: { readonly pid?: number; kill(signal: NodeJS.Signals): unknown },
+  signal: NodeJS.Signals,
+): void {
+  if (child.pid === undefined) return
+  try {
+    process.kill(-child.pid, signal)
+  } catch {
+    try {
+      child.kill(signal)
+    } catch {
+      // already gone
+    }
+  }
+}
+
 function defaultSpawn(req: SpawnRequest): SupervisedHandle {
   // `detached: true` puts the child in its own process group so we can signal
   // the whole tree. `sh -c "<cmd>"` forks the real server as a grandchild on
@@ -149,24 +167,11 @@ function defaultSpawn(req: SpawnRequest): SupervisedHandle {
     child.once('exit', (code, signal) => resolve(code ?? (signal ? 143 : 0)))
     child.once('error', () => resolve(1))
   })
-  const signalGroup = (signal: NodeJS.Signals): void => {
-    const pid = child.pid
-    if (pid === undefined) return
-    try {
-      process.kill(-pid, signal)
-    } catch {
-      try {
-        child.kill(signal)
-      } catch {
-        // already gone
-      }
-    }
-  }
   return {
     pid: child.pid,
     exited,
-    kill: () => signalGroup('SIGTERM'),
-    forceKill: () => signalGroup('SIGKILL'),
+    kill: () => signalProcessGroup(child, 'SIGTERM'),
+    forceKill: () => signalProcessGroup(child, 'SIGKILL'),
     stdout: child.stdout ? (Readable.toWeb(child.stdout) as unknown as ReadableStream<Uint8Array>) : null,
     stderr: child.stderr ? (Readable.toWeb(child.stderr) as unknown as ReadableStream<Uint8Array>) : null,
   }
@@ -242,7 +247,7 @@ export class ProcessSupervisor {
     }
 
     const env = sanitizeChildEnv(this.baseEnv, spec.env)
-    const handle = this.spawn({ program: 'sh', args: ['-c', spec.command], cwd: spec.cwd, env })
+    const handle = this.spawn({ program: commandShell(env), args: ['-c', spec.command], cwd: spec.cwd, env })
     proc.pid = handle.pid
 
     const entry: Entry = { proc, handle }
@@ -291,11 +296,15 @@ export class ProcessSupervisor {
     return Array.from(this.entries.values(), (e) => e.proc)
   }
 
-  /** Terminate one process (group) and await its exit. Idempotent. */
-  async stop(id: string): Promise<void> {
+  /**
+   * Terminate one process (group) and await its exit. Idempotent. `force` skips
+   * the graceful signal, which a child can outlive by ignoring it.
+   */
+  async stop(id: string, { force = false } = {}): Promise<void> {
     const entry = this.entries.get(id)
     if (!entry) return
     try {
+      if (force) entry.handle.forceKill?.()
       entry.handle.kill()
     } catch {
       // already gone

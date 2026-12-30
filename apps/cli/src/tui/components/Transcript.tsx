@@ -2,7 +2,9 @@ import React from 'react'
 import { Box, Static } from 'ink'
 import type { TranscriptRow } from '../types'
 import { WelcomeBanner, type BannerOptions } from '../../render/banner'
-import { useNow } from '../use-now'
+import { useColumns } from '../columns'
+import { PANEL_WIDTH } from './Factory'
+import { THEME } from '../theme'
 import { TranscriptRowView } from '../transcript/TranscriptRowView'
 
 export { splitPreviewLines, summarizeToolArgs, TranscriptRowView } from '../transcript/TranscriptRowView'
@@ -10,6 +12,8 @@ export { splitPreviewLines, summarizeToolArgs, TranscriptRowView } from '../tran
 export const TOOL_ROW_DIM_AFTER_MS = 5_000
 
 export interface TranscriptProps {
+  readonly left?: React.ReactNode
+  readonly right?: React.ReactNode
   readonly rows: readonly TranscriptRow[]
   readonly generation: React.Key
   /** The currently-streaming row, if any. Pulled out of `rows` because Static
@@ -24,58 +28,98 @@ export interface TranscriptProps {
   readonly banner?: BannerOptions
 }
 
-type StaticItem =
-  { readonly kind: 'banner'; readonly props: BannerOptions } | { readonly kind: 'row'; readonly row: TranscriptRow }
-
-/**
- * Append-only transcript. Completed rows go through `<Static>` (Ink prints
- * them once and then the terminal owns the scrollback). The currently
- * streaming row, if any, renders as a normal child below so it can update.
- */
+// Only commit a contiguous immutable prefix. Committing a later result before
+// its call dims would shift Ink's Static cursor and duplicate the result.
 export function Transcript(props: TranscriptProps): React.ReactElement {
-  // useNow drives time-based visual transitions (e.g. tool-row dimming
-  // 5s after completion). Static rows are committed once, so we keep
-  // recently-completed tool_call rows in the live region until they age
-  // past the dim threshold; after that they commit to Static with the
-  // dim flag baked in and stop re-rendering.
-  const now = useNow()
-  const items: StaticItem[] = []
-  if (props.banner) items.push({ kind: 'banner', props: props.banner })
-  const live: TranscriptRow[] = []
-  for (const row of props.rows) {
-    if (row.id === props.streamingRowId) {
-      live.push(row)
-    } else if (row.kind === 'tool_call' && row.streaming) {
-      live.push(row)
-    } else if (row.kind === 'tool_call' && !isOldTool(row, now)) {
-      // Recently finalized — keep in live so its color can flip to dim
-      // when it ages past the threshold on the next clock tick.
-      live.push(row)
-    } else {
-      items.push({ kind: 'row', row })
+  const { rows, left, right, banner, generation } = props
+  const cols = useColumns()
+  const stacked = cols < 110
+  const inset = !stacked && left ? PANEL_WIDTH : 0
+  const width = cols - inset - (!stacked && right ? PANEL_WIDTH : 0)
+  const now = Date.now()
+  const [, repaint] = React.useReducer((n) => n + 1, 0)
+  let expires = Infinity
+  let end = rows.length
+  let collapsible = false
+  let response = false
+  const cursor = React.useRef({ generation, end: 0 })
+  const start = generation === cursor.current.generation ? cursor.current.end : 0
+  for (let i = rows.length - 1; i >= start; i--) {
+    const row = rows[i]
+    if (!response && row.kind === 'assistant') {
+      end = i
+      response = true
+    }
+    if (row.kind === 'user' || row.kind === 'tool_call') response = true
+    if (row.id === props.streamingRowId || (row.kind === 'reasoning' && row.endedAt === null)) end = i
+    if (row.kind === 'tool_call') {
+      if (row.streaming) end = i
+      else if (row.completedAt && !isOldTool(row, now)) {
+        end = i
+        expires = Math.min(expires, row.completedAt + TOOL_ROW_DIM_AFTER_MS + 1)
+      }
+    }
+    if (!collapsible && (row.kind === 'tool_result' || row.kind === 'reasoning')) {
+      end = i
+      collapsible = true
     }
   }
+  React.useLayoutEffect(() => {
+    cursor.current = { generation, end }
+  }, [generation, end])
+  React.useEffect(() => {
+    if (!Number.isFinite(expires)) return
+    const timer = setTimeout(repaint, Math.max(1, expires - Date.now()))
+    return () => clearTimeout(timer)
+  }, [expires])
+  const committed = React.useMemo(() => {
+    const items: (TranscriptRow | null)[] = rows.slice(0, end)
+    if (banner) items.unshift(null)
+    return items
+  }, [end, banner, generation])
   return (
     <>
-      <Static key={props.generation} items={items}>
-        {(item) =>
-          item.kind === 'banner' ? (
-            <Box key={`__banner__:${props.generation}`} flexDirection="column">
-              <WelcomeBanner {...item.props} />
+      <Static key={generation} items={committed}>
+        {(row) =>
+          row === null && banner ? (
+            <Box key="banner" flexDirection="column">
+              <WelcomeBanner {...banner} />
               <Box height={1} />
             </Box>
           ) : (
-            <Box key={`${props.generation}:${item.row.id}`} flexDirection="column" marginBottom={1}>
-              <TranscriptRowView row={item.row} dim={isOldTool(item.row, now)} />
-            </Box>
+            row && (
+              <Box key={row.id} marginLeft={inset} flexDirection="column" marginBottom={1}>
+                <TranscriptRowView row={row} width={width} dim={isOldTool(row, now)} />
+              </Box>
+            )
           )
         }
       </Static>
-      {live.map((row) => (
-        <Box key={row.id} flexDirection="column" marginBottom={1}>
-          <TranscriptRowView row={row} streaming dim={isOldTool(row, now)} />
+      <Box flexDirection={stacked ? 'column' : 'row'}>
+        {stacked
+          ? (left || right) && (
+              <Box>
+                {left}
+                {right}
+              </Box>
+            )
+          : left}
+        <Box width={width} flexDirection="column">
+          {rows.slice(end).map((row) => (
+            <Box key={row.id} flexDirection="column" marginBottom={1}>
+              <TranscriptRowView
+                row={row}
+                width={width}
+                streaming={row.id === props.streamingRowId}
+                dim={isOldTool(row, now)}
+                theme={THEME}
+                generation={generation}
+              />
+            </Box>
+          ))}
         </Box>
-      ))}
+        {!stacked && right}
+      </Box>
     </>
   )
 }

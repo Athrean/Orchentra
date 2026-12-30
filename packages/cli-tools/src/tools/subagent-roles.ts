@@ -1,4 +1,10 @@
-import type { PermissionMode, ToolContext, ToolRegistry, ToolResult } from '@orchentra/cli-core'
+import {
+  normalizeToolScheduling,
+  type PermissionMode,
+  type ToolContext,
+  type ToolRegistry,
+  type ToolResult,
+} from '@orchentra/cli-core'
 
 export interface SubagentRole {
   name: string
@@ -102,6 +108,8 @@ export function restrictRegistry(tools: ToolRegistry, role: SubagentRole): ToolR
     list: () => tools.list().filter((schema) => allowed(schema.name)),
     requirements: () => requirements,
     has: (name) => allowed(name) && tools.has(name),
+    scheduling: (name) => normalizeToolScheduling(tools.scheduling?.(name)),
+    pendingInput: (name, args, ctx) => tools.pendingInput?.(name, args, ctx) ?? [],
     register: (tool) => tools.register(tool),
     execute: async (name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> => {
       if (!allowed(name)) {

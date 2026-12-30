@@ -49,8 +49,12 @@ export interface HookProgressReporter {
 }
 
 export interface RunHookOptions {
-  signal?: HookAbortSignal
+  signal?: HookAbortSignal | AbortSignal
   reporter?: HookProgressReporter
+}
+
+function isAborted(signal: RunHookOptions['signal']): boolean {
+  return signal instanceof HookAbortSignal ? signal.isAborted() : (signal?.aborted ?? false)
 }
 
 interface ParsedHookOutput {
@@ -206,6 +210,7 @@ function parseHookOutput(
     const decision = specific.permissionDecision
     if (decision === 'allow' || decision === 'deny' || decision === 'ask') {
       result.permissionOverride = decision
+      if (decision === 'deny' && event === 'PreToolUse') result.deny = true
     }
 
     const permReason = specific.permissionDecisionReason
@@ -218,7 +223,7 @@ function parseHookOutput(
   }
 
   if (result.messages.length === 0) {
-    result.messages.push(stdout)
+    result.messages.push((result.deny && result.permissionReason) || stdout)
   }
 
   return result
@@ -252,7 +257,7 @@ async function runCommand(
   toolInput: string,
   toolOutput: string | undefined,
   isError: boolean,
-  signal: HookAbortSignal | undefined,
+  signal: RunHookOptions['signal'],
 ): Promise<{ exitCode: number | null; stdout: string; stderr: string; cancelled: boolean }> {
   const payload = JSON.stringify(hookPayload(event, toolName, toolInput, toolOutput, isError))
 
@@ -280,7 +285,7 @@ async function runCommand(
   let pollHandle: ReturnType<typeof setInterval> | null = null
   if (signal) {
     pollHandle = setInterval(() => {
-      if (signal.isAborted()) {
+      if (isAborted(signal)) {
         cancelled = true
         proc.kill()
       }
@@ -368,14 +373,14 @@ export class HookRunner {
 
     const { signal, reporter } = opts
 
-    if (signal?.isAborted()) {
+    if (isAborted(signal)) {
       return cancelledResult([`${event} hook cancelled before execution`])
     }
 
     const result = allowResult()
 
     for (const command of commands) {
-      if (signal?.isAborted()) {
+      if (isAborted(signal)) {
         reporter?.onEvent({ kind: 'cancelled', event, toolName, command })
         result.cancelled = true
         result.messages.push(`${event} hook \`${command}\` cancelled while handling \`${toolName}\``)
@@ -417,6 +422,7 @@ export class HookRunner {
           return result
         } else {
           mergeParsedOutput(result, parsed)
+          result.denied = parsed.deny
           result.failed = true
           if (parsed.messages.length === 0) {
             result.messages.push(formatHookFailure(command, exitCode, stderr))

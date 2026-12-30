@@ -1,12 +1,15 @@
-import React from 'react'
-import { Box, Text, useStdout } from 'ink'
+import React, { memo, useMemo } from 'react'
+import { Box, Text } from 'ink'
+import { useColumns, wrapWords } from '../columns'
 import { THEME } from '../theme'
+import type { Theme } from '../theme-registry'
 import { parseMarkdown, type Block, type TableBlock } from '../markdown/parse'
 import { tokenizeInline, type InlineToken } from '../markdown/inline'
 import { splitAtStreamBoundary } from '../markdown/stream'
 import { computeColumnWidths, inlineWidth, wrapCell, type CellAlign } from '../markdown/table'
 
 export interface MarkdownViewProps {
+  readonly width?: number
   readonly text: string
   /**
    * When true, defer rendering of the trailing partial block (open fence,
@@ -17,33 +20,58 @@ export interface MarkdownViewProps {
 }
 
 export function MarkdownView(props: MarkdownViewProps): React.ReactElement {
-  const { stdout } = useStdout()
-  // Assistant markdown sits inside paddingX={1} plus a 2-col `● ` marker, so
-  // the usable content width is the terminal minus that gutter.
-  const available = Math.max(24, (stdout?.columns ?? 80) - 4)
-  if (props.streaming) {
-    const { safe, pending } = splitAtStreamBoundary(props.text)
-    const blocks = parseMarkdown(safe)
-    return (
-      <Box flexDirection="column">
-        {blocks.map((block, i) => (
-          <BlockView key={i} block={block} width={available} />
-        ))}
-        {pending.length > 0 ? <Text>{pending}</Text> : null}
-      </Box>
-    )
-  }
-  const blocks = parseMarkdown(props.text)
+  const available = useColumns(props.width)
+  const { blocks, pending } = useMemo(() => {
+    const split = props.streaming ? splitAtStreamBoundary(props.text) : { safe: props.text, pending: '' }
+    return { blocks: parseMarkdown(split.safe), pending: split.pending }
+  }, [props.text, props.streaming])
   return (
-    <Box flexDirection="column">
+    <Box width={available} flexDirection="column">
       {blocks.map((block, i) => (
-        <BlockView key={i} block={block} width={available} />
+        <BlockView key={i} block={block} width={available} theme={THEME} />
       ))}
+      {pending.length > 0 &&
+        (/^(?:[-*+] |\d+\. )/.test(pending) ? (
+          <PendingList text={pending} width={available} />
+        ) : (
+          <Text>{pending}</Text>
+        ))}
     </Box>
   )
 }
 
-function BlockView({ block, width }: { readonly block: Block; readonly width: number }): React.ReactElement {
+function PendingList({ text, width }: { text: string; width: number }): React.ReactElement {
+  return (
+    <Box flexDirection="column">
+      {text.split('\n').map((line, i) => {
+        const marker = /^(?:[-*+] |\d+\. )/.exec(line)?.[0] ?? ''
+        const room = width - marker.length
+        return (
+          <Box key={i}>
+            <Text color={THEME.brand}>{marker}</Text>
+            <Box width={room}>
+              <Text>{wrapWords(line.slice(marker.length), room)}</Text>
+            </Box>
+          </Box>
+        )
+      })}
+    </Box>
+  )
+}
+
+/**
+ * Memoized per block: `parseMarkdown` caches by input, so while only the
+ * pending tail grows, finished blocks keep their identity and skip inline
+ * lexing and table layout. `theme` is never read; it invalidates the memo.
+ */
+const BlockView = memo(function BlockView({
+  block,
+  width,
+}: {
+  readonly block: Block
+  readonly width: number
+  readonly theme: Theme
+}): React.ReactElement {
   switch (block.kind) {
     case 'heading': {
       const color =
@@ -72,9 +100,11 @@ function BlockView({ block, width }: { readonly block: Block; readonly width: nu
           {block.items.map((item, i) => (
             <Box key={i} flexDirection="row">
               <Text color={THEME.brand}>{block.ordered ? `${i + 1}. ` : '• '}</Text>
-              <Text>
-                <Inline text={item} />
-              </Text>
+              <Box width={width - (block.ordered ? String(i + 1).length + 2 : 2)}>
+                <Text>
+                  <Inline text={item} width={width - (block.ordered ? String(i + 1).length + 2 : 2)} />
+                </Text>
+              </Box>
             </Box>
           ))}
         </Box>
@@ -83,9 +113,11 @@ function BlockView({ block, width }: { readonly block: Block; readonly width: nu
       return (
         <Box flexDirection="row">
           <Text color={THEME.quote}>{'│ '}</Text>
-          <Text color={THEME.quote} italic>
-            <Inline text={block.text} />
-          </Text>
+          <Box width={width - 2}>
+            <Text color={THEME.quote} italic>
+              <Inline text={block.text} />
+            </Text>
+          </Box>
         </Box>
       )
     case 'code': {
@@ -106,9 +138,25 @@ function BlockView({ block, width }: { readonly block: Block; readonly width: nu
     case 'table':
       return <TableView block={block} width={width} />
   }
-}
+})
 
 function TableView({ block, width }: { readonly block: TableBlock; readonly width: number }): React.ReactElement {
+  if (block.headers.length * 6 + 1 > width) {
+    return (
+      <Box flexDirection="column">
+        {block.rows.map((row, i) => (
+          <Box flexDirection="column" key={i} marginBottom={1}>
+            {block.headers.map((header, c) => (
+              <Text key={c}>
+                <Text color={THEME.brand}>{header}: </Text>
+                <Inline text={row[c] ?? ''} />
+              </Text>
+            ))}
+          </Box>
+        ))}
+      </Box>
+    )
+  }
   const widths = computeColumnWidths(block.headers, block.rows, width)
   const border = THEME.codeBorder
   const rule = (l: string, mid: string, r: string): string => l + widths.map((w) => '─'.repeat(w + 2)).join(mid) + r
@@ -141,7 +189,13 @@ function TableRow(props: {
         <Text key={r}>
           {props.widths.map((w, c) => {
             const seg = wrapped[c][r] ?? ''
-            const pad = Math.max(0, w - inlineWidth(seg))
+            const pad = Math.max(0, w - Bun.stringWidth(seg))
+            const content =
+              r === 0 && wrapped[c].length === 1 && Bun.stringWidth(seg) === inlineWidth(props.cells[c] ?? '') ? (
+                <Inline text={props.cells[c] ?? ''} />
+              ) : (
+                seg
+              )
             const align = props.aligns[c] ?? 'left'
             const leftPad = align === 'right' ? pad : align === 'center' ? Math.floor(pad / 2) : 0
             const rightPad = pad - leftPad
@@ -151,10 +205,10 @@ function TableRow(props: {
                 <Text>{` ${' '.repeat(leftPad)}`}</Text>
                 {props.header ? (
                   <Text bold color={THEME.brand}>
-                    <Inline text={seg} />
+                    {content}
                   </Text>
                 ) : (
-                  <Inline text={seg} />
+                  content
                 )}
                 <Text>{`${' '.repeat(rightPad)} `}</Text>
               </React.Fragment>
@@ -167,8 +221,9 @@ function TableRow(props: {
   )
 }
 
-function Inline({ text }: { readonly text: string }): React.ReactElement {
+function Inline({ text, width }: { readonly text: string; readonly width?: number }): React.ReactElement {
   const tokens = tokenizeInline(text)
+  if (width && tokens.length === 1 && tokens[0].kind === 'text') return <Text>{wrapWords(text, width)}</Text>
   return (
     <>
       {tokens.map((tok, i) => (

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import { ConversationRuntime, type ConversationConfig, type ConversationDeps } from '../src/runtime/conversation'
 import { RuntimeBudget } from '../src/runtime/budget'
-import type { HookRunner } from '../src/runtime/hooks'
+import { HookRunner } from '../src/runtime/hooks'
 import type { ChatMessage, Provider, ProviderRequest, ProviderStreamEvent } from '../src/runtime/provider'
 import type { ToolContext, ToolRegistry, ToolResult } from '../src/runtime/tools'
 import type { RuntimeEvent } from '../src/runtime/events'
@@ -16,10 +16,12 @@ import {
   type TraceSink,
 } from '../src/runtime/trace'
 import { QuirkCounters } from '../src/runtime/quirks'
-import { mkdtempSync, readFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { scriptedProvider as fakeProvider } from './support/provider'
+import { toolResultPath } from '../src/runtime/tool-output-recovery'
 
 function noopTools(): ToolRegistry {
   return {
@@ -176,6 +178,88 @@ describe('ConversationRuntime', () => {
 
     const done = events.find((e) => e.kind === 'done')
     expect(done).toMatchObject({ kind: 'done', reason: 'stop', steps: 1 })
+  })
+
+  test('emits and traces each provider delta before pulling the next one', async () => {
+    const trace = captureTrace()
+    const usage = { inputTokens: 5, outputTokens: 3, cacheReadTokens: 0, cacheCreationTokens: 0 }
+    let pulled = 0
+    const provider: Provider = {
+      async *stream() {
+        pulled++
+        yield { kind: 'thinking-delta', delta: 'inspect' }
+        pulled++
+        yield { kind: 'thinking-signature', signature: 'sig-1' }
+        yield { kind: 'text-delta', delta: 'hello' }
+        pulled++
+        yield { kind: 'text-delta', delta: ' world' }
+        pulled++
+        yield { kind: 'usage', usage }
+        yield { kind: 'finish', stopReason: 'end_turn' }
+      },
+    }
+    const rt = new ConversationRuntime(makeConfig(), { ...makeDeps(provider), traceSink: trace.sink })
+    const events: RuntimeEvent[] = []
+    const streamed = []
+    for await (const event of rt.run({ userMessage: 'hi' })) {
+      events.push(event)
+      if (event.kind === 'reasoning' || event.kind === 'text') {
+        streamed.push({ event, pulled })
+        expect(trace.events.at(-1)).toEqual(event)
+        expect(trace.manifests).toHaveLength(0)
+      }
+    }
+
+    expect(streamed).toEqual([
+      { event: { kind: 'reasoning', delta: 'inspect' }, pulled: 1 },
+      { event: { kind: 'text', delta: 'hello' }, pulled: 2 },
+      { event: { kind: 'text', delta: ' world' }, pulled: 3 },
+    ])
+    expect(rt.getFinalMessages().at(-1)).toMatchObject({
+      role: 'assistant',
+      content: 'hello world',
+      thinking: [{ thinking: 'inspect', signature: 'sig-1' }],
+    })
+    const modelSpan = events.find((event) => event.kind === 'span_start' && event.name === 'model_call')!
+    expect(events.slice(events.indexOf(modelSpan) + 1, events.indexOf(modelSpan) + 6)).toMatchObject([
+      { kind: 'reasoning' },
+      { kind: 'text' },
+      { kind: 'text' },
+      { kind: 'usage', turn: usage },
+      { kind: 'span_end', spanId: modelSpan.spanId, status: 'ok' },
+    ])
+    expect(trace.events.slice(0, -2)).toEqual([
+      events[0],
+      { kind: 'user_message', content: 'hi' },
+      ...events.slice(1, -1),
+    ])
+    expect(trace.events.slice(-2)).toEqual([
+      { kind: 'transcript_snapshot', messages: rt.getFinalMessages() },
+      events.at(-1),
+    ])
+    expect(trace.manifests).toMatchObject([{ doneReason: 'stop', usage, eventCounts: { reasoning: 1, text: 2 } }])
+  })
+
+  test('closes the provider stream when the caller stops after a live delta', async () => {
+    let closed = false
+    const provider: Provider = {
+      async *stream() {
+        try {
+          yield { kind: 'text-delta', delta: 'partial' }
+          yield { kind: 'finish', stopReason: 'end_turn' }
+        } finally {
+          closed = true
+        }
+      },
+    }
+    const rt = new ConversationRuntime(makeConfig(), makeDeps(provider))
+    for await (const event of rt.run({ userMessage: 'hi' })) {
+      if (event.kind === 'text') {
+        expect(closed).toBe(false)
+        break
+      }
+    }
+    expect(closed).toBe(true)
   })
 
   test('keeps untrusted reference data out of system prompt partitions', async () => {
@@ -399,6 +483,47 @@ describe('ConversationRuntime', () => {
 
     expect(rlmRequests[0]!.messages[0]!.content).toBe('[expired context handle from prior run]')
     expect(directRequests[0]!.messages[0]!.content).toBe('ctx_aaaaaaaaaa_1_bbbbbbbbbb')
+  })
+
+  test('keeps every tool result byte-identical until pressure, then masks once without summarizing', async () => {
+    const outputs = Array.from({ length: 24 }, (_, i) => `line ${i}\n${'x'.repeat(1880)}\nend ${i}`)
+    const histories: string[][] = []
+    const provider: Provider = {
+      async *stream({ messages }) {
+        const i = histories.length
+        histories.push(messages.filter((m) => m.role === 'tool').map((m) => m.content))
+        if (i < outputs.length) {
+          yield { kind: 'tool-use', call: { id: `r${i}`, name: 'read_file', input: { path: `src/${i}.ts` } } }
+          yield { kind: 'finish', stopReason: 'tool_use' }
+        } else {
+          yield { kind: 'finish', stopReason: 'end_turn' }
+        }
+      },
+    }
+    const tools: ToolRegistry = {
+      list: () => [{ name: 'read_file', description: 'fixture', inputSchema: {} }],
+      has: () => true,
+      execute: async () => ({ content: outputs[histories.length - 1]!, isError: false }),
+    }
+    let summaries = 0
+    const config = makeConfig({
+      budget: { maxSteps: 30, maxTokens: 100000 },
+      estimator: (text) => text.length,
+      contextWindowTokens: 60000,
+      compactionThreshold: 0.75,
+    })
+    const runtime = new ConversationRuntime(config, {
+      ...makeDeps(provider, tools),
+      compactionSummarizer: async () => `summary ${++summaries}`,
+    })
+    const events = await collect(runtime, 'inspect')
+    // The 23rd result takes the history over 45,000 estimated tokens.
+    for (let i = 0; i <= 22; i++) expect(histories[i]).toEqual(outputs.slice(0, i))
+    expect(summaries).toBe(0)
+    expect(events.filter((e) => e.kind === 'compacted')).toEqual([expect.objectContaining({ droppedMessageCount: 0 })])
+    expect(histories[23]![0]).toContain('src/0.ts')
+    expect(histories[23]!.slice(-8)).toEqual(outputs.slice(15, 23))
+    expect(histories[24]).toEqual([...histories[23]!, outputs[23]!])
   })
 
   test('uses the injected compaction summarizer for dropped turns', async () => {
@@ -697,6 +822,122 @@ describe('ConversationRuntime', () => {
     expect(captured?.hookOverride).toEqual({ decision: 'ask', reason: 'needs confirmation' })
   })
 
+  test('a JSON deny from a pre-hook blocks the tool even without an enforcer', async () => {
+    const provider = fakeProvider([
+      [
+        { kind: 'tool-use', call: { id: 'tc1', name: 'bash', input: { command: 'npm publish' } } },
+        { kind: 'finish', stopReason: 'tool_use' },
+      ],
+      [{ kind: 'finish', stopReason: 'end_turn' }],
+    ])
+    let executed = false
+    const tools: ToolRegistry = {
+      list: () => [{ name: 'bash', description: 'bash', inputSchema: {} }],
+      has: (n) => n === 'bash',
+      execute: async () => {
+        executed = true
+        return { content: 'ok', isError: false }
+      },
+    }
+    const hookRunner = new HookRunner({
+      preToolUse: [
+        `echo '{"hookSpecificOutput":{"permissionDecision":"deny","permissionDecisionReason":"no publishing"}}'`,
+      ],
+    })
+    const rt = new ConversationRuntime(makeConfig(), { ...makeDeps(provider, tools), hookRunner })
+    const events = await collect(rt, 'publish')
+
+    expect(executed).toBe(false)
+    expect(JSON.stringify(events)).toContain('hook denied: no publishing')
+  })
+
+  test('a run abort during a pre-hook cancels the hook and never runs the tool', async () => {
+    const provider = fakeProvider([
+      [
+        { kind: 'tool-use', call: { id: 'tc1', name: 'bash', input: { command: 'ls' } } },
+        { kind: 'finish', stopReason: 'tool_use' },
+      ],
+      [{ kind: 'finish', stopReason: 'end_turn' }],
+    ])
+    let executed = false
+    const tools: ToolRegistry = {
+      list: () => [{ name: 'bash', description: 'bash', inputSchema: {} }],
+      has: (n) => n === 'bash',
+      execute: async () => {
+        executed = true
+        return { content: 'ok', isError: false }
+      },
+    }
+    const abort = new AbortController()
+    const rt = new ConversationRuntime(makeConfig(), {
+      ...makeDeps(provider, tools),
+      hookRunner: new HookRunner({ preToolUse: ['exec sleep 3'] }),
+      signal: abort.signal,
+    })
+    setTimeout(() => abort.abort(), 200)
+    const start = Date.now()
+    await collect(rt, 'list')
+
+    expect(executed).toBe(false)
+    expect(Date.now() - start).toBeLessThan(2_500)
+  })
+
+  const abortsDuringPermission: [string, (abort: AbortController) => Partial<ConversationDeps>][] = [
+    [
+      'while the approval prompt is open',
+      (abort) => ({
+        enforcer: createEnforcer(),
+        enforcerAskUser: async () => {
+          abort.abort()
+          return 'allow-once'
+        },
+      }),
+    ],
+    [
+      'during a permission check that needs no prompt',
+      (abort) => ({
+        enforcer: {
+          enforce: async () => {
+            abort.abort()
+            return { kind: 'allow' }
+          },
+        },
+        enforcerAskUser: async () => 'deny',
+      }),
+    ],
+  ]
+
+  test.each(abortsDuringPermission)('a run abort %s never runs the tool', async (_when, permissionDeps) => {
+    const provider = fakeProvider([
+      [
+        { kind: 'tool-use', call: { id: 'tc1', name: 'bash', input: { command: 'touch x' } } },
+        { kind: 'finish', stopReason: 'tool_use' },
+      ],
+    ])
+    let executed = false
+    const tools: ToolRegistry = {
+      list: () => [{ name: 'bash', description: 'bash', inputSchema: {} }],
+      has: (n) => n === 'bash',
+      execute: async () => {
+        executed = true
+        return { content: 'ok', isError: false }
+      },
+    }
+    const abort = new AbortController()
+    const rt = new ConversationRuntime(makeConfig(), {
+      ...makeDeps(provider, tools),
+      ...permissionDeps(abort),
+      permissionMode: 'workspace-write',
+      signal: abort.signal,
+    })
+    const events = await collect(rt, 'run bash')
+
+    expect(executed).toBe(false)
+    expect(events.find((e) => e.kind === 'tool_result')).toMatchObject({
+      result: { content: 'aborted before bash started', isError: true },
+    })
+  })
+
   test('denies outside-workspace write_file before executing the tool', async () => {
     const provider = fakeProvider([
       [
@@ -805,10 +1046,99 @@ describe('ConversationRuntime', () => {
 
     expect(persisted).toHaveLength(1)
     expect(persisted[0]!.content).toBe(big)
-    expect(persisted[0]!.path).toBe('/repo/.orchentra/sessions/test-session/tool-results/tc1.txt')
+    expect(persisted[0]!.path).toBe(toolResultPath('/repo', 'test-session', 'tc1'))
+    // Recovery lives outside the repo working tree so it never dirties git status.
+    expect(persisted[0]!.path.startsWith('/repo')).toBe(false)
     // Provider-bound message points back at the same path it was persisted to.
     const toolMsg = rt.getFinalMessages().find((m) => m.role === 'tool')
     expect(toolMsg?.content).toContain(persisted[0]!.path)
+  })
+
+  describe('default tool-output budget', () => {
+    const log = `${'first\n'.repeat(3000)}${'last\n'.repeat(3000)}`
+
+    async function runBigTool(
+      config: Partial<ConversationConfig>,
+      persistToolOutput: ConversationDeps['persistToolOutput'] = async () => {},
+      isError = false,
+    ): Promise<{ events: RuntimeEvent[]; sent: string; ctx: ToolContext }> {
+      let ctx: ToolContext | undefined
+      const provider = fakeProvider([
+        [
+          { kind: 'tool-use', call: { id: 'tc1', name: 'build', input: {} } },
+          { kind: 'finish', stopReason: 'tool_use' },
+        ],
+        [
+          { kind: 'text-delta', delta: 'done' },
+          { kind: 'finish', stopReason: 'end_turn' },
+        ],
+      ])
+      const tools: ToolRegistry = {
+        list: () => [{ name: 'build', description: 'build', inputSchema: {} }],
+        has: (n) => n === 'build',
+        execute: async (_name, _input, toolCtx) => {
+          ctx = toolCtx
+          return { content: log, isError }
+        },
+      }
+      const rt = new ConversationRuntime(makeConfig(config), { ...makeDeps(provider, tools), persistToolOutput })
+      const events = await collect(rt, 'build')
+      return { events, sent: rt.getFinalMessages().find((m) => m.role === 'tool')!.content, ctx: ctx! }
+    }
+
+    test('trims a huge result to head and tail when the host sets no budget', async () => {
+      const { events, sent } = await runBigTool({})
+      expect(events.find((e) => e.kind === 'tool_output_budgeted')).toMatchObject({ keptChars: 24_000 })
+      expect(sent.length).toBeLessThan(24_500)
+      expect(sent.startsWith('first\n')).toBe(true)
+      expect(sent.endsWith('last\n')).toBe(true)
+      expect(sent).toContain(toolResultPath('/tmp', 'test-session', 'tc1'))
+    })
+
+    test('makes this session’s recovery dir readable, but not through a symlink', async () => {
+      const sessionId = `recovery-root-${randomUUID()}`
+      const dir = dirname(toolResultPath('/tmp', sessionId, 'tc1'))
+      const elsewhere = mkdtempSync(join(tmpdir(), 'recovery-elsewhere-'))
+      try {
+        mkdirSync(dir, { recursive: true })
+        expect((await runBigTool({ sessionId })).ctx.workspaceRoots).toContain(dir)
+
+        rmSync(dir, { recursive: true })
+        symlinkSync(elsewhere, dir)
+        expect((await runBigTool({ sessionId })).ctx.workspaceRoots).toEqual(['/tmp'])
+      } finally {
+        rmSync(dirname(dir), { recursive: true, force: true })
+        rmSync(elsewhere, { recursive: true, force: true })
+      }
+    })
+
+    test('0 turns trimming off, for nested runtimes too', async () => {
+      const { events, sent, ctx } = await runBigTool({ toolOutputBudgetChars: 0 })
+      expect(events.some((e) => e.kind === 'tool_output_budgeted')).toBe(false)
+      expect(sent).toBe(log)
+      expect(ctx.toolOutputBudgetChars).toBe(0)
+    })
+
+    test('a failed recovery write does not end the run or point at a missing file', async () => {
+      const { events, sent } = await runBigTool({}, async () => {
+        throw new Error('ENOSPC')
+      })
+      expect(events.at(-1)).toMatchObject({ kind: 'done', reason: 'stop' })
+      expect(sent).toContain('trimmed by tool-output budget')
+      expect(sent).not.toContain('tool-results')
+    })
+
+    test('a failed command keeps three quarters of the budget for its tail when the recovery write fails', async () => {
+      const failingWrite = async (): Promise<void> => {
+        throw new Error('ENOSPC')
+      }
+      const { events, sent } = await runBigTool({ toolOutputBudgetChars: 4000 }, failingWrite, true)
+      expect(events.find((e) => e.kind === 'tool_result')).toMatchObject({ result: { isError: true } })
+      expect(sent).not.toContain('tool-results')
+      const [head, tail] = sent.split(/\n… \[.*\] …\n/)
+      expect(head!.length).toBeLessThanOrEqual(1000)
+      expect(tail).toBe(log.slice(-3000))
+    })
   })
 
   test('does not emit a budget event when output is within budget', async () => {
@@ -1444,4 +1774,209 @@ test('a turn truncated by max_output_tokens reports truncation, not a clean stop
   const done = events.find((event) => event.kind === 'done')
   expect(done?.kind === 'done' && done.reason).toBe('max_output_tokens')
   expect(events.some((event) => event.kind === 'run_state' && event.state === 'DONE')).toBe(false)
+})
+
+describe('minimal profile post-edit verification nudge', () => {
+  const tools: ToolRegistry = {
+    list: () => [],
+    has: () => true,
+    execute: async (name, input): Promise<ToolResult> => {
+      if (name === 'write_file') {
+        return { content: 'ok', isError: false, artifacts: [{ uri: '/tmp/a.ts', kind: 'file', action: 'modified' }] }
+      }
+      const session = { session: 'main', pid: 1, cwd: '/tmp' }
+      const finished = name === 'pty' ? { ...session, state: 'idle', exitCode: 0 } : { exitCode: 0, sandboxed: false }
+      const running = { content: '[pty main running]', isError: false, data: { ...session, state: 'running' } }
+      switch ((input as { outcome?: string }).outcome) {
+        // A refused command carries no exit data: the shell never ran.
+        case 'refused':
+          return { content: 'blocked', isError: true }
+        case 'fail':
+          return { content: 'FAIL (exit 1)', isError: true, data: { exitCode: 1 } }
+        case 'mutate':
+          return { content: 'wrote script', isError: false, mutatesWorkspace: true, data: finished }
+        case 'running':
+          return running
+        case 'mutateRunning':
+          return { ...running, mutatesWorkspace: true }
+        case 'closed':
+          return { content: '[pty main closed]', isError: false, data: { session: 'main', state: 'exited' } }
+        case 'background':
+          return {
+            content: 'background process ready',
+            isError: false,
+            data: { backgroundProcessId: 'p1', pid: 1, status: 'ready' },
+          }
+        default:
+          return { content: 'ok', isError: false, data: finished }
+      }
+    },
+  }
+
+  /**
+   * Each entry is one model turn: `tool` or `tool:outcome` to call, or 'stop' to answer.
+   * `pty.read` names the `pty` action, which is otherwise `write`. A write types a
+   * command, or only presses Enter for the outcome `empty`. `pty.read@b` names a session.
+   */
+  async function play(
+    script: string[],
+    overrides: Partial<ConversationConfig> = {},
+  ): Promise<{ done: RuntimeEvent | undefined; nudges: number; nudge: string | undefined }> {
+    const turns = script.map((step, i): ProviderStreamEvent[] => {
+      if (step === 'stop') return [{ kind: 'finish', stopReason: 'end_turn' }]
+      const [target, outcome] = step.split(':')
+      const [call, session] = target!.split('@')
+      const [name, action = 'write'] = call!.split('.')
+      const input = {
+        ...(name === 'pty' ? { action } : {}),
+        ...(session ? { session } : {}),
+        ...(name === 'pty' && action === 'write' ? { input: outcome === 'empty' ? '' : 'test' } : {}),
+        ...(outcome ? { outcome } : {}),
+      }
+      return [
+        { kind: 'tool-use', call: { id: `c${i}`, name: name!, input } },
+        { kind: 'finish', stopReason: 'tool_use' },
+      ]
+    })
+    const config = makeConfig({ executionProfile: 'minimal', ...overrides })
+    const runtime = new ConversationRuntime(config, makeDeps(fakeProvider(turns), tools))
+    const events = await collect(runtime, 'do the task')
+    const done = events.find((e) => e.kind === 'done')
+    const nudges = runtime
+      .getFinalMessages()
+      .filter((m) => m.role === 'user' && m.content.startsWith('You edited files'))
+    return { done, nudges: nudges.length, nudge: nudges[0]?.content }
+  }
+
+  test('nudges an unverified edit once, then finishes after bash', async () => {
+    const run = await play(['write_file', 'stop', 'bash', 'stop'])
+    expect(run.nudges).toBe(1)
+    expect(run.done).toMatchObject({ reason: 'stop', steps: 4 })
+  })
+
+  test('adds no turn when a shell command followed the edit', async () => {
+    for (const shell of ['bash', 'pty']) {
+      const run = await play(['write_file', shell, 'stop'])
+      expect(run.nudges).toBe(0)
+      expect(run.done).toMatchObject({ reason: 'stop', steps: 3 })
+    }
+  })
+
+  test('never nudges twice', async () => {
+    const run = await play(['write_file', 'stop', 'write_file', 'stop'])
+    expect(run.nudges).toBe(1)
+    expect(run.done).toMatchObject({ reason: 'stop', steps: 4 })
+  })
+
+  test('leaves read-only turns and other profiles alone', async () => {
+    expect((await play(['read_file', 'stop'])).done).toMatchObject({ reason: 'stop', steps: 2 })
+    expect((await play(['write_file', 'stop'], { executionProfile: 'direct' })).nudges).toBe(0)
+  })
+
+  test('a refused shell command does not count as verification', async () => {
+    expect((await play(['write_file', 'bash:refused', 'stop', 'stop'])).nudges).toBe(1)
+  })
+
+  test('a shell command that writes files is an edit, not a check', async () => {
+    for (const shell of ['bash', 'pty']) {
+      const run = await play([`${shell}:mutate`, 'stop', 'bash', 'stop'])
+      expect(run.nudges).toBe(1)
+      expect(run.nudge).toContain('without running a passing verification command')
+      expect(run.done).toMatchObject({ reason: 'stop', steps: 4 })
+    }
+  })
+
+  test('a failing last check earns the failed-verification nudge', async () => {
+    for (const checks of [['bash:fail'], ['bash', 'bash:fail']]) {
+      const run = await play(['write_file', ...checks, 'stop', 'bash', 'stop'])
+      expect(run.nudges).toBe(1)
+      expect(run.nudge).toContain('your last verification command failed')
+      expect(run.done).toMatchObject({ reason: 'stop', steps: checks.length + 4 })
+    }
+  })
+
+  test('a failing command in a run without edits earns no nudge', async () => {
+    const run = await play(['bash:fail', 'stop'])
+    expect(run.nudges).toBe(0)
+    expect(run.done).toMatchObject({ reason: 'stop', steps: 2 })
+  })
+
+  test('shell calls that finish no check leave the edit unverified', async () => {
+    for (const calls of [
+      ['pty.start'],
+      ['pty.close:closed'],
+      ['pty.read'],
+      ['pty:running'],
+      ['pty:empty'],
+      ['pty:mutateRunning', 'pty.read'],
+      ['pty:mutateRunning', 'bash'],
+      ['bash:background'],
+    ]) {
+      const run = await play(['write_file', ...calls, 'stop', 'bash', 'stop'])
+      expect(run.nudges).toBe(1)
+      expect(run.nudge).toContain('without running a passing verification command')
+      expect(run.done).toMatchObject({ reason: 'stop', steps: calls.length + 4 })
+    }
+  })
+
+  test('a long pty check counts once a read sees it pass', async () => {
+    const run = await play(['write_file', 'pty:running', 'pty.read', 'stop'])
+    expect(run.nudges).toBe(0)
+    expect(run.done).toMatchObject({ reason: 'stop', steps: 4 })
+  })
+
+  test('pressing Enter at a prompt of a running pty check can complete it', async () => {
+    const run = await play(['write_file', 'pty:running', 'pty:empty', 'stop'])
+    expect(run.nudges).toBe(0)
+    expect(run.done).toMatchObject({ reason: 'stop', steps: 4 })
+  })
+
+  test('a check counts once the mutating pty command has finished or closed', async () => {
+    for (const end of ['pty.read', 'pty.close:closed']) {
+      const run = await play(['pty:mutateRunning', end, 'bash', 'stop'])
+      expect(run.nudges).toBe(0)
+      expect(run.done).toMatchObject({ reason: 'stop', steps: 4 })
+    }
+  })
+
+  test('a pty check started before an edit does not replace the result of a later one', async () => {
+    const passed = await play(['pty:running', 'write_file', 'bash', 'pty.read', 'stop'])
+    expect(passed.nudges).toBe(0)
+    expect(passed.done).toMatchObject({ reason: 'stop', steps: 5 })
+    const failed = await play(['pty:running', 'write_file', 'bash:fail', 'pty.read', 'stop', 'stop'])
+    expect(failed.nudges).toBe(1)
+    expect(failed.nudge).toContain('your last verification command failed')
+  })
+
+  test('a pty check that overlapped a mutating session says nothing once that session ends', async () => {
+    for (const end of ['pty.read@a', 'pty.close@a:closed', 'pty.start@a']) {
+      const overlap = ['pty.write@a:mutateRunning', 'pty.write@b:running', end]
+
+      const unverified = await play([...overlap, 'pty.read@b', 'stop', 'stop'])
+      expect(unverified.nudges).toBe(1)
+      expect(unverified.nudge).toContain('without running a passing verification command')
+
+      const failed = await play([...overlap, 'bash:fail', 'pty.read@b', 'stop', 'stop'])
+      expect(failed.nudges).toBe(1)
+      expect(failed.nudge).toContain('your last verification command failed')
+
+      const passed = await play([...overlap, 'bash', 'pty.read@b:fail', 'stop'])
+      expect(passed.nudges).toBe(0)
+      expect(passed.done).toMatchObject({ reason: 'stop', steps: 6 })
+    }
+  })
+
+  test('an edit after a failed check earns the unverified nudge, not the failed one', async () => {
+    for (const edit of ['write_file', 'bash:mutate']) {
+      const run = await play(['write_file', 'bash:fail', edit, 'stop', 'stop'])
+      expect(run.nudges).toBe(1)
+      expect(run.nudge).toContain('without running a passing verification command')
+    }
+  })
+
+  test('does not spend the last steps of the budget on a nudge', async () => {
+    const run = await play(['write_file', 'stop'], { budget: { maxSteps: 4, maxTokens: 100000 } })
+    expect(run.nudges).toBe(0)
+    expect(run.done).toMatchObject({ reason: 'stop' })
+  })
 })

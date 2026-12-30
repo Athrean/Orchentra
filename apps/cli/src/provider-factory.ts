@@ -10,6 +10,7 @@ import {
   LOCAL_CONFIG,
   OpenAiCompatProvider,
   OPENAI_CONFIG,
+  OPENAI_RESPONSES_CONFIG,
   OPENROUTER_CONFIG,
   ResponsesProvider,
   ZEN_CONFIG,
@@ -19,6 +20,7 @@ import {
   XAI_CONFIG,
 } from '@orchentra/cli-api'
 import { DEFAULT_MODEL_ID, DEFAULT_OPUS_MODEL_ID, DEFAULT_HAIKU_MODEL_ID } from './model-catalog'
+import { findCatalogModelId, resolveLiveModelAlias } from './model-catalog-cache'
 
 const BUILTIN_MODEL_ALIASES: Record<string, string> = {
   opus: DEFAULT_OPUS_MODEL_ID,
@@ -46,6 +48,12 @@ export interface CreatedProvider {
 export function resolveModelAlias(input: string, userAliases?: Record<string, string>): string {
   const lower = input.toLowerCase()
   if (userAliases && userAliases[lower]) return userAliases[lower]
+  // A provider can list a model whose id is also a shorthand below (`gemini-pro`),
+  // so an offered id must win or selecting it would reach another provider.
+  const catalogId = findCatalogModelId(input)
+  if (catalogId) return catalogId
+  const live = resolveLiveModelAlias(lower)
+  if (live) return live
   if (BUILTIN_MODEL_ALIASES[lower]) return BUILTIN_MODEL_ALIASES[lower]
   return input
 }
@@ -56,13 +64,18 @@ export function resolveModelAlias(input: string, userAliases?: Record<string, st
 export function createProvider(model: string): CreatedProvider {
   const providerName: ProviderName = profileFor(model).provider
   switch (providerName) {
-    case 'openai':
-      // A stored ChatGPT (Codex) subscription login routes through the ChatGPT
-      // backend; an explicit OPENAI_API_KEY still wins via the compat path.
-      if (!process.env['OPENAI_API_KEY'] && isCodexBackendLogin()) {
+    case 'openai': {
+      // An explicit API key takes precedence over a stored ChatGPT login.
+      if (!process.env['OPENAI_API_KEY']?.trim() && isCodexBackendLogin()) {
         return { providerName, provider: new CodexBackendProvider() }
       }
+      const baseUrl = process.env['OPENAI_BASE_URL']?.trim()
+      const isOpenAi = !baseUrl || URL.parse(baseUrl)?.hostname === 'api.openai.com'
+      if (isOpenAi && /^(gpt-[5-9]|codex|o[1-9])/i.test(model)) {
+        return { providerName, provider: new ResponsesProvider(OPENAI_RESPONSES_CONFIG) }
+      }
       return { providerName, provider: new OpenAiCompatProvider(OPENAI_CONFIG) }
+    }
     case 'openrouter':
       return { providerName, provider: new OpenAiCompatProvider(OPENROUTER_CONFIG) }
     case 'xai':

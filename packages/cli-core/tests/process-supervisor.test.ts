@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { mkdtemp, writeFile, rm } from 'node:fs/promises'
+import { mkdtemp, writeFile, rm, symlink } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { connect } from 'node:net'
@@ -170,13 +170,21 @@ describe('ProcessSupervisor (real dev server)', () => {
     dir = undefined
   })
 
+  test('falls back to sh when the child PATH has no bash', async () => {
+    dir = await mkdtemp(join(tmpdir(), 'otr-supervisor-'))
+    await symlink('/bin/sh', join(dir, 'sh'))
+    const sup = new ProcessSupervisor()
+    const proc = sup.start({ command: 'true', cwd: dir, env: { PATH: dir } })
+    expect((await sup.waitUntilReady(proc.id)).exitCode).toBe(0)
+  })
+
   test('starts a real server, detects readiness + URL, tears it down with no leak', async () => {
     dir = await mkdtemp(join(tmpdir(), 'otr-supervisor-'))
     const script = join(dir, 'server.ts')
     await writeFile(
       script,
       [
-        "const s = Bun.serve({ port: 0, fetch: () => new Response('ok') })",
+        "const s = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('ok') })",
         'console.log(`ready http://127.0.0.1:${s.port}/`)',
       ].join('\n'),
     )

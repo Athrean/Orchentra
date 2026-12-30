@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
-import type { ExecutionProfile, PermissionMode } from '@orchentra/cli-core'
+import type { EffortTier, ExecutionProfile, PermissionMode } from '@orchentra/cli-core'
 import { PluginsCommand } from './extensions/commands'
 import type { SkillTurnOptions } from './commands/builtin/skills-adapter'
 import { tryLoadKeytar } from '@orchentra/cli-api'
@@ -15,24 +15,28 @@ import {
 } from './commands/builtin/skills-adapter'
 import { isFirstRun, markWelcomed } from './render/first-run'
 import { runOneShot } from './one-shot'
-import { runTui } from './tui'
 import { hasAnyLlmCredential } from './auth/credential-check'
 import { runFirstRunFlow, makeDefaultFirstRunDeps } from './auth/first-run-flow'
 import { gitDiscoveryEnv } from '@orchentra/cli-core'
 
 export interface ReplOptions {
   model: string
-  permissionMode: PermissionMode
+  permissionMode?: PermissionMode
   cwd: string
   prompt?: string
   executionProfile?: ExecutionProfile
+  effort?: EffortTier
 }
 
 export async function runRepl(options: ReplOptions): Promise<number> {
-  const shim = await tryLoadKeytar()
+  // A one-shot prompt never walks the user through setup, whatever stdin is.
+  const oneShot = !!options.prompt
+  // A terminal run still reads the keychain when XDG_CONFIG_HOME is set: the user's sign-ins live there.
+  const skipKeychain = oneShot && !process.stdin.isTTY && !!process.env.XDG_CONFIG_HOME
+  const shim = skipKeychain ? null : await tryLoadKeytar()
   if (!(await hasAnyLlmCredential(homedir(), shim))) {
-    const result = await runFirstRunFlow(makeDefaultFirstRunDeps(undefined, shim))
-    if (result.kind === 'cancelled') {
+    const result = oneShot ? undefined : await runFirstRunFlow(makeDefaultFirstRunDeps(undefined, shim))
+    if (!result || result.kind === 'cancelled') {
       process.stderr.write(
         'orchentra needs at least one LLM provider configured.\n' +
           'Run `orchentra reauth` to walk the setup again, or sign in directly:\n' +
@@ -55,6 +59,7 @@ export async function runRepl(options: ReplOptions): Promise<number> {
     permissionMode: options.permissionMode,
     cwd: options.cwd,
     executionProfile: options.executionProfile,
+    effort: options.effort,
   })
   const { cli, resolvedModel, resolvedPermissionMode: resolvedMode, sessionId, sessionPath, providerName } = cliCtx
 
@@ -93,7 +98,7 @@ export async function runRepl(options: ReplOptions): Promise<number> {
   }
 
   if (options.prompt) {
-    return runOneShot(cli, options.prompt, () => cliCtx.close())
+    return runOneShot(cli, options.prompt, () => cliCtx.close(), cliCtx.executionProfile)
   }
 
   const { branch, workspaceStatus } = readGitSummary(options.cwd)
@@ -102,6 +107,8 @@ export async function runRepl(options: ReplOptions): Promise<number> {
     markWelcomed()
   }
 
+  // Loaded here so that one-shot runs never pay for React and Ink.
+  const { runTui } = await import('./tui')
   await runTui({
     cli,
     registry,

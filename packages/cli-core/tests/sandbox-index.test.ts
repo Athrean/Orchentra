@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
-import { wrapBashCommand, prepareSandboxDirs } from '../src/sandbox'
+import { wrapBashCommand, prepareSandboxDirs, resetLinuxCapabilityCache } from '../src/sandbox'
 import { defaultSandboxConfig } from '../src/sandbox/types'
-import { existsSync, mkdtempSync, rmSync } from 'node:fs'
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
@@ -21,17 +21,44 @@ describe('wrapBashCommand', () => {
       overrides: {},
     })
     expect(result).not.toBeNull()
-    expect(result?.command.program).toBe('sandbox-exec')
+    expect(result?.command.program).toBe('/usr/bin/sandbox-exec')
     expect(result?.status.enabled).toBe(true)
   })
 
-  test('on linux without unshare → returns null (no command), status reports fallback', () => {
-    if (process.platform !== 'linux') return
-    const result = wrapBashCommand('echo ok', '/workspace', {
-      config: defaultSandboxConfig(),
-      overrides: {},
-    })
-    expect(result?.status.fallback_reason ?? '').toContain('namespace')
+  test('Linux never runs programs planted on PATH to set up the sandbox', () => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    const path = process.env.PATH
+    const bin = mkdtempSync(join(tmpdir(), 'orchentra-unshare-'))
+    const ran = join(bin, 'ran')
+    try {
+      for (const name of ['unshare', 'true']) {
+        writeFileSync(join(bin, name), `#!/bin/sh\n: > '${ran}'\n`, { mode: 0o755 })
+      }
+      Object.defineProperty(process, 'platform', { value: 'linux' })
+      process.env.PATH = `${bin}:${path}`
+      resetLinuxCapabilityCache()
+
+      const { command, status } = wrapBashCommand('echo ok', '/workspace', {
+        config: defaultSandboxConfig(),
+        overrides: { network_isolation: true },
+      })!
+      expect(existsSync(ran)).toBe(false)
+      expect(status.active).toBe(status.namespace_active)
+      expect(status.network_active).toBe(status.namespace_active)
+      if (status.namespace_active) {
+        expect(command?.program).toMatch(/^(\/usr)?\/bin\/unshare$/)
+      } else {
+        expect(status.fallback_reason).toContain('namespace')
+        expect(command === null).toBe(!status.filesystem_active)
+      }
+      if (!status.filesystem_active) expect(status.fallback_reason).toContain('filesystem isolation unavailable')
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+      if (path === undefined) delete process.env.PATH
+      else process.env.PATH = path
+      resetLinuxCapabilityCache()
+      rmSync(bin, { recursive: true, force: true })
+    }
   })
 
   test('on unsupported platform → status reports fallback, returns null command', () => {

@@ -11,9 +11,11 @@ import {
   normalizeToolScheduling,
 } from '@orchentra/cli-core'
 import { bashTool } from './tools/bash-tool'
+import { ptyTool } from './tools/pty-tool'
 import { fileReadTool } from './tools/file-read-tool'
 import { fileWriteTool } from './tools/file-write-tool'
 import { fileEditTool } from './tools/file-edit-tool'
+import { filePatchTool } from './tools/file-patch-tool'
 import { globTool } from './tools/glob-tool'
 import { grepTool } from './tools/grep-tool'
 import { diagnosticsTool } from './tools/diagnostics-tool'
@@ -32,6 +34,7 @@ import { browserTools } from './tools/browser-tools'
 
 const BUILTIN_TOOLS: ToolDefinition[] = [
   bashTool,
+  ptyTool,
   fileReadTool,
   fileWriteTool,
   fileEditTool,
@@ -63,24 +66,33 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
 
 export class DefaultToolRegistry implements ToolRegistry {
   private tools: Map<string, ToolDefinition> = new Map()
+  private readonly fixed: ReadonlySet<string>
 
   constructor(initialTools?: ToolDefinition[]) {
     const tools = initialTools ?? BUILTIN_TOOLS
     for (const tool of tools) {
       this.tools.set(tool.name, tool)
     }
+    // apply_patch is swapped in for edit_file by applyModelProfile, so it
+    // belongs to the fixed set even though it arrives through register().
+    this.fixed = new Set([...tools.map((tool) => tool.name), filePatchTool.name])
   }
 
   list(): ProviderToolSchema[] {
-    const schemas: ProviderToolSchema[] = []
+    const fixed: ProviderToolSchema[] = []
+    const loaded: ProviderToolSchema[] = []
     for (const tool of Array.from(this.tools.values())) {
-      schemas.push({
+      ;(this.fixed.has(tool.name) ? fixed : loaded).push({
         name: tool.name,
         description: tool.description,
         inputSchema: tool.inputSchema,
       })
     }
-    return schemas
+    // Schemas are part of the provider's cached prefix. The fixed set is sorted
+    // (code-unit compare: locale-independent) so its order ignores history;
+    // tools registered later (MCP, skill) append, so a mid-session load never
+    // shifts a schema the provider has already cached.
+    return [...fixed.sort((a, b) => (a.name < b.name ? -1 : 1)), ...loaded]
   }
 
   requirements(): Readonly<Record<string, PermissionMode>> {
@@ -97,6 +109,10 @@ export class DefaultToolRegistry implements ToolRegistry {
 
   has(name: string): boolean {
     return this.tools.has(name)
+  }
+
+  pendingInput(name: string, args: unknown, ctx: ToolContext): readonly string[] {
+    return this.tools.get(name)?.pendingInput?.(args, ctx) ?? []
   }
 
   async execute(name: string, args: unknown, ctx: ToolContext): Promise<ToolResult> {

@@ -1,20 +1,19 @@
 import React, { useEffect, useRef, useState } from 'react'
 import { Box, Text, useInput } from 'ink'
-import { spawn } from 'node:child_process'
 import { importAntigravityCliAuth, loginAntigravity } from '@orchentra/cli-api'
 import { THEME } from '../theme'
-
-const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏']
+import { SPINNER } from '../figures'
+import { pickShimmer, useShimmer } from '../hooks/use-shimmer'
+import { openInBrowser, useFlashThenComplete, type LoginCardResult } from './login-shared'
 
 export interface AntigravityLoginCardProps {
-  readonly onComplete: (result: { ok: boolean; message: string; path?: string }) => void
+  readonly onComplete: (result: LoginCardResult) => void
 }
 
-type Phase = { kind: 'waiting' } | { kind: 'exchanging' } | { kind: 'done'; ok: boolean; message: string }
+type Phase = { kind: 'waiting' } | ({ kind: 'done' } & LoginCardResult)
 
 export function AntigravityLoginCard(props: AntigravityLoginCardProps): React.ReactElement {
   const [phase, setPhase] = useState<Phase>({ kind: 'waiting' })
-  const [spinnerFrame, setSpinnerFrame] = useState(0)
   const [authUrl, setAuthUrl] = useState<string | null>(null)
   const completedRef = useRef(false)
   const startedRef = useRef(false)
@@ -54,17 +53,13 @@ export function AntigravityLoginCard(props: AntigravityLoginCardProps): React.Re
       })
   }, [])
 
-  useEffect(() => {
-    if (phase.kind === 'done') return
-    const id = setInterval(() => setSpinnerFrame((f) => (f + 1) % SPINNER.length), 100)
-    return () => clearInterval(id)
-  }, [phase.kind])
+  const spinner = pickShimmer(SPINNER, useShimmer({ active: phase.kind !== 'done', intervalMs: 100 }))
+  useFlashThenComplete(phase.kind === 'done' ? phase : null, props.onComplete)
 
-  function finish(result: { ok: boolean; message: string; path?: string }): void {
+  function finish(result: LoginCardResult): void {
     if (completedRef.current) return
     completedRef.current = true
-    setPhase({ kind: 'done', ok: result.ok, message: result.message })
-    setTimeout(() => props.onComplete(result), result.ok ? 600 : 1200)
+    setPhase({ kind: 'done', ...result })
   }
 
   useInput(
@@ -87,7 +82,7 @@ export function AntigravityLoginCard(props: AntigravityLoginCardProps): React.Re
         Sign in with Google (Antigravity)
       </Text>
       <Box height={1} />
-      {renderPhase(phase, spinnerFrame, authUrl)}
+      {renderPhase(phase, spinner, authUrl)}
       <Box height={1} />
       <Text dimColor>
         {phase.kind === 'done' ? (phase.ok ? 'Press Enter to continue' : 'Press Enter to dismiss') : '[q] cancel'}
@@ -96,7 +91,7 @@ export function AntigravityLoginCard(props: AntigravityLoginCardProps): React.Re
   )
 }
 
-function renderPhase(phase: Phase, spinnerFrame: number, authUrl: string | null): React.ReactElement {
+function renderPhase(phase: Phase, spinner: string, authUrl: string | null): React.ReactElement {
   if (phase.kind === 'done') {
     return (
       <Text>
@@ -108,29 +103,11 @@ function renderPhase(phase: Phase, spinnerFrame: number, authUrl: string | null)
   return (
     <Box flexDirection="column">
       <Text>
-        <Text color={THEME.accent}>{SPINNER[spinnerFrame]}</Text>{' '}
+        <Text color={THEME.accent}>{spinner}</Text>{' '}
         {authUrl ? 'Approve access in the browser…' : 'Opening browser to Google…'}
       </Text>
       <Text dimColor>Use the account carrying your AI Pro or Ultra plan.</Text>
       {authUrl ? <Text dimColor>{`If the browser didn't open: ${authUrl}`}</Text> : null}
     </Box>
   )
-}
-
-function openInBrowser(url: string): void {
-  const platform = process.platform
-  const cmd = platform === 'darwin' ? 'open' : platform === 'win32' ? 'start' : 'xdg-open'
-  try {
-    const child = spawn(cmd, platform === 'win32' ? ['', url] : [url], {
-      stdio: 'ignore',
-      detached: true,
-      shell: platform === 'win32',
-    })
-    child.on('error', () => {
-      /* ignore — user can copy URL manually */
-    })
-    child.unref()
-  } catch {
-    /* ignore */
-  }
 }

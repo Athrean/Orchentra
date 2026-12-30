@@ -1,8 +1,27 @@
-import { describe, expect, test } from 'bun:test'
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { CodexBackendProvider, OpenAiCompatProvider, ResponsesProvider, saveCredential } from '@orchentra/cli-api'
 
 import { createProvider, resolveModelAlias, thinkingTokenBudgetForEffort } from '../src/provider-factory'
 
 describe('provider factory', () => {
+  let cacheDir: string
+  let prevCacheHome: string | undefined
+
+  beforeEach(() => {
+    cacheDir = mkdtempSync(join(tmpdir(), 'orchentra-pf-cache-'))
+    prevCacheHome = process.env['XDG_CACHE_HOME']
+    process.env['XDG_CACHE_HOME'] = cacheDir
+  })
+
+  afterEach(() => {
+    if (prevCacheHome === undefined) delete process.env['XDG_CACHE_HOME']
+    else process.env['XDG_CACHE_HOME'] = prevCacheHome
+    rmSync(cacheDir, { recursive: true, force: true })
+  })
+
   test.each([
     ['opus', 'claude-opus-5', 'anthropic'],
     ['fable', 'claude-fable-5-1', 'anthropic'],
@@ -34,6 +53,85 @@ describe('provider factory', () => {
 
     expect(model).toBe(expectedModel)
     expect(resolved.providerName).toBe(expectedProviderName)
+  })
+
+  describe('OpenAI endpoints', () => {
+    const keys = ['CODEX_HOME', 'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'XDG_CONFIG_HOME'] as const
+    const saved = new Map<string, string | undefined>()
+
+    beforeEach(() => {
+      for (const key of keys) saved.set(key, process.env[key])
+      delete process.env['CODEX_HOME']
+      process.env['XDG_CONFIG_HOME'] = cacheDir
+      process.env['OPENAI_API_KEY'] = 'test-key'
+      delete process.env['OPENAI_BASE_URL']
+    })
+
+    afterEach(() => {
+      for (const [key, value] of saved) {
+        if (value === undefined) delete process.env[key]
+        else process.env[key] = value
+      }
+    })
+
+    test.each(['gpt-6.3-astra', 'gpt-5', 'gpt-5.5', 'codex/mini', 'o3'])('%s uses Responses by default', (model) => {
+      expect(createProvider(model).provider).toBeInstanceOf(ResponsesProvider)
+    })
+
+    test.each(['', '   ', 'https://api.openai.com/v1/'])('uses Responses with OpenAI base URL "%s"', (url) => {
+      process.env['OPENAI_BASE_URL'] = url
+      expect(createProvider('gpt-6.3-astra').provider).toBeInstanceOf(ResponsesProvider)
+    })
+
+    test.each(['http://127.0.0.1:8080/v1', 'https://api.openai.com.example.test/v1', 'invalid'])(
+      'keeps chat completions for custom base URL %s',
+      (url) => {
+        process.env['OPENAI_BASE_URL'] = url
+        expect(createProvider('gpt-6.3-astra').provider).toBeInstanceOf(OpenAiCompatProvider)
+      },
+    )
+
+    test('keeps older chat models and OpenRouter on chat completions', () => {
+      expect(createProvider('gpt-4o').provider).toBeInstanceOf(OpenAiCompatProvider)
+      expect(createProvider('openai/gpt-6.3-astra').provider).toBeInstanceOf(OpenAiCompatProvider)
+    })
+
+    test.each(['', '   '])('chat completions uses the stored key and default URL for blank env "%s"', async (blank) => {
+      process.env['OPENAI_API_KEY'] = blank
+      process.env['OPENAI_BASE_URL'] = blank
+      saveCredential('openai', { apiKey: 'saved-key' })
+      const originalFetch = globalThis.fetch
+      const calls: unknown[] = []
+      globalThis.fetch = (async (url: string, init: RequestInit) => {
+        calls.push([url, new Headers(init.headers).get('Authorization')])
+        return new Response('data: [DONE]\n\n')
+      }) as typeof fetch
+      try {
+        const model = 'gpt-4o'
+        await Array.fromAsync(
+          createProvider(model).provider.stream({
+            model,
+            systemStatic: '',
+            systemDynamic: '',
+            messages: [{ role: 'user', content: 'hello' }],
+            tools: [],
+            maxOutputTokens: 1024,
+          }),
+        )
+        expect(calls).toEqual([['https://api.openai.com/v1/chat/completions', 'Bearer saved-key']])
+      } finally {
+        globalThis.fetch = originalFetch
+      }
+    })
+
+    test('a ChatGPT login selects the Codex backend unless an explicit key wins', () => {
+      saveCredential('openai', { accessToken: 'test-token', extra: { source: 'codex-chatgpt' } })
+      expect(createProvider('gpt-6.3-astra').provider).toBeInstanceOf(ResponsesProvider)
+      process.env['OPENAI_API_KEY'] = '   '
+      expect(createProvider('gpt-6.3-astra').provider).toBeInstanceOf(CodexBackendProvider)
+      delete process.env['OPENAI_API_KEY']
+      expect(createProvider('gpt-6.3-astra').provider).toBeInstanceOf(CodexBackendProvider)
+    })
   })
 
   test('user aliases win over builtin aliases', () => {

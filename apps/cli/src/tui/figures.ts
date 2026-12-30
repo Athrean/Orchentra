@@ -15,3 +15,6 @@ export const FIGURES = {
   arrowUp: '↑',
   arrowDown: '↓',
 } as const
+
+/** Braille spinner frames, shared by every theme and every inline spinner. */
+export const SPINNER = ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'] as const

@@ -202,4 +202,11 @@ export {
   type CreatePullRequestInput,
 } from './github'
 
-export { ResponsesProvider, buildResponsesBody, type ResponsesConfig } from './responses/index'
+export { OPENAI_RESPONSES_CONFIG, ResponsesProvider, buildResponsesBody, type ResponsesConfig } from './responses/index'
+export {
+  discoverModels,
+  routesToSection,
+  type DiscoveredModel,
+  type ProviderDiscoveryResult,
+  type DiscoverModelsOptions,
+} from './models/discover'

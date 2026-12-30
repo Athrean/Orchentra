@@ -19,6 +19,17 @@ export interface RunProcessOptions {
   stdin?: string
 }
 
+/**
+ * Shell for commands the model writes. It writes bash, and where `sh` is dash that
+ * breaks globs in redirections, `[[`, `time`, arrays and `echo '\n'`, often quietly.
+ * `env` is the environment the command will run with.
+ */
+export function commandShell(env: Record<string, string | undefined> = process.env): 'bash' | 'sh' {
+  // Without PATH here, Bun looks it up as it was when this process started.
+  // An unset PATH means the system default.
+  return Bun.which('bash', { PATH: env.PATH ?? '/usr/bin:/bin' }) ? 'bash' : 'sh'
+}
+
 export async function runProcess(command: string[], options: RunProcessOptions = {}): Promise<ProcessResult> {
   const proc = Bun.spawn(command, {
     cwd: options.cwd,
@@ -113,6 +124,20 @@ export function gitCommandEnv(source: Record<string, string | undefined> = proce
   }
   for (const key of GIT_REPO_DISCOVERY_KEYS) delete env[key]
   return env
+}
+
+/**
+ * Run git. Minimal containers often have no git, so an ENOENT spawn failure is
+ * reported as exit 127, which callers already treat as "not a repository".
+ * Every other spawn error is rethrown.
+ */
+export async function runGit(args: string[], options: RunProcessOptions = {}): Promise<ProcessResult> {
+  try {
+    return await runProcess(['git', ...args], options)
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT')) throw error
+    return { stdout: '', stderr: error.message, exitCode: 127 }
+  }
 }
 
 /** Trimmed stdout of a git command run against `cwd`, or null if it failed. */

@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import {
   EXECUTION_PROFILE_ENV,
+  agentSystemPrompt,
   executionProfilePrompt,
   isExecutionProfile,
   resolveExecutionProfile,
@@ -27,6 +28,13 @@ describe('execution profiles', () => {
     expect(() => resolveExecutionProfile({ env: { [EXECUTION_PROFILE_ENV]: 'typo' } })).toThrow(
       /invalid execution profile/,
     )
+  })
+
+  test('minimal requires end-to-end execution without user input', () => {
+    const prompt = agentSystemPrompt('minimal')
+    expect(prompt).toContain('non-interactive terminal coding agent')
+    expect(prompt).toContain('No user can reply: never stop to ask questions')
+    expect(prompt).toContain('complete the task end to end with the tools')
   })
 
   test('direct adds no prompt text; experimental RLM names active and pending capabilities', () => {

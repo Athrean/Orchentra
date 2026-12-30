@@ -1,18 +1,23 @@
-import React from 'react'
+import React, { memo } from 'react'
 import { Box, Text } from 'ink'
 import { formatUsd, pricingForModel, type UsageTotals } from '@orchentra/cli-core'
-import { BRAND_GREEN, type TranscriptRow } from '../types'
+import { isIdeTerminal } from '../../render/banner'
+import type { TranscriptRow } from '../types'
 import { THEME } from '../theme'
+import { THEMES, type Theme } from '../theme-registry'
 import { FIGURES } from '../figures'
 import { completionVerbForId } from '../components/loading-verbs'
 import { CardSections } from '../components/CardSections'
 import { CollapsibleBlock } from '../components/CollapsibleBlock'
-import { DiffView, looksLikeDiff } from '../components/DiffView'
+import { classifyDiffLine, DiffView, looksLikeDiff } from '../components/DiffView'
 import { MarkdownView } from '../components/MarkdownView'
 import { ReasoningBlock } from '../components/ReasoningBlock'
 import { previewToolResult } from '../components/tool-preview'
 
+import { useColumns } from '../columns'
+
 interface RowProps {
+  readonly width?: number
   readonly row: TranscriptRow
   readonly streaming?: boolean
   /**
@@ -22,53 +27,66 @@ interface RowProps {
    * recent active call.
    */
   readonly dim?: boolean
+  // Never read: `THEME` and the terminal width are globals sampled at render,
+  // so these exist to invalidate the memo after `/theme` or a resize.
+  readonly theme?: Theme
+  readonly generation?: React.Key
 }
 
-export function TranscriptRowView(props: RowProps): React.ReactElement {
+export const TranscriptRowView = memo(function TranscriptRowView(props: RowProps): React.ReactElement {
   const { row, dim } = props
+  const width = useColumns(props.width)
   switch (row.kind) {
     case 'user':
       return (
-        <Box paddingX={1} flexDirection="row">
-          <Text color={BRAND_GREEN} bold>
-            {'> '}
+        <Box width={width} paddingX={1} flexDirection="row">
+          <Text color={THEME.brand} bold>
+            {`${THEME === THEMES.dark && isIdeTerminal() ? '>' : THEME.prompt} `}
           </Text>
-          <Text>{row.text}</Text>
+          <Box width={width - 4}>
+            <Text>{row.text}</Text>
+          </Box>
         </Box>
       )
     case 'assistant':
       return (
-        <Box paddingX={1} flexDirection="row">
+        <Box width={width} paddingX={1} flexDirection="row">
           <Text color={THEME.brand} bold>
             {`${THEME.dot} `}
           </Text>
-          <Box flexDirection="column" flexGrow={1}>
-            <MarkdownView text={row.text} streaming={props.streaming} />
+          <Box flexDirection="column" width={width - 4}>
+            <MarkdownView width={width - 4} text={row.text} streaming={props.streaming} />
           </Box>
         </Box>
       )
-    case 'tool_call':
+    case 'tool_call': {
+      const marker = THEME === THEMES.dark && row.completedAt !== undefined ? FIGURES.toolCall : THEME.dot
       return (
-        <Box paddingX={1} flexDirection="row">
+        <Box width={width} paddingX={1} flexDirection="row">
           <Text color={dim ? THEME.muted : THEME.brand} bold={!dim}>
-            {`${FIGURES.toolCall} `}
+            {`${marker} `}
           </Text>
-          <Text color={dim ? THEME.muted : undefined} bold={!dim}>
-            {row.name}
-          </Text>
-          <Text dimColor>{`(${summarizeToolArgs(row.input)}${row.streaming ? '…' : ''})`}</Text>
+          <Box width={width - 4}>
+            <Text>
+              <Text color={dim ? THEME.muted : undefined} bold>
+                {row.name}
+              </Text>
+              <Text dimColor>{`(${summarizeToolArgs(row.input)}${row.streaming ? '…' : ''})`}</Text>
+            </Text>
+          </Box>
         </Box>
       )
+    }
     case 'tool_result': {
       if (!row.isError && looksLikeDiff(row.preview)) {
         return (
-          <Box paddingX={1} flexDirection="column">
+          <Box width={width} paddingX={1} flexDirection="column">
             <Box flexDirection="row">
               <Text color={THEME.muted}>{'  ⎿  '}</Text>
-              <Text dimColor>diff</Text>
+              <Text dimColor>{diffSummary(row.preview)}</Text>
             </Box>
             <Box marginLeft={5}>
-              <DiffView text={row.preview} maxLines={row.expanded ? 1000 : 40} />
+              <DiffView width={width - 7} text={row.preview} maxLines={row.expanded ? 1000 : 40} />
             </Box>
           </Box>
         )
@@ -77,30 +95,12 @@ export function TranscriptRowView(props: RowProps): React.ReactElement {
       const result = row.expanded
         ? previewToolResult(row.preview, { maxLines: 3, maxChars: 240, full: true })
         : collapsedView
-      const hiddenWhenCollapsed = collapsedView.truncated ? collapsedView.hiddenLines : 0
-      if (row.isError) {
-        return (
-          <Box paddingX={1} flexDirection="column">
-            {result.lines.map((line, i) => (
-              <Box key={i} flexDirection="row">
-                <Text color={THEME.muted}>{i === 0 ? '  ⎿  ' : '     '}</Text>
-                <Text color={THEME.warn}>{line}</Text>
-              </Box>
-            ))}
-            {result.truncated ? (
-              <Box flexDirection="row">
-                <Text color={THEME.muted}>{'     '}</Text>
-                <Text
-                  dimColor
-                >{`… +${result.hiddenLines} line${result.hiddenLines === 1 ? '' : 's'} (ctrl+o to expand)`}</Text>
-              </Box>
-            ) : null}
-          </Box>
-        )
-      }
+      const hiddenWhenCollapsed = collapsedView.truncated ? Math.max(1, collapsedView.hiddenLines) : 0
       return (
-        <Box paddingX={1}>
+        <Box width={width} paddingX={1}>
           <CollapsibleBlock
+            width={width - 2}
+            error={row.isError}
             lines={result.lines}
             expanded={row.expanded}
             collapsedTo={result.lines.length}
@@ -111,7 +111,7 @@ export function TranscriptRowView(props: RowProps): React.ReactElement {
     }
     case 'system':
       return (
-        <Box paddingX={1}>
+        <Box width={width} paddingX={1}>
           <Text color={row.tone === 'warn' ? THEME.warn : THEME.accent} dimColor>
             {row.text}
           </Text>
@@ -119,23 +119,23 @@ export function TranscriptRowView(props: RowProps): React.ReactElement {
       )
     case 'error':
       return (
-        <Box paddingX={1}>
+        <Box width={width} paddingX={1}>
           <Text color={THEME.warn}>Error: {row.message}</Text>
         </Box>
       )
     case 'compacted':
       return (
-        <Box paddingX={1}>
+        <Box width={width} paddingX={1}>
           <Text dimColor>
             Context compacted: {row.dropped} messages dropped, ~{row.saved} tokens saved
           </Text>
         </Box>
       )
     case 'reasoning':
-      return <ReasoningBlock row={row} />
+      return <ReasoningBlock width={width} row={row} />
     case 'stream':
       return (
-        <Box paddingX={1} flexDirection="column">
+        <Box width={width} paddingX={1} flexDirection="column">
           {row.label ? (
             <Text color={THEME.brand} bold>
               {row.label}
@@ -146,7 +146,7 @@ export function TranscriptRowView(props: RowProps): React.ReactElement {
       )
     case 'card':
       return (
-        <Box paddingX={1} flexDirection="column">
+        <Box width={width} paddingX={1} flexDirection="column">
           {row.title ? (
             <Text bold color={THEME.brand}>
               {row.title}
@@ -159,11 +159,11 @@ export function TranscriptRowView(props: RowProps): React.ReactElement {
       )
     case 'done':
       return (
-        <Box paddingX={1} flexDirection="row">
-          <Text color={BRAND_GREEN} bold>
+        <Box width={width} paddingX={1} flexDirection="row">
+          <Text color={THEME.brand} bold>
             {THEME.check}
           </Text>
-          <Text color={BRAND_GREEN}> {completionVerbForId(row.id)}</Text>
+          <Text color={THEME.brand}> {completionVerbForId(row.id)}</Text>
           <Text dimColor>
             {' '}
             ({row.steps} step{row.steps === 1 ? '' : 's'}) · {row.usage.inputTokens}↓ {row.usage.outputTokens}↑
@@ -172,6 +172,17 @@ export function TranscriptRowView(props: RowProps): React.ReactElement {
         </Box>
       )
   }
+})
+
+function diffSummary(preview: string): string {
+  let added = 0
+  let removed = 0
+  for (const line of preview.split('\n')) {
+    const { kind } = classifyDiffLine(line)
+    if (kind === 'add') added++
+    if (kind === 'del') removed++
+  }
+  return `diff (+${added}, -${removed})`
 }
 
 function truncate(text: string, max: number): string {

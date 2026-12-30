@@ -2,14 +2,16 @@ import type { ToolCall, UsageTotals } from './events'
 import type { ImageContent } from './image'
 
 /**
- * A signed extended-thinking block from the provider. Anthropic requires the
- * previous assistant turn's thinking blocks (with their signatures) to be
- * replayed verbatim when continuing after tool results — dropping them breaks
- * the continuation.
+ * Replay Anthropic thinking with its signature or OpenAI reasoning with its
+ * opaque encrypted content and item id. Only the text is for display.
  */
 export interface ThinkingBlock {
   thinking: string
   signature?: string
+  id?: string
+  encryptedContent?: string
+  /** Only the issuing backend can replay encrypted reasoning. */
+  encryptedSource?: string
 }
 
 export interface ChatMessage {
@@ -67,6 +69,14 @@ export interface ThinkingSignature {
   signature: string
 }
 
+export interface ReasoningItemDelta {
+  kind: 'reasoning-item'
+  id?: string
+  encryptedContent: string
+  encryptedSource?: string
+  summary?: string
+}
+
 export interface ToolUseDelta {
   kind: 'tool-use'
   call: ToolCall
@@ -102,7 +112,14 @@ export interface FinishDelta {
 }
 
 export type ProviderStreamEvent =
-  TextDelta | ThinkingDelta | ThinkingSignature | ToolUseDelta | ToolArgsDelta | UsageDelta | FinishDelta
+  | TextDelta
+  | ThinkingDelta
+  | ThinkingSignature
+  | ReasoningItemDelta
+  | ToolUseDelta
+  | ToolArgsDelta
+  | UsageDelta
+  | FinishDelta
 
 export interface Provider {
   stream(request: ProviderRequest): AsyncIterable<ProviderStreamEvent>

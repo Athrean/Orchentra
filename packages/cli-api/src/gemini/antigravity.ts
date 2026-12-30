@@ -26,6 +26,12 @@ const GOOGLE_TOKEN_URL = 'https://oauth2.googleapis.com/token'
 /** Antigravity's Code Assist host. The `daily-` prefix is not a staging marker. */
 export const ANTIGRAVITY_ENDPOINT = 'https://daily-cloudcode-pa.googleapis.com'
 
+/**
+ * Antigravity CLI User-Agent. Code Assist gates subscription models (e.g.
+ * Neon, Carbon, Helium) behind the `antigravity/cli/<ver>` agent string.
+ */
+export const ANTIGRAVITY_USER_AGENT = 'antigravity/cli/99.0.0'
+
 const DEFAULT_SCOPES = [
   'https://www.googleapis.com/auth/cloud-platform',
   'https://www.googleapis.com/auth/userinfo.email',

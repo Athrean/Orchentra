@@ -43,14 +43,19 @@ class InMemoryKeychain implements KeychainShim {
 }
 
 let home: string
+let previousConfigHome: string | undefined
 let kc: InMemoryKeychain
 
 beforeEach(() => {
+  previousConfigHome = process.env.XDG_CONFIG_HOME
+  delete process.env.XDG_CONFIG_HOME
   home = mkdtempSync(join(tmpdir(), 'orchentra-kc-'))
   kc = new InMemoryKeychain()
 })
 
 afterEach(() => {
+  if (previousConfigHome === undefined) delete process.env.XDG_CONFIG_HOME
+  else process.env.XDG_CONFIG_HOME = previousConfigHome
   rmSync(home, { recursive: true, force: true })
 })
 
@@ -107,6 +112,17 @@ describe('getCredentialAsync', () => {
     const got = await getCredentialAsync('anthropic', home, kc)
     expect(got?.apiKey).toBe('sk-file')
     expect(loadCredentials(home).providers.anthropic?.apiKey).toBe('sk-file')
+  })
+
+  test('migrate: false reads both stores without writing to either', async () => {
+    saveCredential('anthropic', { apiKey: 'sk-file' }, home)
+    const got = await getCredentialAsync('anthropic', home, kc, { migrate: false })
+    expect(got?.apiKey).toBe('sk-file')
+    expect(await kc.findCredentials(KEYCHAIN_SERVICE)).toEqual([])
+    expect(loadCredentials(home).providers.anthropic?.apiKey).toBe('sk-file')
+
+    await kc.setPassword(KEYCHAIN_SERVICE, 'openai', JSON.stringify({ apiKey: 'sk-kc' }))
+    expect((await getCredentialAsync('openai', home, kc, { migrate: false }))?.apiKey).toBe('sk-kc')
   })
 
   test('returns null when both keychain and file miss', async () => {

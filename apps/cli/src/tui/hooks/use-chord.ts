@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef } from 'react'
 import type { Key } from 'ink'
 
 /**
@@ -97,7 +97,9 @@ export function useChord(
   onMatch: () => void,
 ): ChordInterceptor {
   const onMatchRef = useRef(onMatch)
-  onMatchRef.current = onMatch
+  useLayoutEffect(() => {
+    onMatchRef.current = onMatch
+  })
 
   const chord = useMemo(
     () =>

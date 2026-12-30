@@ -42,29 +42,28 @@ async function main(argv: string[]): Promise<number> {
     }
 
     case 'eval': {
+      const shared = {
+        corpus: action.corpus,
+        id: action.id,
+        model: action.model,
+        k: action.k,
+        out: action.out,
+        executionProfile: action.executionProfile,
+      }
+      if (action.abExecutionProfiles) {
+        const { runEvalExecutionProfilesAbCommand } = await import('./commands/run-eval-diff')
+        return runEvalExecutionProfilesAbCommand(shared)
+      }
       if (action.abProfiles) {
         const { runEvalProfilesAbCommand } = await import('./commands/run-eval-diff')
-        return runEvalProfilesAbCommand({
-          corpus: action.corpus,
-          id: action.id,
-          model: action.model,
-          k: action.k,
-          out: action.out,
-        })
+        return runEvalProfilesAbCommand(shared)
       }
       if (action.against) {
         const { runEvalDiffCommand } = await import('./commands/run-eval-diff')
-        return runEvalDiffCommand({
-          corpus: action.corpus,
-          id: action.id,
-          model: action.model,
-          k: action.k,
-          out: action.out,
-          against: action.against,
-        })
+        return runEvalDiffCommand({ ...shared, against: action.against })
       }
       const { runEvalCommand } = await import('./commands/run-eval')
-      return runEvalCommand({ corpus: action.corpus, id: action.id, model: action.model, k: action.k, out: action.out })
+      return runEvalCommand(shared)
     }
 
     case 'regressions': {
@@ -98,22 +97,16 @@ async function main(argv: string[]): Promise<number> {
       })
     }
 
-    case 'prompt': {
-      const { runRepl } = await import('./repl')
-      return runRepl({
-        model: action.model,
-        permissionMode: action.permissionMode,
-        cwd: process.cwd(),
-        prompt: action.prompt,
-      })
-    }
-
+    case 'prompt':
     case 'repl': {
       const { runRepl } = await import('./repl')
       return runRepl({
         model: action.model,
         permissionMode: action.permissionMode,
         cwd: process.cwd(),
+        prompt: action.kind === 'prompt' ? action.prompt : undefined,
+        executionProfile: action.executionProfile,
+        effort: action.effort,
       })
     }
 

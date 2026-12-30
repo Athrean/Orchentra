@@ -146,13 +146,17 @@ function extractRlmConfig(merged: Record<string, unknown>): RuntimeFeatureConfig
 function extractExecutionProfile(merged: Record<string, unknown>): RuntimeFeatureConfig['executionProfile'] {
   if (merged.executionProfile === undefined) return 'direct'
   if (isExecutionProfile(merged.executionProfile)) return merged.executionProfile
-  throw new Error(`invalid executionProfile ${JSON.stringify(merged.executionProfile)}; expected direct or rlm`)
+  throw new Error(
+    `invalid executionProfile ${JSON.stringify(merged.executionProfile)}; expected direct or rlm or minimal`,
+  )
+}
+
+function positiveInt(v: unknown): number | undefined {
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined
 }
 
 function extractSubagentsConfig(merged: Record<string, unknown>): SubagentsFeatureConfig {
   const sub = isPlainObject(merged.subagents) ? (merged.subagents as Record<string, unknown>) : {}
-  const positiveInt = (v: unknown): number | undefined =>
-    typeof v === 'number' && Number.isInteger(v) && v > 0 ? v : undefined
   return {
     maxDepth: positiveInt(sub.maxDepth),
     maxConcurrent: positiveInt(sub.maxConcurrent),
@@ -167,6 +171,8 @@ function extractBudgetConfig(merged: Record<string, unknown>): BudgetFeatureConf
   const budget = isPlainObject(merged.budget) ? (merged.budget as Record<string, unknown>) : {}
   const positive = (v: unknown): number | undefined => (typeof v === 'number' && v > 0 ? v : undefined)
   return {
+    maxSteps: positiveInt(budget.maxSteps),
+    maxTokens: positiveInt(budget.maxTokens),
     maxCostUsd: positive(budget.maxCostUsd),
     warnCostUsd: positive(budget.warnCostUsd),
   }

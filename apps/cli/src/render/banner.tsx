@@ -5,6 +5,7 @@ import { Box, render, Text, useApp, useStdout } from 'ink'
 import type { PermissionMode } from '@orchentra/cli-core'
 import { THEME } from '../tui/theme'
 import { humanizeModelId } from '../model-catalog'
+import { MINI_LOGO_GLYPH, mascotLines, mascotWidth, type MascotSize } from './logo'
 
 export interface BannerOptions {
   readonly cliName: string
@@ -17,6 +18,7 @@ export interface BannerOptions {
   readonly sessionId?: string
   readonly sessionPath?: string
   readonly providerName?: string
+  readonly effort?: string
   readonly username?: string
   /**
    * Force the full bordered welcome card with tips even
@@ -28,69 +30,15 @@ export interface BannerOptions {
 }
 
 const TIPS: ReadonlyArray<readonly [string, string]> = [
-  ['/help', 'list commands grouped by category'],
-  ['/status', 'inspect session, config, usage, and stats'],
-  ['/skills', 'show loaded workspace skills'],
-  ['/review', 'verify changes by running real checks'],
+  ['/help', 'Browse commands'],
+  ['/model', 'Switch models'],
+  ['/status', 'Check session and usage'],
+  ['/review', 'Review changes'],
 ]
 
 const BOX_MAX_WIDTH = 110
 const BOX_MIN_WIDTH = 24
 const TIPS_BREAKPOINT = 80
-const COLUMN_GAP = 4
-
-const SMALL_MASCOT_LINES = ['  ▄██▄  ', '▄█ ▄▄ █▄', '▀█▄▄▄▄█▀'] as const
-
-const COMPACT_MASCOT_LINES = [
-  '   ▄▄██▀▀██▄▄',
-  ' ▄█▀   ▄▄   ▀█▄',
-  '▄█ ▄█▀▀▀▀▀█▄  █▄',
-  '███▀ ▄▄▄▄▄▄█▄ ▀█',
-  '██  █▀    ▀██  █',
-  '█  ██▄    ▄█  ██',
-  '█▄ ██▀▀██▀▀ ▄███',
-  '▀█  ▀▄▄▄▄▄▄█▀ █▀',
-  ' ▀█▄  ▀▀▀▀  ▄█▀',
-  '   ▀▀██▄▄██▀▀',
-] as const
-
-const FULL_MASCOT_LINES = [
-  '      ▄▄▄██████▄▄▄',
-  '    ▄██▀▀      ▀▀██▄',
-  '  ▄██▀   ▄▄▄▄▄    ▀██▄',
-  ' ██▀ ▄▄██▀▀▀▀▀██▄   ▀██',
-  '▄█▀▄██▀         ██▄  ▀█▄',
-  '████▀   ▄██████▄ ██   ██',
-  '███   ▄█▀▀     ▀███   ██',
-  '██   ██          ██   ██',
-  '██   ███▄      ▄██   ███',
-  '██   ██▀███▄▄███▀  ▄████',
-  '▀█▄  ▀█▄         ▄██▀▄█▀',
-  ' ██▄  ▀██▄▄▄▄▄▄███▀ ▄██',
-  '  ▀██▄   ▀▀▀▀▀▀▀  ▄██▀',
-  '    ▀██▄▄      ▄▄██▀',
-  '      ▀▀▀██████▀▀▀',
-] as const
-
-type MascotSize = 'small' | 'compact' | 'full'
-
-function maxLineWidth(lines: readonly string[]): number {
-  return Math.max(...lines.map((line) => line.length))
-}
-
-const COMPACT_MASCOT_WIDTH = maxLineWidth(COMPACT_MASCOT_LINES)
-const FULL_MASCOT_WIDTH = maxLineWidth(FULL_MASCOT_LINES)
-const SMALL_MASCOT_WIDTH = maxLineWidth(SMALL_MASCOT_LINES)
-
-function mascotLines(size: MascotSize): readonly string[] {
-  if (size === 'small') return SMALL_MASCOT_LINES
-  return size === 'full' ? FULL_MASCOT_LINES : COMPACT_MASCOT_LINES
-}
-
-function mascotWidth(size: MascotSize): number {
-  if (size === 'small') return SMALL_MASCOT_WIDTH
-  return size === 'full' ? FULL_MASCOT_WIDTH : COMPACT_MASCOT_WIDTH
-}
 
 /**
  * Detect when we're running inside an IDE-integrated terminal where line
@@ -112,12 +60,11 @@ function IdeCompactBanner(props: BannerOptions): React.ReactElement {
   const { stdout } = useStdout()
   const cols = stdout?.columns ?? 80
 
-  const provider = props.providerName ?? 'anthropic'
   const cwd = prettyCwd(props.cwd)
   const infoMaxWidth = Math.max(8, cols - 2)
 
-  const titleLine = `${capitalize(props.cliName)} v${props.cliVersion}`
-  const metaLine = `${humanizeModelId(props.model)} · ${provider}`
+  const titleLine = `${MINI_LOGO_GLYPH} ${capitalize(props.cliName)} v${props.cliVersion}`
+  const metaLine = modelLine(props)
   const markWidth = mascotWidth('small')
   const lines = mascotLines('small')
 
@@ -160,112 +107,53 @@ function BorderedBanner(props: BannerOptions): React.ReactElement {
   const { stdout } = useStdout()
   const cols = stdout?.columns ?? 80
 
-  const provider = props.providerName ?? 'anthropic'
   const cwd = prettyCwd(props.cwd)
   const username = props.username ?? process.env.USER ?? 'there'
 
   const boxWidth = Math.max(BOX_MIN_WIDTH, Math.min(cols - 2, BOX_MAX_WIDTH))
-  const innerWidth = Math.max(boxWidth - 6, 8)
-
+  const innerWidth = boxWidth - 6
   const showTips = cols >= TIPS_BREAKPOINT
-
-  const titleLabel = ` ${capitalize(props.cliName)} v${props.cliVersion} `
-  const dashesAfterTitle = Math.max(boxWidth - titleLabel.length - 3, 0)
-  const topBorder = `╭─${titleLabel}${'─'.repeat(dashesAfterTitle)}╮`
-
-  const meta = `${humanizeModelId(props.model)} · ${provider}`
-
-  if (!showTips) {
-    return (
-      <Box flexDirection="column" width={boxWidth}>
-        <Text color={THEME.brand}>{topBorder}</Text>
-        <Box
-          borderStyle="round"
-          borderTop={false}
-          borderColor={THEME.brand}
-          flexDirection="column"
-          alignItems="center"
-          paddingX={2}
-          paddingY={1}
-          width={boxWidth}
-        >
-          <MascotMark size="compact" />
-          <Box height={1} />
-          <Box width={innerWidth} justifyContent="center">
-            <Text bold wrap="truncate-end">{`Welcome back, ${username}!`}</Text>
-          </Box>
-          <Box height={1} />
-          <Box width={innerWidth} justifyContent="center">
-            <Text dimColor wrap="truncate-end">
-              {meta}
-            </Text>
-          </Box>
-          <Box width={innerWidth} justifyContent="center">
-            <Text dimColor wrap="truncate-end">
-              {cwd}
-            </Text>
-          </Box>
-        </Box>
-      </Box>
-    )
-  }
-
-  const mascotSize: MascotSize = 'full'
-  const leftWidth = Math.max(24, mascotWidth(mascotSize), Math.floor(innerWidth * 0.4))
-  const rightWidth = Math.max(innerWidth - leftWidth - COLUMN_GAP, 20)
+  const leftWidth = showTips ? Math.floor(innerWidth * 0.46) : innerWidth
+  const title = `${MINI_LOGO_GLYPH} ${capitalize(props.cliName)} v${props.cliVersion}`.slice(0, boxWidth - 7)
+  const topBorder = `╭─── ${title} ${'─'.repeat(boxWidth - title.length - 7)}╮`
 
   return (
     <Box flexDirection="column" width={boxWidth}>
       <Text color={THEME.brand}>{topBorder}</Text>
-      <Box
-        borderStyle="round"
-        borderTop={false}
-        borderColor={THEME.brand}
-        flexDirection="row"
-        paddingX={2}
-        paddingY={1}
-        width={boxWidth}
-      >
+      <Box borderStyle="round" borderTop={false} borderColor={THEME.brand} paddingX={2} width={boxWidth}>
         <Box flexDirection="column" alignItems="center" width={leftWidth}>
-          <MascotMark size={mascotSize} />
-          <Box height={1} />
-          <Box width={leftWidth} justifyContent="center">
-            <Text bold wrap="truncate-end">{`Welcome back, ${username}!`}</Text>
-          </Box>
-          <Box height={1} />
-          <Box width={leftWidth} justifyContent="center">
-            <Text dimColor wrap="truncate-end">
-              {meta}
-            </Text>
-          </Box>
-          <Box width={leftWidth} justifyContent="center">
-            <Text dimColor wrap="truncate-end">
-              {cwd}
-            </Text>
-          </Box>
+          <Text bold wrap="truncate-end">{`Welcome back, ${username}!`}</Text>
+          <MascotMark size={showTips ? 'full' : 'compact'} />
+          <Text dimColor wrap="truncate-end">{modelLine(props)}</Text>
+          <Text dimColor wrap="truncate-middle">
+            {cwd}
+          </Text>
         </Box>
-        <Box width={COLUMN_GAP} />
-        <Box flexDirection="column" width={rightWidth}>
-          <Box width={rightWidth}>
-            <Text color={THEME.brand} bold wrap="truncate-end">
-              Tips for getting started
-            </Text>
+        {showTips ? (
+          <Box
+            flexDirection="column"
+            justifyContent="center"
+            marginLeft={2}
+            paddingLeft={2}
+            borderStyle="single"
+            borderTop={false}
+            borderRight={false}
+            borderBottom={false}
+            borderDimColor
+          >
+            <Box marginBottom={1}>
+              <Text color={THEME.heading} bold>
+                Tips for getting started
+              </Text>
+            </Box>
+            {TIPS.map(([key, label]) => (
+              <Text key={key}>
+                <Text bold>{key.padEnd(9)}</Text>
+                <Text dimColor>{label}</Text>
+              </Text>
+            ))}
           </Box>
-          <Box height={1} />
-          {TIPS.map(([key, label], i) => {
-            const prefix = `${i + 1}. `
-            const consumed = prefix.length + key.length + 2
-            const avail = Math.max(0, rightWidth - consumed)
-            const labelTrunc = label.length > avail ? `${label.slice(0, Math.max(0, avail - 1))}…` : label
-            return (
-              <Box key={key} flexDirection="row" width={rightWidth}>
-                <Text color={THEME.brand}>{prefix}</Text>
-                <Text bold>{key}</Text>
-                <Text dimColor>{`  ${labelTrunc}`}</Text>
-              </Box>
-            )
-          })}
-        </Box>
+        ) : null}
       </Box>
     </Box>
   )
@@ -344,6 +232,12 @@ export async function printWelcomeBanner(opts: BannerOptions): Promise<void> {
 }
 
 export { useStdout }
+
+function modelLine(props: BannerOptions): string {
+  const provider = props.providerName ?? 'anthropic'
+  const effort = props.effort ? ` · ${props.effort}` : ''
+  return `${humanizeModelId(props.model)} · ${provider}${effort}`
+}
 
 function capitalize(value: string): string {
   if (value.length === 0) return value

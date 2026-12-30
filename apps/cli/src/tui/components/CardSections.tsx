@@ -18,7 +18,7 @@ export function CardSections(props: CardSectionsProps): React.ReactElement {
               {section.title}
             </Text>
           ) : null}
-          <KVList rows={section.rows.map((r) => ({ ...r }))} />
+          <KVList rows={section.rows} />
           {i < props.sections.length - 1 ? <Box height={1} /> : null}
         </Box>
       ))}

@@ -1,5 +1,8 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import { commandTail } from './classifier'
+import { permissionMatcher } from './pattern'
+import { shellLines, shellSubjects } from './shell-input'
 
 export type RuleDecision = 'allow' | 'deny'
 
@@ -13,7 +16,7 @@ export interface StoredPermissionRule {
 export type StoreVerdict = RuleDecision | 'unknown'
 
 export interface PermissionStore {
-  decide(toolName: string, input: unknown): StoreVerdict
+  decide(toolName: string, input: unknown, pendingInput?: readonly string[]): StoreVerdict
   remember(rule: StoredPermissionRule): void
   list(): readonly StoredPermissionRule[]
 }
@@ -43,14 +46,22 @@ export function createPermissionStore(opts: CreatePermissionStoreOptions = {}): 
   }
 
   return {
-    decide(toolName, input) {
-      const flat = flatten(toolName, input)
+    decide(toolName, input, pendingInput) {
+      if (!rules.length) return 'unknown'
+      const lines = shellLines({ name: toolName, input, pendingInput })
+      const subjects = lines ? shellSubjects(lines) : [JSON.stringify(input)]
+      // Keep raw matches for stored patterns. Denies also see normalized verbs
+      // and the original lines, including any queued terminal input.
+      const denySubjects = lines && subjects ? [...lines, ...subjects, ...subjects.map(commandTail)] : subjects
+      const ptyJson = lines && toolName === 'pty' ? JSON.stringify(input) : undefined
       let allow = false
       for (const r of rules) {
-        if (r.tool !== toolName) continue
-        if (!matches(r.pattern, flat)) continue
-        if (r.decision === 'deny') return 'deny'
-        allow = true
+        const bashDeny = lines && r.tool === 'bash' && r.decision === 'deny'
+        if (r.tool !== toolName && !bashDeny) continue
+        const hit = permissionMatcher(r.pattern)
+        if (r.decision === 'deny') {
+          if (!denySubjects || denySubjects.some(hit) || (!bashDeny && ptyJson && hit(ptyJson))) return 'deny'
+        } else if (subjects?.every(hit)) allow = true
       }
       return allow ? 'allow' : 'unknown'
     },
@@ -109,23 +120,6 @@ function loadRules(path: string, onWarn: (m: string) => void): StoredPermissionR
     })
   }
   return out
-}
-
-function flatten(toolName: string, input: unknown): string {
-  if (toolName === 'bash' && input && typeof input === 'object' && 'command' in input) {
-    const cmd = (input as { command: unknown }).command
-    if (typeof cmd === 'string') return cmd
-  }
-  return JSON.stringify(input)
-}
-
-function matches(pattern: string, value: string): boolean {
-  const re = new RegExp('^' + pattern.split('*').map(escapeRegex).join('.*') + '$')
-  return re.test(value)
-}
-
-function escapeRegex(s: string): string {
-  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 }
 
 function isRecord(v: unknown): v is Record<string, unknown> {

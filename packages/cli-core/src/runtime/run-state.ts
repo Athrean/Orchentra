@@ -1,4 +1,4 @@
-import type { ToolArtifact, ToolEvidence, ToolResultPayload } from './events'
+import type { ToolArtifact, ToolEffectStep, ToolEvidence, ToolResultPayload } from './events'
 
 /** States in the long-horizon harness loop. Terminal states never re-enter PLAN. */
 export type HarnessState = 'PLAN' | 'EXECUTE' | 'OBSERVE' | 'ASSERT' | 'GATE' | 'EMIT' | 'DONE' | 'QUARANTINE'
@@ -21,6 +21,8 @@ export interface GateTrial {
   readonly passed: boolean
   readonly summary: string
   readonly traceId?: string
+  /** Replay was not executed (e.g. no replay executor is configured). */
+  readonly skipped?: boolean
 }
 
 export interface GateDecisionRecord {
@@ -29,6 +31,8 @@ export interface GateDecisionRecord {
   readonly summary: string
   readonly missingObligations: readonly string[]
   readonly trials: readonly GateTrial[]
+  /** True when the gate passed on evidence alone without replay trials. */
+  readonly replaySkipped?: boolean
 }
 
 export interface RunRetryCounters {
@@ -84,7 +88,44 @@ export function transitionRunState(state: RunState, next: HarnessState, at: stri
 }
 
 export function recordToolResult(state: RunState, result: ToolResultPayload, at: string): RunState {
-  const evidence = result.isError ? state.evidence : mergeEvidence(state.evidence, result.evidence ?? [])
+  const orderedSteps = effectStepsFor(result)
+  if (orderedSteps && orderedSteps.length > 0) {
+    let evidence = state.evidence
+    let artifacts = state.artifacts
+    let ownedResources = state.ownedResources
+    let anyStepMutated = false
+    for (const step of orderedSteps) {
+      const stepResult: ToolResultPayload = {
+        id: result.id,
+        content: '',
+        isError: step.isError === true,
+        ...(step.images && step.images.length > 0 ? { images: [...step.images] } : {}),
+        ...(step.evidence ? { evidence: [...step.evidence] } : {}),
+        ...(step.artifacts ? { artifacts: [...step.artifacts] } : {}),
+        ...(step.mutatesWorkspace === true ? { mutatesWorkspace: true } : {}),
+      }
+      const mutation = resultMutatesWorkspace(stepResult)
+      if (mutation) anyStepMutated = true
+      // Replay ordered nested effects: each mutation invalidates prior
+      // evidence, and verification after the last mutation survives.
+      const priorEvidence = mutation ? [] : evidence
+      evidence = stepResult.isError
+        ? priorEvidence
+        : mergeEvidence(priorEvidence, acceptedEvidence(stepResult, mutation))
+      artifacts = stepResult.isError ? artifacts : mergeArtifacts(artifacts, stepResult.artifacts ?? [])
+      ownedResources = inferOwnedResources(ownedResources, stepResult)
+    }
+    // A composite result can also carry an explicit top-level mutation not
+    // attributed to a step; treat it as occurring after the recorded steps.
+    const topLevelMutates = result.mutatesWorkspace === true || dataEffects(result)?.mutatesWorkspace === true
+    if (topLevelMutates && !anyStepMutated) evidence = []
+    return { ...state, evidence, artifacts, ownedResources, updatedAt: at }
+  }
+  const mutation = resultMutatesWorkspace(result)
+  // A workspace edit invalidates earlier verification evidence; the agent
+  // must verify again after its last edit.
+  const priorEvidence = mutation ? [] : state.evidence
+  const evidence = result.isError ? priorEvidence : mergeEvidence(priorEvidence, acceptedEvidence(result, mutation))
   const artifacts = result.isError ? state.artifacts : mergeArtifacts(state.artifacts, result.artifacts ?? [])
   const ownedResources = inferOwnedResources(state.ownedResources, result)
   return { ...state, evidence, artifacts, ownedResources, updatedAt: at }
@@ -172,6 +213,74 @@ function copyGateDecision(decision: GateDecisionRecord): GateDecisionRecord {
     missingObligations: [...decision.missingObligations],
     trials: decision.trials.map((trial) => ({ ...trial })),
   }
+}
+
+function dataEffects(result: ToolResultPayload): {
+  readonly steps: readonly ToolEffectStep[] | undefined
+  readonly mutatesWorkspace?: boolean
+} | null {
+  const data = result.data
+  if (!data || typeof data !== 'object') return null
+  const effects = (data as { effects?: unknown }).effects
+  if (!effects || typeof effects !== 'object') return null
+  const record = effects as Record<string, unknown>
+  if (!Array.isArray(record.images) || !Array.isArray(record.evidence) || !Array.isArray(record.artifacts)) {
+    return null
+  }
+  const steps = Array.isArray(record.steps) ? (record.steps as ToolEffectStep[]) : undefined
+  if (steps && steps.length > 0) {
+    return {
+      steps,
+      ...(record.mutatesWorkspace === true ? { mutatesWorkspace: true } : {}),
+    }
+  }
+  const hasFlatEffects =
+    record.mutatesWorkspace === true ||
+    record.images.length > 0 ||
+    record.evidence.length > 0 ||
+    record.artifacts.length > 0
+  if (!hasFlatEffects) return null
+  return {
+    steps: [
+      {
+        ...(record.images.length > 0 ? { images: record.images as ToolEffectStep['images'] } : {}),
+        ...(record.evidence.length > 0 ? { evidence: record.evidence as ToolEffectStep['evidence'] } : {}),
+        ...(record.artifacts.length > 0 ? { artifacts: record.artifacts as ToolEffectStep['artifacts'] } : {}),
+        ...(record.mutatesWorkspace === true ? { mutatesWorkspace: true } : {}),
+      },
+    ],
+    ...(record.mutatesWorkspace === true ? { mutatesWorkspace: true } : {}),
+  }
+}
+
+function effectStepsFor(result: ToolResultPayload): readonly ToolEffectStep[] | undefined {
+  if (result.effectSteps && result.effectSteps.length > 0) return result.effectSteps
+  return dataEffects(result)?.steps
+}
+
+export function artifactsMutateWorkspace(artifacts?: readonly ToolArtifact[]): boolean {
+  return (artifacts ?? []).some(
+    (artifact) =>
+      artifact.kind !== 'url' &&
+      (artifact.action === 'created' || artifact.action === 'modified' || artifact.action === 'deleted'),
+  )
+}
+
+export function resultMutatesWorkspace(result: ToolResultPayload): boolean {
+  if (result.mutatesWorkspace === true) return true
+  if (result.isError) return false
+  return artifactsMutateWorkspace(result.artifacts)
+}
+
+function acceptedEvidence(result: ToolResultPayload, mutation: boolean): readonly ToolEvidence[] {
+  if (result.isError) return []
+  const incoming = result.evidence ?? []
+  if (!mutation) return incoming
+  // An explicitly mutating call is not its own independent verification. For
+  // artifact-based edits keep non-verification proof (diff hunks, child proof)
+  // but never accept an exit-status emitted by the mutating call itself.
+  if (result.mutatesWorkspace === true) return []
+  return incoming.filter((item) => item.kind !== 'exit-status')
 }
 
 function mergeEvidence(existing: readonly ToolEvidence[], incoming: readonly ToolEvidence[]): readonly ToolEvidence[] {

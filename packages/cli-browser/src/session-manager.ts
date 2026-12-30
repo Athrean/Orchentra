@@ -42,7 +42,6 @@ export interface BrowserSessionManagerOptions {
  * in the current snapshot re-observes and remaps exactly once (R6).
  */
 export class BrowserSessionManager implements BrowserRunSession {
-  private readonly cwd: string
   private readonly loadEngine: EngineLoader
   private readonly artifactDir: string
   private readonly maxRestarts: number
@@ -58,7 +57,6 @@ export class BrowserSessionManager implements BrowserRunSession {
   private restarts = 0
 
   constructor(options: BrowserSessionManagerOptions) {
-    this.cwd = options.cwd
     this.loadEngine =
       options.loadEngine ?? ((): Promise<BrowserEngine> => loadPlaywrightEngine({ headless: options.headless ?? true }))
     this.artifactDir = options.artifactDir ?? join(options.cwd, '.orchentra', 'artifacts')

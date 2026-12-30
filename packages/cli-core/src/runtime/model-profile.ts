@@ -74,10 +74,14 @@ export const GENERIC_PROFILE: ModelProfile = {
   divergences: [],
 }
 
+/** `<vendor>/<model>`, the shape of every id OpenRouter lists. */
+const OPENROUTER_MODEL_ID = /^~?[a-z0-9][a-z0-9._+-]*\/.+/i
+
 /**
- * Ordered registry; first match wins. Order preserves the retired
- * provider-factory heuristics exactly: ollama → OpenRouter prefixes →
- * openai → xai → dashscope → gemini → anthropic fallback.
+ * Ordered registry; first match wins: explicit gateway prefixes and OpenAI's
+ * own `codex/` namespace → OpenRouter
+ * families → any other `<vendor>/<model>` on OpenRouter → openai → xai →
+ * dashscope → gemini → anthropic fallback.
  * No profile diverges yet — v0.8.0 ships the registry and the bar; the first
  * candidate divergence (edit dialect) lands with Loop 17 evidence in hand.
  */
@@ -93,17 +97,23 @@ export const MODEL_PROFILES: readonly ModelProfile[] = [
   // overlaps both the public Gemini API and Anthropic: it serves its own
   // `claude-*` and `gpt-oss-*` ids that are NOT the vendors' own endpoints.
   { family: 'gemini', match: [/^antigravity\//i], provider: 'antigravity', vision: true, divergences: [] },
+  // OpenAI lists `codex/<id>` itself, so it is not an OpenRouter vendor.
+  { family: 'gpt', match: [/^codex\//i], provider: 'openai', vision: true, divergences: [] },
   // OpenRouter-hosted families keep their real family name so per-family
-  // specialization applies regardless of route.
-  { family: 'claude', match: [/^anthropic\//i], provider: 'openrouter', vision: true, divergences: [] },
-  { family: 'gpt', match: [/^openai\//i], provider: 'openrouter', vision: true, divergences: [] },
-  { family: 'gemini', match: [/^google\//i], provider: 'openrouter', vision: true, divergences: [] },
-  { family: 'grok', match: [/^x-ai\//i], provider: 'openrouter', vision: true, divergences: [] },
-  { family: 'mistral', match: [/^mistralai\//i], provider: 'openrouter', divergences: [] },
-  { family: 'deepseek', match: [/^deepseek\//i], provider: 'openrouter', divergences: [] },
-  { family: 'qwen', match: [/^qwen\//i], provider: 'openrouter', divergences: [] },
-  { family: 'glm', match: [/^(z-ai|zhipu)\//i], provider: 'openrouter', divergences: [] },
-  { family: 'gpt', match: [/^gpt/i, /openai/i], provider: 'openai', vision: true, divergences: [] },
+  // specialization applies regardless of route. A leading `~` marks
+  // OpenRouter's rolling aliases (`~anthropic/claude-sonnet-latest`).
+  { family: 'claude', match: [/^~?anthropic\//i], provider: 'openrouter', vision: true, divergences: [] },
+  { family: 'gpt', match: [/^~?openai\//i], provider: 'openrouter', vision: true, divergences: [] },
+  { family: 'gemini', match: [/^~?google\//i], provider: 'openrouter', vision: true, divergences: [] },
+  { family: 'grok', match: [/^~?x-ai\//i], provider: 'openrouter', vision: true, divergences: [] },
+  { family: 'mistral', match: [/^~?mistralai\//i], provider: 'openrouter', divergences: [] },
+  { family: 'deepseek', match: [/^~?deepseek\//i], provider: 'openrouter', divergences: [] },
+  { family: 'qwen', match: [/^~?qwen\//i], provider: 'openrouter', divergences: [] },
+  { family: 'glm', match: [/^~?(z-ai|zhipu)\//i], provider: 'openrouter', divergences: [] },
+  // Every other `<vendor>/<model>` is an OpenRouter id too. This must stay ahead
+  // of the bare-name patterns below, some of which match anywhere in the id.
+  { family: 'generic', match: [OPENROUTER_MODEL_ID], provider: 'openrouter', divergences: [] },
+  { family: 'gpt', match: [/^gpt/i, /^o\d/i, /^codex/i, /openai/i], provider: 'openai', vision: true, divergences: [] },
   { family: 'grok', match: [/^grok/i, /xai/i], provider: 'xai', vision: true, divergences: [] },
   { family: 'qwen', match: [/qwen/i, /dashscope/i], provider: 'dashscope', divergences: [] },
   { family: 'gemini', match: [/^gemini/i, /google/i], provider: 'gemini', vision: true, divergences: [] },
@@ -220,14 +230,15 @@ export function validateProfileDivergences(
 // is almost certainly a typo'd alias, so it warns. Same single home now.
 
 const KNOWN_MODEL_PATTERNS: RegExp[] = [
-  /^claude-(fable|opus|sonnet|haiku)-\d/i,
-  /^(anthropic|openai|google|x-ai|mistralai|deepseek|qwen|z-ai|zhipu)\//i,
+  /^claude-[a-z]+-\d/i,
+  OPENROUTER_MODEL_ID,
   /^gpt-\d/i,
   /^gpt-oss-\d/i,
-  /^o\d(-mini)?$/i,
+  /^codex[-/]/i,
+  /^o\d(-[a-z0-9-]+)?$/i,
   /^gemini-\d/i,
   /^(antigravity|go|zen)\//i,
-  /^grok-\d(-mini)?/i,
+  /^grok-\d(-[a-z0-9-]+)?/i,
   /^qwen[\d-]/i,
   /^deepseek/i,
   /^mistral/i,
