@@ -43,7 +43,7 @@ export interface Theme {
 }
 
 const GLYPHS = {
-  prompt: '›',
+  prompt: '❯',
   bullet: '·',
   arrowRight: '→',
   arrowLeft: '←',
@@ -76,6 +76,21 @@ const dark: Theme = {
   diffFile: 'magenta',
   ...GLYPHS,
   spinner: SPINNER,
+}
+
+const claude: Theme = {
+  ...dark,
+  brand: '#D97757',
+  brandDim: '#E89A7E',
+  accent: '#D97757',
+  heading: '#E89A7E',
+  headingAlt: '#FAF9F5',
+  emphasis: '#E89A7E',
+  strong: '#FAF9F5',
+  link: '#E89A7E',
+  quote: '#9C958E',
+  codeBorder: '#5C4B43',
+  inlineCode: '#E89A7E',
 }
 
 // Light-mode inverse: deeper brand for white backgrounds, dim grays
@@ -388,6 +403,7 @@ const matrix: Theme = {
 export const THEMES = {
   dark,
   light,
+  claude,
   'dark-ansi': darkAnsi,
   'solarized-dark': solarizedDark,
   'solarized-light': solarizedLight,
@@ -406,6 +422,7 @@ export type ThemeName = keyof typeof THEMES
 const NAMES: readonly ThemeName[] = [
   'dark',
   'light',
+  'claude',
   'dark-ansi',
   'solarized-dark',
   'solarized-light',
@@ -427,9 +444,11 @@ export function themeNames(): readonly ThemeName[] {
 export function describeTheme(name: ThemeName): string {
   switch (name) {
     case 'dark':
-      return 'Default dark palette · truecolor'
+      return 'Dark palette · brand green, truecolor'
     case 'light':
       return 'Light-mode inverse · for white backgrounds'
+    case 'claude':
+      return 'Default · warm terracotta on dark terminals'
     case 'dark-ansi':
       return '16-colour ANSI fallback · plain terminals'
     case 'solarized-dark':
@@ -459,7 +478,7 @@ export function isThemeName(value: string): value is ThemeName {
   return (NAMES as readonly string[]).includes(value)
 }
 
-export const DEFAULT_THEME: ThemeName = 'dark'
+export const DEFAULT_THEME: ThemeName = 'claude'
 
 // ---- persistence ----------------------------------------------------------
 //

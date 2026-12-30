@@ -6,6 +6,7 @@ import { formatUsd, pricingForModel } from '@orchentra/cli-core'
 import { CLI_VERSION } from '../../version'
 import { DEFAULT_STATUSLINE_CONFIG, type StatuslineConfig, type StatuslineFieldId } from '../../statusline'
 import { humanizeModelId } from '../../model-catalog'
+import { MINI_LOGO_GLYPH } from '../../render/logo'
 import { THEME } from '../theme'
 import { FIGURES } from '../figures'
 import type { TurnStatus } from '../types'
@@ -121,7 +122,7 @@ function renderActiveTasks(tasks: readonly SessionTaskSummary[] | undefined): st
 
 function renderCost(usage: UsageTotals, model: string): string | null {
   if (usage.inputTokens === 0 && usage.outputTokens === 0) return null
-  const parts = [`${usage.inputTokens}↓ ${usage.outputTokens}↑`]
+  const parts = [`${FIGURES.arrowDown}${usage.inputTokens} ${FIGURES.arrowUp}${usage.outputTokens}`]
   const pricing = pricingForModel(model)
   if (pricing) {
     const inputCost = (usage.inputTokens / 1_000_000) * pricing.inputCostPerMillion
@@ -137,24 +138,27 @@ function RunningStatus({ turn }: { readonly turn: TurnStatus }): React.ReactElem
   const elapsedMs = Math.max(0, now - (turn.startedAt ?? now))
   const frame = Math.floor(elapsedMs / 100)
   const cancelling = turn.state === 'cancelling'
-  const elapsed = formatElapsed(elapsedMs)
-  const upSegment = turn.tokens.inputTokens > 0 ? `  ↑${turn.tokens.inputTokens}` : ''
-  const downSegment = turn.tokens.outputTokens > 0 ? `  ↓${turn.tokens.outputTokens}` : ''
+  const { inputTokens, outputTokens } = turn.tokens
+  const pulse = frame % 10 < 5 ? THEME.brand : THEME.brandDim
   return (
     <Box paddingX={1}>
-      <Text color={cancelling ? THEME.warn : THEME.brand} bold>
-        *
-      </Text>
-      <Text>{'  '}</Text>
-      <Text>
-        <ShimmerText
-          text={cancelling ? 'cancelling…' : `${turn.verb ?? 'Thinking'}…`}
-          frame={frame}
-          bold={!cancelling}
-        />
-        <Text dimColor>
-          {cancelling ? `  ${elapsed}` : `  ${elapsed}${upSegment}${downSegment}  (esc to interrupt)`}
+      <Text wrap="truncate-end">
+        <Text color={cancelling ? THEME.warn : pulse} bold>
+          {`${MINI_LOGO_GLYPH} `}
         </Text>
+        {cancelling ? (
+          <Text color={THEME.warn}>cancelling…</Text>
+        ) : (
+          <ShimmerText text={`${turn.verb ?? 'Thinking'}…`} frame={frame} bold />
+        )}
+        <Text dimColor>{`  ${formatElapsed(elapsedMs)}`}</Text>
+        {!cancelling && (
+          <Text dimColor>
+            {inputTokens > 0 ? `  ${FIGURES.arrowDown}${inputTokens}` : null}
+            {outputTokens > 0 ? ` ${FIGURES.arrowUp}${outputTokens}` : null}
+            {'  (esc to interrupt)'}
+          </Text>
+        )}
       </Text>
     </Box>
   )

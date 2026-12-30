@@ -1,6 +1,6 @@
 import React from 'react'
 import { Box, Text } from 'ink'
-import { BRAND_GREEN, type PasteChip } from '../types'
+import type { PasteChip } from '../types'
 import { THEME } from '../theme'
 
 export interface InputModalProps {
@@ -23,7 +23,7 @@ const CHIP_RE = /\[Pasted #([a-z0-9]+) — (\d+) lines]/g
 export function InputModal(props: InputModalProps): React.ReactElement {
   const { buffer, cursor, placeholder, disabled } = props
   const showPlaceholder = buffer.length === 0 && !!placeholder
-  const promptColor = disabled ? THEME.muted : BRAND_GREEN
+  const promptColor = disabled ? THEME.muted : THEME.brand
 
   return (
     <Box flexDirection="column">
@@ -80,7 +80,7 @@ function renderWithChips(text: string): React.ReactNode[] {
     if (match.index > lastIndex) out.push(text.slice(lastIndex, match.index))
     const lines = match[2]
     out.push(
-      <Text key={`${match.index}-${match[1]}`} color={BRAND_GREEN} bold>
+      <Text key={`${match.index}-${match[1]}`} color={THEME.brand} bold>
         {`[paste · ${lines} lines]`}
       </Text>,
     )

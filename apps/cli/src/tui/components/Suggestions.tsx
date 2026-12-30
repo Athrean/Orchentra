@@ -1,6 +1,7 @@
 import React from 'react'
 import { Box, Text } from 'ink'
-import { BRAND_GREEN, type SuggestionItem, type SuggestionState } from '../types'
+import { THEME } from '../theme'
+import type { SuggestionItem, SuggestionState } from '../types'
 
 export interface SuggestionsProps {
   readonly state: SuggestionState
@@ -14,7 +15,7 @@ const GUTTER = '  '
 
 /**
  * Dropdown rendered just below the input box. Borderless, two-column:
- * label (fixed-width, brand-green for selected row) and description
+ * label (fixed-width, brand colour for selected row) and description
  * (dim, truncated to terminal width).
  */
 export function Suggestions(props: SuggestionsProps): React.ReactElement | null {
@@ -56,7 +57,7 @@ function Row(props: RowProps): React.ReactElement {
 
   return (
     <Box flexDirection="row" width={width}>
-      <Text color={selected ? BRAND_GREEN : undefined} bold={selected}>
+      <Text color={selected ? THEME.brand : undefined} bold={selected}>
         {prefix}
         {label}
       </Text>

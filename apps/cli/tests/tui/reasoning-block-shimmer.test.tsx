@@ -49,7 +49,7 @@ describe('ReasoningBlock streaming animation', () => {
     const row = streamingRow({ startedAt: Date.now() - 100, text: 'fresh thought' })
     const { lastFrame } = render(<ReasoningBlock row={row} />)
     const out = lastFrame() ?? ''
-    expect(out).toMatch(/\*\s+\w+…/)
+    expect(out).toMatch(/✻\s+\w+…/)
     // No elapsed counter while the stream is fresh — neither an "<n>s" nor
     // an "<n>ms" segment should appear in the collapsed summary.
     expect(out).not.toMatch(/\d+\s*m?s/)
@@ -65,7 +65,7 @@ describe('ReasoningBlock streaming animation', () => {
     await Bun.sleep(180)
     rerender(<ReasoningBlock row={row} />)
     const out = lastFrame() ?? ''
-    expect(out).toMatch(/\*\s+\w+…\s+\d+s/)
+    expect(out).toMatch(/✻\s+\w+…\s+\d+s/)
   })
 
   test('ctrl+r toggle path is preserved: expanded view shows the full text', () => {

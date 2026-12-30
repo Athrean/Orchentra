@@ -30,7 +30,7 @@ function strip(frame: string): string {
 }
 
 describe('Footer — running', () => {
-  test('renders single dim line: * <verb>… <elapsed>s ↑<input> ↓<output> (esc to interrupt)', () => {
+  test('renders single dim line: ✻ <verb>… <elapsed>s ↓<input> ↑<output> (esc to interrupt)', () => {
     const { lastFrame } = render(
       <Footer
         model="claude-opus-4-7"
@@ -42,7 +42,7 @@ describe('Footer — running', () => {
       />,
     )
     const out = strip(lastFrame() ?? '')
-    expect(out).toMatch(/\*\s+Crystallising…\s+39s\s+↑1234\s+↓754\s+\(esc to interrupt\)/)
+    expect(out).toMatch(/✻\s+Crystallising…\s+39s\s+↓1234\s+↑754\s+\(esc to interrupt\)/)
   })
 
   test('omits a token glyph entirely when its count is zero', () => {
@@ -58,8 +58,8 @@ describe('Footer — running', () => {
       />,
     )
     const out = strip(lastFrame() ?? '')
-    expect(out).toContain('↓754')
-    expect(out).not.toContain('↑0')
+    expect(out).toContain('↑754')
+    expect(out).not.toContain('↓0')
     expect(out).toContain('(esc to interrupt)')
   })
 
