@@ -54,6 +54,17 @@ for (const command of [
   '>/tmp/echo npm publish',
   '>/tmp/git npm publish',
   'FOO=/bin/echo npm publish',
+  'FOO=/bin/echo git status',
+  '</dev/tcp/host/80 cat',
+  '< /dev/udp/host/53 cat',
+  'gh auth status -t',
+  'gh auth status -at',
+  'gh auth status --show-token',
+  'gh auth status --show-token=true',
+  'file -C',
+  'file -bC',
+  'file --compile',
+  'file --comp foo',
   'git push -o "a\nb"',
   '>/tmp/echo echo ok',
   'echo ok>file',
@@ -121,7 +132,7 @@ for (const command of [
 }
 
 test('literal redirect characters and safe prefixes remain readable', () => {
-  for (const command of ['echo \\>', "echo '>'", 'FOO=/bin/echo git status', '<input cat']) {
+  for (const command of ['echo \\>', "echo '>'", 'LANG=C git status', '<input cat']) {
     expect(isBashReadOnly(command), command).toBe(true)
   }
 })
@@ -131,6 +142,8 @@ test('read-only forms of the tightened commands remain readable', () => {
     'find . -name "*.ts"',
     'env',
     'env -u FOO',
+    'file -b README.md',
+    'gh auth status',
     'sort input.txt',
     'sort -rn input.txt',
     "sed 's/a/b/' file.txt",

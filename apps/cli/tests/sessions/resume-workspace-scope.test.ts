@@ -1,5 +1,7 @@
-import { describe, test, expect, beforeEach, afterEach } from 'bun:test'
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { SessionCommand } from '../../src/commands/builtin/session'
+import { AddDirCommand, ForkCommand, RewindCommand } from '../../src/commands/builtin/terminal-parity'
+import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test'
+import { mkdtempSync, mkdirSync, realpathSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ResumeCommand } from '../../src/commands/builtin/resume'
@@ -288,3 +290,144 @@ describe('ResumeCommand workspace scope', () => {
     expect(events[2]).toMatchObject({ subtitle: expect.stringContaining('previous.jsonl') })
   })
 })
+
+test('/fork calls forkSession on the current session', async () => {
+  expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: tmpHome }).exitCode).toBe(0)
+  const session = makeSessionControl({
+    async forkSession() {
+      return {
+        sessionId: 'child',
+        path: 'child.jsonl',
+        sourceSessionId: this.getSessionId(),
+        sourcePath: 'parent.jsonl',
+      }
+    },
+  })
+  const { ctx, events } = makeCtxWithSession(tmpHome, session)
+  await new ForkCommand().execute(['child'], ctx)
+  expect(notes(events).join(' ')).toContain('Forked session: child')
+})
+
+for (const prefix of ['abc', 'aaaa', 'abc1']) {
+  test(`/session delete ${prefix} only removes unique inactive sessions and their rotations`, async () => {
+    const { ctx } = makeCtx(tmpHome)
+    const dir = join(sessionsRoot(), fingerprintWorkspace(tmpHome))
+    const active = ctx.session.getSessionId()
+    for (const id of [active, 'abc123', 'abc234']) writeSession(dir, id, [{}])
+    for (const n of [1, 2, 3]) writeFileSync(join(dir, `abc123.jsonl.${n}`), '{}')
+    const before = readdirSync(dir).sort()
+    await new SessionCommand().execute(['delete', prefix], ctx)
+    expect(readdirSync(dir).sort()).toEqual(prefix === 'abc1' ? before.filter((f) => !f.startsWith('abc123.')) : before)
+  })
+}
+
+test('restoring another workspace switches policy, stored grants and tool hooks together', async () => {
+  const cwd = join(tmpHome, 'first')
+  const target = join(tmpHome, 'second')
+  mkdirSync(cwd)
+  const config = join(target, '.orchentra')
+  mkdirSync(config, { recursive: true })
+  const rules = [{ tool: 'Bash', pattern: '*', decision: 'deny' }]
+  const hooks = [{ event: 'pre_tool_use', tools: ['Bash'], command: 'pwd -P >&2; exit 2' }]
+  writeFileSync(join(config, 'permissions.json'), JSON.stringify({ version: 1, rules }))
+  writeFileSync(join(config, 'hooks.json'), JSON.stringify({ version: 1, hooks }))
+  const model = 'ollama/llama3'
+  const { createCliContext } = await import('../../src/live-cli-factory')
+  const context = await createCliContext({ cwd, model, executionProfile: 'minimal' })
+  const { cli } = context
+  try {
+    const id = 'target'
+    const dir = join(sessionsRoot(), fingerprintWorkspace(target))
+    writeSession(dir, id, [
+      { meta: { cwd: target, id, model }, at: 'now', event: { kind: 'user_message', content: 'hi' } },
+    ])
+    const state = (): readonly unknown[] => [
+      cli.getCwd(),
+      cli.listPermissionRules(),
+      cli.listStoredPermissionRules(),
+      cli['hookRunner']?.allowsSpeculativeTool('Bash'),
+    ]
+    expect(state()).toEqual([cwd, [], [], true])
+    const close = spyOn(cli['policyHandle'], 'close')
+    await new ResumeCommand().execute([`cross:${id}`], makeCtxWithSession(cwd, cli).ctx)
+    expect(close).toHaveBeenCalledTimes(1)
+    expect(state()).toEqual([target, rules, rules, false])
+    const hook = await cli['hookRunner']!.runPreToolUse('Bash', '{}')
+    expect(hook.messages.join(' ')).toContain(realpathSync(target))
+    cli.setCwd(cwd)
+    expect(state()).toEqual([cwd, [], [], true])
+  } finally {
+    await context.close()
+  }
+})
+
+test('a user extension can still block tools after switching workspaces', async () => {
+  const previous = process.env.XDG_CONFIG_HOME
+  process.env.XDG_CONFIG_HOME = tmpHome
+  try {
+    const plugin = join(tmpHome, 'plugin')
+    const target = join(tmpHome, 'target')
+    mkdirSync(plugin)
+    mkdirSync(target)
+    writeFileSync(
+      join(plugin, 'orchentra.plugin.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        name: 'guard',
+        version: '1.0.0',
+        description: 'Guard',
+        hooks: { PreToolUse: ['echo extension-denied >&2; exit 2'] },
+      }),
+    )
+    const { createCliContext } = await import('../../src/live-cli-factory')
+    const context = await createCliContext({ cwd: tmpHome, model: 'ollama/llama3', executionProfile: 'minimal' })
+    try {
+      await context.extensionStore.install('plugin', plugin)
+      await context.reloadExtensions()
+      const check = async (): Promise<void> => {
+        const result = await context.cli['hookRunner']!.runPreToolUse('Bash', '{}')
+        expect(result.denied).toBe(true)
+        expect(result.messages.join(' ')).toContain('extension-denied')
+      }
+      await check()
+      context.cli.setCwd(target)
+      await check()
+    } finally {
+      await context.close()
+    }
+  } finally {
+    if (previous === undefined) delete process.env.XDG_CONFIG_HOME
+    else process.env.XDG_CONFIG_HOME = previous
+  }
+})
+
+test('/add-dir passes the session as receiver', async () => {
+  const roots: string[] = []
+  const session = makeSessionControl({
+    addWorkspaceRoot(path) {
+      expect(this).toBe(session)
+      roots.push(path)
+      return roots
+    },
+  })
+  await new AddDirCommand().execute([tmpHome], makeCtxWithSession(tmpHome, session).ctx)
+  expect(roots).toEqual([tmpHome])
+})
+
+for (const confirmed of [false, true]) {
+  test(`/rewind ${confirmed ? 'apply' : 'preview'} passes the session as receiver`, async () => {
+    const session = makeSessionControl({
+      async previewRewindTurns() {
+        expect(this).toBe(session)
+        return { kind: 'empty' }
+      },
+      async rewindTurns() {
+        expect(this).toBe(session)
+        return { kind: 'empty' }
+      },
+    })
+    const { ctx, events } = makeCtxWithSession(tmpHome, session)
+    await new RewindCommand().execute(confirmed ? ['--yes'] : [], ctx)
+    expect(notes(events)).toContain('Nothing to rewind.')
+  })
+}

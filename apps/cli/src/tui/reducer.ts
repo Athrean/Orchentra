@@ -368,7 +368,7 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
 
     case 'turn/end':
       // A hook or tool call interrupted by an abort never reports back; a row
-      // left pending or streaming would hold itself and everything after it out of scrollback forever.
+      // left unfinished would hold itself and everything after it out of scrollback forever.
       return {
         ...state,
         transcript: settlePendingRows(state.transcript),
@@ -443,16 +443,27 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
   }
 }
 
+// Every turn opens with its `user` row and earlier turns were settled by their own
+// `turn/end`, so only the tail back to that prompt can hold unfinished rows.
+// Returns `rows` itself when nothing needs settling.
 function settlePendingRows(rows: readonly TranscriptRow[]): readonly TranscriptRow[] {
-  if (!rows.some(isUnsettled)) return rows
-  return rows.map((row) => {
-    if (!isUnsettled(row)) return row
-    return row.kind === 'system' ? { ...row, pending: false } : { ...row, streaming: false }
-  })
+  let next: TranscriptRow[] | null = null
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i]
+    if (row.kind === 'user') break
+    const settled = settleRow(row)
+    if (settled === row) continue
+    next ??= rows.slice()
+    next[i] = settled
+  }
+  return next ?? rows
 }
 
-function isUnsettled(row: TranscriptRow): row is Extract<TranscriptRow, { kind: 'system' | 'tool_call' }> {
-  return (row.kind === 'system' && row.pending === true) || (row.kind === 'tool_call' && row.streaming === true)
+function settleRow(row: TranscriptRow): TranscriptRow {
+  if (row.kind === 'system' && row.pending === true) return { ...row, pending: false }
+  if (row.kind === 'tool_call' && row.streaming === true) return { ...row, streaming: false }
+  if (row.kind === 'reasoning' && row.endedAt === null) return { ...row, endedAt: Date.now() }
+  return row
 }
 
 function clampCursor(cursor: number, buffer: string): number {

@@ -399,3 +399,49 @@ describe('subscription status', () => {
     for (const line of lines) expect(Bun.stringWidth(line.trimEnd())).toBeLessThanOrEqual(80)
   })
 })
+
+describe('ultra-narrow quota line', () => {
+  const expires = Date.now() + 60_000
+  async function frameAt(columns: number): Promise<string> {
+    const { read, unmount } = renderAtColumns(
+      <Footer
+        model="gpt-5.5"
+        mode="workspace-write"
+        terseMode="off"
+        cwd="/tmp"
+        turn={IDLE}
+        exitHintActive={false}
+        statusline={{ useThemeColors: true, fields: ['model', 'five-hour-limit', 'weekly-limit'] }}
+        subscription={{
+          fiveHour: { remainingPercent: 73, expiresAtMs: expires },
+          weekly: { remainingPercent: 91, expiresAtMs: expires },
+        }}
+      />,
+      columns,
+    )
+    await Bun.sleep(20)
+    const out = strip(read())
+    unmount()
+    return out
+  }
+  const quotaLines = (out: string): string[] =>
+    out
+      .split('\n')
+      .slice(1)
+      .map((line) => line.trim())
+      .filter((line) => line.length > 0)
+
+  test('keeps both bare percentages when they exactly fit', async () => {
+    expect(quotaLines(await frameAt(22))).toEqual(['5h 73% · week 91%'])
+  })
+
+  test('drops whole segments instead of chopping a percentage', async () => {
+    for (const columns of [21, 18, 11]) {
+      expect(quotaLines(await frameAt(columns))).toEqual(['5h 73%'])
+    }
+  })
+
+  test('renders no quota line when not even the first segment fits', async () => {
+    expect(quotaLines(await frameAt(10))).toEqual([])
+  })
+})

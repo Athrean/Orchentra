@@ -43,7 +43,11 @@ export async function recordCompaction(
   timestamp: string,
   persist = appendCompactionNote,
 ): Promise<import('./events').CompactedEvent> {
-  await persist(compactionNotesPath(session.cwd, session.sessionId), renderCompactionNote(timestamp, result))
+  try {
+    await persist(compactionNotesPath(session.cwd, session.sessionId), renderCompactionNote(timestamp, result))
+  } catch {
+    // NOTES.md is best-effort; the runtime event still carries the summary.
+  }
   return {
     kind: 'compacted',
     droppedMessageCount: result.droppedCount,

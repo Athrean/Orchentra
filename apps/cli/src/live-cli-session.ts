@@ -59,6 +59,7 @@ export interface LiveCliSessionDeps {
   effort?: EffortTier
   terseMode?: TerseMode
   cwd: string
+  onWorkspaceChange?: (cwd: string) => void
   sessionId: string
   sharedState: SharedToolState
   budgetConfig?: BudgetFeatureConfig
@@ -79,7 +80,8 @@ export abstract class LiveCliSession {
   protected providerName: string
   protected readonly resolveModel: ModelResolver
   protected readonly tools: ToolRegistry
-  protected cwd: string
+  private workspaceCwd: string
+  private readonly onWorkspaceChange?: (cwd: string) => void
   protected sessionId: string
   protected tracker: UsageTracker
   protected readonly interaction = new TurnInteraction(this)
@@ -90,9 +92,9 @@ export abstract class LiveCliSession {
   protected keepRecentOnCompact = 6
   protected messages: ChatMessage[] = []
   protected eventSink: RuntimeEventSink | null = null
-  protected readonly policyHandle: PolicyHandle
+  protected policyHandle: PolicyHandle
   protected currentAbort: AbortController | null = null
-  protected readonly permissionStore: PermissionStore
+  protected permissionStore: PermissionStore
   private startupNotices: string[] = []
   protected goal: SessionGoal | null = null
   private readonly extraWorkspaceRoots = new Set<string>()
@@ -106,19 +108,44 @@ export abstract class LiveCliSession {
     this.providerName = deps.providerName ?? 'unknown'
     this.resolveModel = deps.resolveModel
     this.tools = deps.tools
-    this.cwd = deps.cwd
+    this.workspaceCwd = deps.cwd
+    this.onWorkspaceChange = deps.onWorkspaceChange
     this.sessionId = deps.sessionId
     this.sharedState = deps.sharedState
     this.budgetConfig = deps.budgetConfig ?? null
     this.tracker = new UsageTracker()
-    this.permissionStore = createPermissionStore({
-      cwd: this.cwd,
-      onWarn: (m) => this.startupNotices.push(m),
-    })
-    this.policyHandle = loadPolicy(this.cwd, {
-      watch: true,
-      onWarn: (m) => this.startupNotices.push(m),
-    })
+    const permissions = this.loadPermissions(deps.cwd)
+    this.permissionStore = permissions.store
+    this.policyHandle = permissions.policy
+  }
+
+  private loadPermissions(cwd: string): { store: PermissionStore; policy: PolicyHandle } {
+    const onWarn = (message: string): void => {
+      this.startupNotices.push(message)
+    }
+    return {
+      store: createPermissionStore({ cwd, onWarn }),
+      policy: loadPolicy(cwd, { watch: true, onWarn }),
+    }
+  }
+
+  protected get cwd(): string {
+    return this.workspaceCwd
+  }
+
+  // Both setCwd and LiveCli.restoreSession assign through this boundary.
+  protected set cwd(cwd: string) {
+    if (cwd === this.workspaceCwd) return
+    const permissions = this.loadPermissions(cwd)
+    this.policyHandle.close()
+    this.workspaceCwd = cwd
+    this.permissionStore = permissions.store
+    this.policyHandle = permissions.policy
+    this.onWorkspaceChange?.(cwd)
+  }
+
+  closePolicyWatcher(): void {
+    this.policyHandle.close()
   }
 
   // SessionControl implementation (the rest is in LiveCli)

@@ -155,9 +155,19 @@ export class SessionCommand implements CommandHandler {
       return note(ctx, 'Session not found.', 'warn')
     }
 
-    const match = files.find((f) => f.startsWith(idPrefix) && f.endsWith('.jsonl'))
+    const needle = idPrefix.toLowerCase()
+    const candidates = files.filter((f) => f.endsWith('.jsonl'))
+    const exact = candidates.filter((f) => f.toLowerCase() === `${needle}.jsonl`)
+    const matches = exact.length ? exact : candidates.filter((f) => f.slice(0, -6).toLowerCase().startsWith(needle))
+    if (matches.length > 1) return note(ctx, 'Ambiguous session ID. Use a longer ID from /session list.', 'warn')
+    const match = matches[0]
     if (!match) return note(ctx, `Session not found: ${idPrefix}`, 'warn')
+    if (match === `${ctx.session.getSessionId()}.jsonl`) return note(ctx, 'Cannot delete the active session.', 'warn')
 
+    for (const n of [1, 2, 3]) {
+      const rotated = `${match}.${n}`
+      if (files.includes(rotated)) await unlink(join(dir, rotated))
+    }
     await unlink(join(dir, match))
     return note(ctx, `Deleted session: ${match}`)
   }

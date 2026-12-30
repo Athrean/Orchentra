@@ -1,4 +1,5 @@
-import { afterAll, describe, expect, test } from 'bun:test'
+import { afterAll, describe, expect, spyOn, test } from 'bun:test'
+import * as fs from 'node:fs'
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -62,7 +63,7 @@ describe('loadPolicy — initial load', () => {
     close()
   })
 
-  test('drops malformed rule entries but keeps the rest', () => {
+  test('warns about malformed rule entries but keeps the rest', () => {
     const cwd = workspace()
     writeFileSync(
       join(cwd, '.orchentra', 'permissions.json'),
@@ -71,11 +72,16 @@ describe('loadPolicy — initial load', () => {
         rules: [
           { tool: 'bash', pattern: 'ok', decision: 'allow' },
           { tool: 'bash', pattern: 42, decision: 'allow' },
-          { tool: 'bash', pattern: 'no', decision: 'maybe' },
+          { tool: 'bash', pattern: 'no', decision: 'denny' },
+          null,
         ],
       }),
     )
-    const { ruleset, close } = loadPolicy(cwd)
+    const warnings: string[] = []
+    const { ruleset, close } = loadPolicy(cwd, { onWarn: (message) => warnings.push(message) })
+    expect(warnings).toHaveLength(3)
+    expect(warnings[1]).toContain('rules[2]')
+    expect(warnings[1]).toContain('decision')
     expect(ruleset.rules.map((r) => r.pattern)).toEqual(['ok'])
     close()
   })
@@ -101,6 +107,24 @@ describe('loadPolicy — initial load', () => {
 })
 
 describe('loadPolicy — hot reload', () => {
+  test('watcher errors warn without crashing or discarding the current policy', () => {
+    const cwd = workspace()
+    const rules = [{ tool: 'bash', pattern: 'x', decision: 'deny' }]
+    writeFileSync(join(cwd, '.orchentra', 'permissions.json'), JSON.stringify({ version: 1, rules }))
+    const warnings: string[] = []
+    const watch = spyOn(fs, 'watch')
+    const handle = loadPolicy(cwd, { watch: true, onWarn: (message) => warnings.push(message) })
+    try {
+      const watcher = watch.mock.results[0]?.value as fs.FSWatcher
+      watcher.emit('error', new Error('watch failed'))
+      expect(warnings[0]).toContain('watch failed')
+      expect(handle.ruleset.rules).toEqual(rules)
+    } finally {
+      handle.close()
+      watch.mockRestore()
+    }
+  })
+
   test('picks up the first policy in a fresh checkout without startup warnings', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'policy-fresh-'))
     dirs.push(cwd)

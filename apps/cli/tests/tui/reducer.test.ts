@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { initialState, reducer } from '../../src/tui/reducer'
+import type { TranscriptRow } from '../../src/tui/types'
 
 const base = (): ReturnType<typeof initialState> => initialState({ model: 'claude-sonnet-4-20250514', mode: 'prompt' })
 
@@ -356,5 +357,50 @@ describe('tui reducer', () => {
       expect(row.input).toBe('{"path":"a"}')
       expect(row.streaming).toBe(false)
     }
+  })
+
+  describe('turn/end settling cost', () => {
+    const history: TranscriptRow[] = Array.from({ length: 10_000 }, (_, i) => ({
+      kind: 'system',
+      id: `old-${i}`,
+      text: 'note',
+    }))
+    const prompt: TranscriptRow = { kind: 'user', id: 'prompt', text: 'go' }
+
+    function counted(rows: readonly TranscriptRow[]): { rows: readonly TranscriptRow[]; reads: () => number } {
+      let reads = 0
+      const proxy = new Proxy(rows, {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) reads++
+          return Reflect.get(target, key, receiver)
+        },
+      })
+      return { rows: proxy, reads: () => reads }
+    }
+
+    test('only inspects the current turn and keeps the transcript identity when nothing is unsettled', () => {
+      const transcript = counted([...history, prompt, { kind: 'assistant', id: 'a', text: 'done' }])
+      const s = reducer({ ...base(), transcript: transcript.rows }, { type: 'turn/end' })
+      expect(s.transcript).toBe(transcript.rows)
+      expect(transcript.reads()).toBeLessThanOrEqual(2)
+    })
+
+    test('settles every unsettled row of the current turn and leaves earlier rows untouched', () => {
+      const transcript: TranscriptRow[] = [
+        ...history,
+        prompt,
+        { kind: 'system', id: 'hook', text: 'hook', pending: true },
+        { kind: 'assistant', id: 'a', text: 'between' },
+        { kind: 'tool_call', id: 't', toolUseId: 't', name: 'Read', input: '{', streaming: true },
+      ]
+      const s = reducer({ ...base(), transcript }, { type: 'turn/end' })
+      expect(s.transcript).not.toBe(transcript)
+      expect(s.transcript).toHaveLength(transcript.length)
+      expect(s.transcript[history.length + 1]).toMatchObject({ pending: false })
+      expect(s.transcript[history.length + 2]).toBe(transcript[history.length + 2])
+      expect(s.transcript[history.length + 3]).toMatchObject({ streaming: false })
+      expect(s.transcript[0]).toBe(transcript[0])
+      expect(transcript[history.length + 1]).toMatchObject({ pending: true })
+    })
   })
 })

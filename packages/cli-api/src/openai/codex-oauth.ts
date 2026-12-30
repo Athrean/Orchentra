@@ -2,7 +2,13 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join, resolve, sep } from 'node:path'
 import { buildAuthorizeUrl, captureLoopbackCode, generatePkce, generateState } from '../oauth-pkce'
-import { clearCredential, getCredential, saveCredential, type StoredCredential } from '../credential-store'
+import {
+  clearCredential,
+  credentialsPath,
+  getCredential,
+  saveCredential,
+  type StoredCredential,
+} from '../credential-store'
 
 // "Sign in with ChatGPT" — the same public installed-app OAuth client the
 // official Codex CLI uses (openai/codex → codex-rs/login/src/server.rs). Two
@@ -274,6 +280,49 @@ interface BackendLogin {
 // Keep rotated tokens in memory only, and discard them on sign-out or a change of login.
 const cliLogins = new Map<string, BackendLogin & { snapshot: string }>()
 
+// In-flight refreshes keyed by credential identity. Stored logins get a fresh
+// login object per backendLogin() call, so `login.refreshing` alone cannot
+// dedupe them — concurrent stream()/discovery calls would each refresh and
+// race to save rotated tokens. Stored logins key by their credential-store
+// path so identical tokens under different XDG_CONFIG_HOME roots never share
+// a refresh; external (CLI file) logins key by their home directory so
+// different homes never share a refresh.
+const refreshingByCredential = new Map<string, Promise<CodexBackendAuth>>()
+
+// Identity of a stored login captured when its refresh starts. Persistence
+// is guarded against it so switching stores, replacing the login, or signing
+// out mid-refresh cannot overwrite another account or resurrect a login.
+interface StoredRefreshSnapshot {
+  readonly storePath: string
+  readonly refreshToken: string
+  readonly accountId: string
+}
+
+function storedRefreshSnapshot(login: BackendLogin, refreshToken: string): StoredRefreshSnapshot {
+  return {
+    storePath: credentialsPath(),
+    refreshToken,
+    accountId: login.credential.extra?.['account_id'] ?? '',
+  }
+}
+
+function isStoredRefreshCurrent(snapshot: StoredRefreshSnapshot): boolean {
+  if (credentialsPath() !== snapshot.storePath) return false
+  const current = getCredential('openai')
+  return (
+    current?.extra?.['source'] === CODEX_CHATGPT_SOURCE &&
+    current.refreshToken === snapshot.refreshToken &&
+    (current.extra?.['account_id'] ?? '') === snapshot.accountId
+  )
+}
+
+function refreshKey(login: BackendLogin, refreshToken: string, snapshot?: StoredRefreshSnapshot): string {
+  const accountId = login.credential.extra?.['account_id'] ?? ''
+  return login.source === 'stored'
+    ? `stored:${snapshot?.storePath ?? credentialsPath()}:openai:${accountId}:${refreshToken}`
+    : `external:${codexHome()}:${accountId}:${refreshToken}`
+}
+
 function readCliLogin(): BackendLogin | null {
   const home = codexHome()
   const auth = readCodexCliAuth()
@@ -338,7 +387,11 @@ export function isCodexBackendLogin(): boolean {
   return backendLogin() !== null
 }
 
-async function refreshBackendLogin(login: BackendLogin, refreshToken: string): Promise<CodexBackendAuth> {
+async function refreshBackendLogin(
+  login: BackendLogin,
+  refreshToken: string,
+  snapshot?: StoredRefreshSnapshot,
+): Promise<CodexBackendAuth> {
   const cred = login.credential
   try {
     const refreshed = await refreshCodexTokens(refreshToken)
@@ -356,8 +409,12 @@ async function refreshBackendLogin(login: BackendLogin, refreshToken: string): P
         plan_type: claims.planType ?? cred.extra?.['plan_type'],
       }),
     }
-    if (login.source === 'stored') saveCredential('openai', updated)
-    else login.credential = updated
+    if (login.source === 'stored') {
+      // Persist only while the store and login that started this refresh are
+      // still active; a mid-refresh switch, replacement, or sign-out leaves
+      // the current store untouched (the caller still gets the fresh token).
+      if (!snapshot || isStoredRefreshCurrent(snapshot)) saveCredential('openai', updated)
+    } else login.credential = updated
     return { accessToken: updated.accessToken, accountId }
   } catch {
     // A failed refresh still lets the original token surface a 401 if expired.
@@ -371,12 +428,20 @@ export async function resolveCodexBackendAuth(opts: { forceRefresh?: boolean } =
   if (!login) return null
   if (login.refreshing) return login.refreshing
   const cred = login.credential
+  const refreshToken = cred.refreshToken
+  const snapshot = refreshToken && login.source === 'stored' ? storedRefreshSnapshot(login, refreshToken) : undefined
+  const key = refreshToken ? refreshKey(login, refreshToken, snapshot) : undefined
+  const inFlight = key ? refreshingByCredential.get(key) : undefined
+  if (inFlight) return inFlight
   const nearExpiry = typeof cred.expiresAt === 'number' && cred.expiresAt - Date.now() < 60_000
-  if ((opts.forceRefresh || nearExpiry) && cred.refreshToken) {
-    login.refreshing = refreshBackendLogin(login, cred.refreshToken).finally(() => {
+  if ((opts.forceRefresh || nearExpiry) && refreshToken && key) {
+    const refreshing = refreshBackendLogin(login, refreshToken, snapshot).finally(() => {
+      refreshingByCredential.delete(key)
       delete login.refreshing
     })
-    return login.refreshing
+    refreshingByCredential.set(key, refreshing)
+    login.refreshing = refreshing
+    return refreshing
   }
   return { accessToken: cred.accessToken, accountId: cred.extra?.['account_id'] }
 }

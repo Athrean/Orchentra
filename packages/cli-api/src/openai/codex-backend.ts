@@ -4,7 +4,7 @@ import { buildResponsesPayload, reasoningItem } from '../responses/client'
 import { SseParser } from '../sse'
 import { parseToolArguments } from '../tool-arguments'
 import { ModelProvenanceError } from '../model-provenance'
-import { readCodexUsage, type SubscriptionUsage } from './codex-usage'
+import { readCodexUsage, type QuotaWindow, type SubscriptionUsage } from './codex-usage'
 import { currentCodexAccountId, resolveCodexBackendAuth } from './codex-oauth'
 
 // The private ChatGPT backend the official Codex CLI talks to for Plus/Pro
@@ -44,12 +44,39 @@ export class CodexBackendProvider implements Provider {
   // observations arriving from a superseded request are rejected as stale.
   private readonly generations = new Map<string, number>()
   private readonly snapshots = new Map<string, { account: string; usage: SubscriptionUsage }>()
+  // In-flight stream count per model. A generation may only be evicted once
+  // no stream for its model is running — deleting it earlier would let a
+  // later stream reuse generation 1 and collide with the in-flight
+  // request's stale-observation check.
+  private readonly activeStreams = new Map<string, number>()
+
+  // Drop expired quota windows so the per-model maps cannot grow without
+  // bound over a long multi-model session. Runs on read, on record, and
+  // when a stream finishes.
+  private pruneExpired(now = Date.now()): void {
+    const live = (window: QuotaWindow | undefined): QuotaWindow | undefined =>
+      window && window.expiresAtMs > now ? window : undefined
+    this.snapshots.forEach((snapshot, model) => {
+      const fiveHour = live(snapshot.usage.fiveHour)
+      const weekly = live(snapshot.usage.weekly)
+      if (!fiveHour && !weekly) {
+        this.snapshots.delete(model)
+      } else if (fiveHour !== snapshot.usage.fiveHour || weekly !== snapshot.usage.weekly) {
+        this.snapshots.set(model, { account: snapshot.account, usage: { fiveHour, weekly } })
+      }
+    })
+    this.generations.forEach((_generation, model) => {
+      if (!this.activeStreams.has(model) && !this.snapshots.has(model)) this.generations.delete(model)
+    })
+  }
 
   getSubscriptionUsage(model: string): SubscriptionUsage {
+    this.pruneExpired()
     const snapshot = this.snapshots.get(model)
     if (!snapshot) return {}
     if (snapshot.account !== currentCodexAccountId()) {
       this.snapshots.delete(model)
+      if (!this.activeStreams.has(model)) this.generations.delete(model)
       return {}
     }
     const { fiveHour, weekly } = snapshot.usage
@@ -61,6 +88,19 @@ export class CodexBackendProvider implements Provider {
   }
 
   async *stream(request: ProviderRequest): AsyncIterable<ProviderStreamEvent> {
+    const model = request.model
+    this.activeStreams.set(model, (this.activeStreams.get(model) ?? 0) + 1)
+    try {
+      yield* this.streamRequest(request)
+    } finally {
+      const remaining = (this.activeStreams.get(model) ?? 1) - 1
+      if (remaining > 0) this.activeStreams.set(model, remaining)
+      else this.activeStreams.delete(model)
+      this.pruneExpired()
+    }
+  }
+
+  private async *streamRequest(request: ProviderRequest): AsyncIterable<ProviderStreamEvent> {
     const model = request.model
     const generation = (this.generations.get(model) ?? 0) + 1
     this.generations.set(model, generation)
@@ -97,6 +137,9 @@ export class CodexBackendProvider implements Provider {
       // login.
       if (!observedAccount?.trim() || this.generations.get(model) !== generation) return
       if (observedAccount !== currentCodexAccountId()) return
+      // Evict expired entries (including this model's prior windows) before
+      // recording, so merges below only combine live windows.
+      this.pruneExpired()
       // Headers and SSE events can each carry only one of the two quota
       // windows. Merge into this response's snapshot so a partial update never
       // wipes the window an earlier observation reported. The snapshot was
@@ -104,12 +147,15 @@ export class CodexBackendProvider implements Provider {
       // same response.
       const previous = this.snapshots.get(model)
       const prior = previous?.account === observedAccount ? previous.usage : undefined
+      const fiveHour = usage.fiveHour ?? prior?.fiveHour
+      const weekly = usage.weekly ?? prior?.weekly
+      if (!fiveHour && !weekly) {
+        this.snapshots.delete(model)
+        return
+      }
       this.snapshots.set(model, {
         account: observedAccount,
-        usage: {
-          fiveHour: usage.fiveHour ?? prior?.fiveHour,
-          weekly: usage.weekly ?? prior?.weekly,
-        },
+        usage: { fiveHour, weekly },
       })
     }
     if (response.ok || response.status === 429) observe(readCodexUsage(response.headers))

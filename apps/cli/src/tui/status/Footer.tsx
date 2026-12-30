@@ -90,7 +90,7 @@ function IdleFooter(props: FooterProps): React.ReactElement {
   const quotaText = quotaTexts.length > 0 ? compactQuotaLine(quotaTexts, textWidth, separator) : ''
   // On a narrow terminal keep the percentages (and their resets) readable on
   // their own line instead of letting truncate-end clip the end of the line.
-  const showQuotaSecondLine = quotaTexts.length > 0 && primaryText.length > 0 && displayWidth(fullText) > textWidth
+  const showQuotaSecondLine = quotaText.length > 0 && primaryText.length > 0 && displayWidth(fullText) > textWidth
   const lineText = quotaTexts.length > 0 && !primaryText ? quotaText : truncateToDisplayWidth(fullText, textWidth)
 
   return (
@@ -292,19 +292,19 @@ function isQuotaField(field: StatuslineFieldId): boolean {
   return field === 'five-hour-limit' || field === 'weekly-limit'
 }
 
-/** Full quota text when it fits, then without "left", then bare percentages. */
+/** Full quota text when it fits, then without "left", then as many whole bare percentages as fit. */
 function compactQuotaLine(texts: readonly string[], maxWidth: number, separator: string): string {
   const full = texts.join(separator)
   if (displayWidth(full) <= maxWidth) return full
   const compact = texts.map((text) => text.replace(' left', '')).join(separator)
   if (displayWidth(compact) <= maxWidth) return compact
-  const minimal = texts
-    .map((text) => {
-      const percent = text.match(/^.+?%/)
-      return percent ? percent[0] : text
-    })
-    .join(separator)
-  return truncateToDisplayWidth(minimal, maxWidth)
+  const minimal = texts.map((text) => {
+    const percent = text.match(/^.+?%/)
+    return percent ? percent[0] : text
+  })
+  // Drop trailing segments rather than cut a number short; nothing beats a wrong percentage.
+  while (minimal.length > 0 && displayWidth(minimal.join(separator)) > maxWidth) minimal.pop()
+  return minimal.join(separator)
 }
 
 function displayWidth(text: string): number {

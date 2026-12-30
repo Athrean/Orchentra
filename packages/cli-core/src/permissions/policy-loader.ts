@@ -45,6 +45,7 @@ export function loadPolicy(cwd: string, opts: LoadPolicyOptions = {}): PolicyHan
       watcher = fsWatch(dir, { persistent: false }, (_event, name) => {
         if (!name || name === FILE_REL_PATH[1]) reload()
       })
+      watcher.on('error', (err) => onWarn(`policy loader: watcher error in ${dir}: ${err.message}`))
     } catch (err) {
       onWarn(`policy loader: cannot watch ${dir}: ${(err as Error).message}`)
     }
@@ -113,15 +114,29 @@ function readRulesetOrEmpty(path: string, onWarn: (m: string) => void): Ruleset 
     )
     return null
   }
-  if (!Array.isArray(parsed.rules)) return EMPTY
+  if (!Array.isArray(parsed.rules)) {
+    onWarn(`policy loader: expected rules array in ${path}`)
+    return null
+  }
   const rules: PolicyRule[] = []
-  for (const item of parsed.rules) {
-    if (!isRecord(item)) continue
+  for (let index = 0; index < parsed.rules.length; index++) {
+    const item: unknown = parsed.rules[index]
+    const location = `policy loader: skipping malformed rules[${index}] in ${path}`
+    if (!isRecord(item)) {
+      onWarn(`${location}: expected object`)
+      continue
+    }
     const tool = item.tool
     const pattern = item.pattern
     const decision = item.decision
-    if (typeof tool !== 'string' || typeof pattern !== 'string') continue
-    if (decision !== 'allow' && decision !== 'deny' && decision !== 'ask') continue
+    if (typeof tool !== 'string' || typeof pattern !== 'string') {
+      onWarn(`${location}: tool and pattern must be strings`)
+      continue
+    }
+    if (decision !== 'allow' && decision !== 'deny' && decision !== 'ask') {
+      onWarn(`${location}: decision must be allow, deny or ask`)
+      continue
+    }
     rules.push({ tool, pattern, decision })
   }
   return { version: SCHEMA_VERSION, rules }
