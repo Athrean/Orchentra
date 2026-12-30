@@ -17,7 +17,7 @@ const wire = (registry: DefaultToolRegistry): string => JSON.stringify(registry.
 const names = (registry: DefaultToolRegistry): string[] => registry.list().map((t) => t.name)
 
 describe('minimal tool profile', () => {
-  test('is a selectable execution profile with no extra prompt', () => {
+  test('is selectable without a separate profile prompt', () => {
     expect(resolveExecutionProfile({ env: { ORCHENTRA_EXECUTION_PROFILE: 'minimal' } })).toBe('minimal')
     expect(executionProfilePrompt('minimal')).toBe('')
   })
@@ -73,6 +73,12 @@ describe('minimal tool schemas', () => {
     )
     expect(schema(BUILTIN_TOOLS, 'bash').properties).toHaveProperty('description')
     expect(schema(MINIMAL_TOOLS, 'bash').properties).not.toHaveProperty('description')
+  })
+
+  test('pty says in both profiles that write opens the session', () => {
+    for (const tools of [MINIMAL_TOOLS, BUILTIN_TOOLS]) {
+      expect(tool(tools, 'pty').description).toContain('write opens it if needed')
+    }
   })
 
   test('bash states the timeout unit', () => {

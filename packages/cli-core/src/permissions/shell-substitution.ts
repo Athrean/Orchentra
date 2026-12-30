@@ -1,5 +1,18 @@
+import { commandShell } from '../runtime/run-process'
+
 /** Reserved words that may precede or close a command: `then git push` runs `git push`. */
-const RESERVED = /^(?:\s+|(?:[!{}]|if|then|elif|else|fi|do|done|while|until|time|esac)(?=\s|$))+/
+const RESERVED = /^(?:\s+|(?:[!{}]|if|then|elif|else|fi|do|done|while|until|time|esac|function\s+[^\s()]+)(?=\s|$))+/
+
+const COPROC = /^coproc\s+/
+const BOTH_STREAMS = sticky(/&>>?/)
+const REDIRECT = sticky(/>>|>&|>\||>|<>|<&|</)
+const BOTH_STREAMS_PREFIX = sticky(/(?:\d+|\{[a-zA-Z_]\w*\})?&>>?/)
+const PREFIX = sticky(/(?:\d+|\{[a-zA-Z_]\w*\})?(?:>>|>&|>\||>|<<<|<<-?|<>|<&|<)|[a-zA-Z_](?:\w|\\\n)*\+?=/)
+const SUBSCRIPT = sticky(/[a-zA-Z_](?:\w|\\\n)*(?=\[)/)
+const ASSIGN = sticky(/(?:\\\n)*\+?=/)
+const ANSI_QUOTE = sticky(/\$(?:\\\n)*'/)
+const LEGACY_ARITHMETIC = sticky(/\$(?:\\\n)*(?=\[)/)
+const PARAMETER_EXPANSION = sticky(/\$(?:\\\n)*\{/)
 
 const COMMAND_SUBSTITUTION = sticky(/\$(?:\\\n)*\(/)
 const PROCESS_SUBSTITUTION = sticky(/[<>](?:\\\n)*\(/)
@@ -27,21 +40,50 @@ interface Heredoc {
  * yields `cd x` and `ls`. Text that is not expanded yields nothing: single
  * quotes, escapes, comments, quoted heredocs. Neither does the command itself.
  *
- * Quoting follows bash. Malformed input leans towards reporting a command, as
+ * Both Bash and fallback sh interpretations are checked. Malformed input leans towards reporting a command, as
  * callers look for forbidden ones.
  *
  * Returns null when nesting is too deep to scan. Callers must then assume the
  * worst: the command may run anything.
  */
 export function nestedShellCommands(command: string): string[] | null {
-  const found: string[] = []
+  return scanShell(command)?.nested ?? null
+}
+
+/** All simple commands, including groups and substitutions, or null at the depth limit. */
+export function shellCommands(command: string): string[] | null {
+  return scanShell(command)?.commands ?? null
+}
+
+interface ScanState {
+  nested: string[]
+  outputRedirect: boolean
+}
+
+export function scanShell(command: string): (ScanState & { commands: string[] }) | null {
+  const scan = (posix: boolean) => {
+    const found: ScanState = { nested: [], outputRedirect: false }
+    const topLevel = new Scanner(command, found, 0, posix).code(false)
+    return { ...found, commands: topLevel.concat(found.nested) }
+  }
   try {
-    new Scanner(command, found).code(false)
+    const bash = scan(false)
+    if (commandShell() === 'bash') return bash
+    const posix = scan(true)
+    const exposePosix = (list: string[]): string[] =>
+      list.flatMap((c) => {
+        const stripped = stripShellPrefixes(c, true)
+        return stripped && stripped !== stripShellPrefixes(c, false) ? [c, stripped] : [c]
+      })
+    return {
+      nested: Array.from(new Set([...bash.nested, ...exposePosix(posix.nested)])),
+      outputRedirect: bash.outputRedirect || posix.outputRedirect,
+      commands: Array.from(new Set([...bash.commands, ...exposePosix(posix.commands)])),
+    }
   } catch (e) {
     if (e instanceof TooDeep) return null
     throw e
   }
-  return found
 }
 
 /** Matches only at `lastIndex`. The build target has no `/y` literals. */
@@ -49,14 +91,48 @@ function sticky(pattern: RegExp): RegExp {
   return new RegExp(pattern, 'y')
 }
 
+/** Skip complete assignment values and redirect targets, including quoted words and expansions. */
+export function stripShellPrefixes(input: string, posix = false): string {
+  try {
+    return new Scanner(input, { nested: [], outputRedirect: false }, 0, posix).stripPrefixes()
+  } catch (e) {
+    if (e instanceof TooDeep) return ''
+    throw e
+  }
+}
+
 class Scanner {
   private i = 0
+  // Backtracking over nested substitutions must not retry every failed assignment.
+  private readonly nonAssignments = new Set<number>()
 
   constructor(
     private readonly text: string,
-    private readonly found: string[],
+    private readonly found: ScanState,
     private depth = 0,
+    private readonly posix = false,
   ) {}
+
+  stripPrefixes(): string {
+    while (this.i < this.text.length) {
+      while (/\s/.test(this.text[this.i] ?? '')) this.i++
+      if (!this.subscript()) {
+        if (this.posix && this.text[this.i] === '{') break
+        const prefix = (!this.posix && this.skip(BOTH_STREAMS_PREFIX)) || this.skip(PREFIX)
+        if (!prefix) break
+        if (!prefix[0].endsWith('=')) {
+          while (/[ \t]/.test(this.text[this.i] ?? '')) this.i++
+        }
+      }
+      while (this.i < this.text.length) {
+        if (this.processSubstitution()) continue
+        if (/[\s;&|<>]/.test(this.text[this.i]!)) break
+        if (this.quoted() || this.expansion(false)) continue
+        this.i++
+      }
+    }
+    return this.text.slice(this.i)
+  }
 
   /** Every recursion passes through `code` or `expansion`, which both count here. */
   private nest<T>(scan: () => T): T {
@@ -81,7 +157,14 @@ class Scanner {
     let openCases = 0
     let wordStart = true
     const flush = (): void => {
-      const simple = current.replace(RESERVED, '').trim()
+      let simple = current.replace(RESERVED, '').trim()
+      if (COPROC.test(simple)) {
+        simple = simple.replace(COPROC, '')
+        // Check both interpretations so a possible name cannot hide the verb.
+        const named = simple.replace(/^\w+\s+/, '').replace(RESERVED, '')
+        if (named && named !== simple) commands.push(named)
+        simple = simple.replace(RESERVED, '')
+      }
       if (simple) commands.push(simple)
       current = ''
       wordStart = true
@@ -119,8 +202,10 @@ class Scanner {
         flush()
         continue
       }
-      if (ch === ';' || (ch === '|' && this.text[from - 1] !== '>') || (ch === '&' && !this.redirectsAt(from))) {
-        this.i++
+      if (ch === ';' || ch === '|' || (ch === '&' && (this.posix || this.text[from + 1] !== '>'))) {
+        const pipeStderr = !this.posix && this.text.startsWith('|&', from)
+        if (pipeStderr) this.found.outputRedirect = true
+        this.i += this.text.startsWith('&&', from) || pipeStderr ? 2 : 1
         flush()
         continue
       }
@@ -136,22 +221,27 @@ class Scanner {
         this.i += 3
       } else if (ch === '<' && plain && this.heredocStart(heredocs)) {
         // Its body starts after the next newline.
+      } else if (this.text.startsWith('<<', from)) {
+        // Arithmetic shifts have no heredoc body.
+        this.i += 2
+      } else if (this.processSubstitution()) {
+        // The nested scanner consumed the closing parenthesis.
+      } else if ((!this.posix && this.skip(BOTH_STREAMS)) || this.skip(REDIRECT)) {
+        // Consume >& and >| together. An escaped or quoted > never reaches here.
+        if (this.text.slice(from, this.i).includes('>')) this.found.outputRedirect = true
       } else if (atWordStart && this.skip(CASE)) {
         if (!current.replace(RESERVED, '')) openCases++
       } else if (atWordStart && openCases > 0 && this.skip(ESAC)) {
         if (!current.replace(RESERVED, '')) openCases--
-      } else if (!this.quoted() && !this.processSubstitution() && !this.expansion(false)) {
+      } else if (atWordStart && this.subscript(current)) {
+        // Consumed a command word or the start of an assignment.
+      } else if (!this.quoted() && !this.expansion(false)) {
         this.i++
       }
       current += this.text.slice(from, this.i)
     }
     flush()
     return commands
-  }
-
-  /** Whether the `&` at `at` belongs to a redirection such as `2>&1` or `&>file`. */
-  private redirectsAt(at: number): boolean {
-    return /[<>]/.test(this.text[at - 1] ?? '') || this.text[at + 1] === '>'
   }
 
   private skip(pattern: RegExp): RegExpExecArray | null {
@@ -161,16 +251,53 @@ class Scanner {
     return match
   }
 
+  /** Without command context, stripPrefixes accepts only assignments. */
+  private subscript(current?: string): boolean {
+    const start = this.i
+    if (this.posix || this.nonAssignments.has(start) || !this.skip(SUBSCRIPT)) return false
+    // Only assignments and redirects may precede another assignment.
+    if (current && stripShellPrefixes(current.replace(RESERVED, '').replace(COPROC, ''))) {
+      this.i = start
+      return false
+    }
+    const { nested, outputRedirect } = this.found
+    const count = nested.length
+    if (this.bracketed()) {
+      if (this.skip(ASSIGN) || current !== undefined) return true
+    }
+
+    // An ordinary word must be scanned again with shell separators enabled.
+    this.i = start
+    this.nonAssignments.add(start)
+    nested.length = count
+    this.found.outputRedirect = outputRedirect
+    return false
+  }
+
+  /** Consume a subscript or legacy arithmetic expression, starting at its opening bracket. */
+  private bracketed(): boolean {
+    this.i++
+    let depth = 1
+    while (this.i < this.text.length) {
+      if (this.quoted() || this.expansion(false)) continue
+      const ch = this.text[this.i++]
+      if (ch === '[') depth++
+      if (ch === ']' && --depth === 0) return true
+    }
+    return false
+  }
+
   /** An escape or a quoted string outside double quotes. */
   private quoted(): boolean {
     const ch = this.text[this.i]
-    if (ch === '\\') this.i += 2
+    // An escaped substitution opener is literal, not a new command group.
+    if (this.text.startsWith('\\$(', this.i)) this.i += 3
+    else if (ch === '\\') this.i += 2
     else if (ch === '"') this.doubleQuoted()
     else if (ch === "'") {
       const end = this.text.indexOf("'", this.i + 1)
       this.i = end === -1 ? this.text.length : end + 1
-    } else if (ch === '$' && this.text[this.i + 1] === "'") {
-      this.i += 2
+    } else if (!this.posix && this.skip(ANSI_QUOTE)) {
       while (this.i < this.text.length && this.text[this.i] !== "'") this.i += this.text[this.i] === '\\' ? 2 : 1
       this.i++
     } else return false
@@ -191,11 +318,11 @@ class Scanner {
 
   private processSubstitution(): boolean {
     if (!this.skip(PROCESS_SUBSTITUTION)) return false
-    this.found.push(...this.code(true))
+    this.found.nested.push(...this.code(true))
     return true
   }
 
-  /** `$(...)`, `$((...))`, `${...}` or backticks. */
+  /** `$(...)`, `$((...))`, `$[...]`, `${...}` or backticks. */
   private expansion(inDoubleQuotes: boolean): boolean {
     return this.nest(() => this.scanExpansion(inDoubleQuotes))
   }
@@ -205,8 +332,11 @@ class Scanner {
       this.backticks(inDoubleQuotes)
       return true
     }
-    if (this.text.startsWith('${', this.i)) {
-      this.i += 2
+    if (!this.posix && this.skip(LEGACY_ARITHMETIC)) {
+      this.bracketed()
+      return true
+    }
+    if (this.skip(PARAMETER_EXPANSION)) {
       while (this.i < this.text.length && this.text[this.i] !== '}') {
         if (!inDoubleQuotes) {
           if (!this.quoted() && !this.processSubstitution() && !this.expansion(false)) this.i++
@@ -227,9 +357,9 @@ class Scanner {
         this.i++
         return true
       }
-      this.found.push(...inner)
+      this.found.nested.push(...inner)
     }
-    this.found.push(...this.code(true))
+    this.found.nested.push(...this.code(true))
     return true
   }
 
@@ -245,7 +375,7 @@ class Scanner {
       } else inner += this.text[this.i++]
     }
     this.i++
-    this.found.push(...new Scanner(inner, this.found, this.depth).code(false))
+    this.found.nested.push(...new Scanner(inner, this.found, this.depth, this.posix).code(false))
   }
 
   private heredocStart(heredocs: Heredoc[]): boolean {
@@ -271,7 +401,7 @@ class Scanner {
         const line = this.text.slice(end, newline === -1 ? undefined : newline)
         if ((stripTabs ? line.replace(/^\t+/, '') : line) === delimiter) {
           if (!quoted) {
-            const body = new Scanner(this.text.slice(this.i, end), this.found, this.depth)
+            const body = new Scanner(this.text.slice(this.i, end), this.found, this.depth, this.posix)
             while (body.i < body.text.length) body.literal()
           }
           this.i = next

@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { profileFor } from '@orchentra/cli-core'
 import { discoverModels } from '../src/models/discover'
 import { saveCredential } from '../src/credential-store'
 import { CODEX_CHATGPT_SOURCE } from '../src/openai/codex-oauth'
@@ -290,5 +291,66 @@ describe('discoverModels', () => {
     expect(results.find((r) => r.provider === 'OpenRouter')?.error).toContain('429')
     expect(results.find((r) => r.provider === 'DashScope')?.models.map((m) => m.id)).toEqual(['qwen4-max'])
     expect(results.find((r) => r.provider === 'Local')?.models.map((m) => m.id)).toEqual(['ollama/qwen3.6:32b'])
+  })
+
+  test('every discovered id routes back to the provider that listed it', async () => {
+    for (const k of ['ANTHROPIC', 'OPENAI', 'GEMINI', 'XAI', 'OPENROUTER', 'DASHSCOPE']) {
+      process.env[`${k}_API_KEY`] = 'fake'
+    }
+    process.env['ANTIGRAVITY_OAUTH_TOKEN'] = 'fake'
+    const tricky = [
+      'go/example',
+      'zen/foo',
+      'antigravity/bar',
+      'ollama/baz',
+      'codex/example',
+      'acme+labs/chat',
+      'a*b/chat',
+      'openai/gpt-7',
+      'claude-7',
+      'claude-openai',
+      'gpt-7',
+      'gpt/x',
+      'grok-7',
+      'grok/x',
+      'grok-openai',
+      'qwen-7',
+      'qwen/x',
+      'qwen-xai',
+      'gemini-7',
+      'gemini/x',
+      'gemini-qwen',
+      'plain',
+    ]
+    const fetchImpl = (async (url: string | URL | Request) => {
+      const google = String(url).includes('generativelanguage')
+      const models = google ? tricky.map((id) => ({ name: `models/${id}` })) : tricky.map((id) => ({ id }))
+      return new Response(JSON.stringify({ data: models, models }), { status: 200 })
+    }) as typeof fetch
+
+    const routes: Record<string, string> = {
+      Anthropic: 'anthropic',
+      OpenAI: 'openai',
+      Antigravity: 'antigravity',
+      'opencode Go': 'zen-go',
+      'opencode Zen': 'zen',
+      Google: 'gemini',
+      xAI: 'xai',
+      OpenRouter: 'openrouter',
+      DashScope: 'dashscope',
+      Local: 'local',
+    }
+    const results = await discoverModels({ fetchImpl })
+    expect(results.map((r) => r.provider).sort()).toEqual(Object.keys(routes).sort())
+    for (const { provider, models } of results) {
+      expect(models.length).toBeGreaterThan(0)
+      const misrouted = models.filter((m) => profileFor(m.id).provider !== routes[provider]).map((m) => m.id)
+      expect({ provider, misrouted }).toEqual({ provider, misrouted: [] })
+    }
+    const ids = (provider: string): string[] => results.find((r) => r.provider === provider)!.models.map((m) => m.id)
+    expect(ids('OpenAI')).toContain('codex/example')
+    expect(ids('OpenRouter')).toContain('acme+labs/chat')
+    expect(ids('OpenRouter')).not.toContain('go/example')
+    expect(ids('opencode Go')).toContain('go/go/example')
   })
 })

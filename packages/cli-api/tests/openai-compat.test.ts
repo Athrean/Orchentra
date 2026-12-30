@@ -1,7 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import type { ChatMessage, ProviderRequest, ProviderToolSchema } from '@orchentra/cli-core'
 
-import { OpenAiCompatProvider, OPENAI_CONFIG, XAI_CONFIG, LOCAL_CONFIG, ZEN_CONFIG } from '../src/openai-compat'
+import {
+  OpenAiCompatProvider,
+  OPENAI_CONFIG,
+  OPENROUTER_CONFIG,
+  XAI_CONFIG,
+  LOCAL_CONFIG,
+  ZEN_CONFIG,
+} from '../src/openai-compat'
 import { convertMessage, convertTool } from '../src/openai-compat/client'
 
 function request(overrides?: Partial<ProviderRequest>): ProviderRequest {
@@ -38,6 +45,30 @@ describe('OpenAiCompatProvider effort', () => {
     expect(bodies[0]).toMatchObject({ stream_options: { include_usage: true } })
   })
 
+  test.each(['gpt-6.3-astra', 'codex-mini', 'o2', 'gpt-9'])('uses completion tokens for OpenAI %s', async (model) => {
+    const bodies: unknown[] = []
+    globalThis.fetch = mockFetch(bodies)
+    const provider = new OpenAiCompatProvider(OPENAI_CONFIG, 'key', 'https://example.test/v1')
+    await drain(provider.stream(request({ model, effort: 'medium' })))
+    await drain(provider.stream(request({ model })))
+    expect(bodies[0]).toMatchObject({ reasoning_effort: 'medium', max_completion_tokens: 1024 })
+    expect(bodies[1]).toHaveProperty('max_completion_tokens', 1024)
+    expect(bodies[1]).not.toHaveProperty('reasoning_effort')
+    for (const body of bodies) expect(body).not.toHaveProperty('max_tokens')
+  })
+
+  test.each(['~openai/gpt-6.3-astra', 'openai/codex-mini', 'openai/o3', '~openai/gpt-oss-120b', 'x/reasoning'])(
+    'OpenRouter sends effort with max_tokens for %s',
+    async (model) => {
+      const bodies: unknown[] = []
+      globalThis.fetch = mockFetch(bodies)
+      const provider = new OpenAiCompatProvider(OPENROUTER_CONFIG, 'key', 'https://example.test/v1')
+      await drain(provider.stream(request({ model, effort: 'low' })))
+      expect(bodies[0]).toMatchObject({ reasoning_effort: 'low', max_tokens: 1024 })
+      expect(bodies[0]).not.toHaveProperty('max_completion_tokens')
+    },
+  )
+
   test('does not send reasoning_effort to non-OpenAI compatible providers', async () => {
     const bodies: unknown[] = []
     globalThis.fetch = mockFetch(bodies)
@@ -56,6 +87,8 @@ describe('OpenAiCompatProvider effort', () => {
     await drain(provider.stream(request({ model: 'gpt-4o', effort: 'high' })))
 
     expect(bodies[0]).not.toHaveProperty('reasoning_effort')
+    expect(bodies[0]).toHaveProperty('max_tokens', 1024)
+    expect(bodies[0]).not.toHaveProperty('max_completion_tokens')
   })
 
   test('passes the abort signal to fetch', async () => {
@@ -133,7 +166,7 @@ describe('OpenAiCompatProvider cache accounting', () => {
       'data: [DONE]',
       '',
     ].join('\n\n')
-    globalThis.fetch = (async () =>
+    globalThis.fetch = (async (_url: string) =>
       ({
         ok: true,
         status: 200,
@@ -163,7 +196,7 @@ describe('OpenAiCompatProvider model provenance', () => {
   })
 
   function streamFetch(sse: string): typeof globalThis.fetch {
-    return (async () =>
+    return (async (_url: string) =>
       ({
         ok: true,
         status: 200,

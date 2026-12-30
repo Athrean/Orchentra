@@ -119,7 +119,7 @@ test('minimal sends a compact prefix that is byte-identical across processes', a
       return system.join('\n') + JSON.stringify(first!.tools)
     }
     const minimal = await prefix('minimal')
-    expect(minimal.length).toBeLessThan(3_500)
+    expect(minimal.length).toBeLessThan(3_850)
     expect(minimal).not.toMatch(/ORCHENTRA SPINE|budget controls|sub-?agent|MCP|github_/i)
     expect(await prefix('minimal')).toBe(minimal)
     expect(await prefix('direct')).toContain('ORCHENTRA SPINE')

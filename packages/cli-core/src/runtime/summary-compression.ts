@@ -1,6 +1,13 @@
+import type { ToolCall } from './events'
+import type { ChatMessage } from './provider'
+import { budgetToolOutput } from './tool-output-budget'
+
 const DEFAULT_MAX_CHARS = 1200
 const DEFAULT_MAX_LINES = 24
 const DEFAULT_MAX_LINE_CHARS = 160
+const RECENT_TOOL_RESULTS = 8
+const STALE_TOOL_THRESHOLD = 1200
+const TOOL_EXCERPT_CHARS = 320
 
 export interface SummaryCompressionBudget {
   maxChars: number
@@ -72,6 +79,67 @@ export function compressSummary(summary: string, budget: SummaryCompressionBudge
 
 export function compressSummaryText(summary: string): string {
   return compressSummary(summary, defaultCompressionBudget).summary
+}
+
+// Called only at the compaction threshold. Protect both the configured live
+// window and the last eight results, even when intervening turns contain text.
+export function maskStaleToolResults(messages: ChatMessage[], recentStart: number) {
+  let remaining = RECENT_TOOL_RESULTS
+  let end = messages.length
+  while (end > 0 && remaining > 0) {
+    if (messages[--end]!.role === 'tool') remaining--
+  }
+  end = Math.min(end, recentStart)
+  if (end === 0) return null
+
+  const calls = new Map<string, ToolCall>()
+  let trimmedCount = 0
+  const masked = messages.slice()
+  for (let i = 0; i < end; i++) {
+    const message = messages[i]!
+    for (const call of message.toolCalls ?? []) calls.set(call.id, call)
+    if (message.role !== 'tool' || message.content.length <= STALE_TOOL_THRESHOLD) continue
+    const call = calls.get(message.toolCallId ?? '')
+    const content = toolResultStub(message.content, call)
+    masked[i] = { ...message, content }
+    trimmedCount++
+  }
+  return trimmedCount ? { messages: masked, trimmedCount } : null
+}
+
+function toolResultStub(content: string, call?: ToolCall): string {
+  const label = call ? truncateLine(`${call.name} ${toolInputHint(call)}`.trim(), 160) : 'tool'
+  // Undo the marker's contribution to the size before budgeting a second time.
+  const marker = content.match(
+    /\n… \[(\d+) chars across \d+ lines trimmed by tool-output budget — (?:next_step: read_file\(offset, limit\) on ([^\r\n]+) or grep it for the full result|full result in session log)\] …\n/,
+  )
+  const originalChars = marker ? content.length - marker[0].length + Number(marker[1]) : content.length
+  const excerpt = budgetToolOutput(content, TOOL_EXCERPT_CHARS, marker?.[2]).content
+  // ChatMessage only carries model-facing text. Keep diagnostics buried
+  // between the head and tail without inferring success from their absence.
+  let exit: string | undefined
+  if (call?.name === 'bash') exit = content.match(/^exit code \d+\b/)?.[0]
+  if (call?.name === 'pty') exit = content.match(/\[pty \S+ \S+ exit=\d+\b(?=[^\r\n]*\](?:\n\n\[context_handle [^\r\n]*)?$)/)?.[0]
+  const diagnostic = content.match(
+    /\b(\w{0,32}(?:error|exception)|failed|failure|fatal|panic|panicked at|Traceback|Segmentation fault|timed out)\b([^\r\n]*)/i,
+  )
+  const error = diagnostic && diagnostic[1] + Array.from(diagnostic[2]!).slice(0, 140).join('')
+  const details = [exit, error].filter((line) => line && !excerpt.includes(line))
+  return [`[${label}, ${originalChars} chars]`, ...details, excerpt].join('\n')
+}
+
+export function toolInputHint({ name, input }: ToolCall): string {
+  if (!input || typeof input !== 'object') return ''
+  const record = input as Record<string, unknown>
+  const keys =
+    name === 'pty'
+      ? ['input', 'command', 'action']
+      : ['command', 'path', 'file_path', 'filePath', 'pattern', 'query', 'url']
+  for (const key of keys) {
+    const value = record[key]
+    if (typeof value === 'string' && value.trim()) return truncateLine(collapseInlineWhitespace(value), 120)
+  }
+  return ''
 }
 
 // ---------------------------------------------------------------------------

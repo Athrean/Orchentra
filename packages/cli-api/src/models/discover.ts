@@ -1,3 +1,4 @@
+import { profileFor, type ProviderName } from '@orchentra/cli-core'
 import { getCredential, resolveApiKey } from '../credential-store'
 import { resolveAnthropicAuthToken } from '../anthropic/oauth'
 import { isCodexBackendLogin, resolveCodexBackendAuth, resolveOpenAiApiKeyFromCodex } from '../openai/codex-oauth'
@@ -58,6 +59,28 @@ const CODEX_USER_AGENT = 'codex_cli_rs/0.0.0 (Orchentra)'
 const GEMINI_DEFAULT_BASE_URL = 'https://generativelanguage.googleapis.com/v1beta'
 const OPENROUTER_MAX_MODELS = 40
 
+/** The route each picker section's models must resolve to when selected. */
+const SECTION_ROUTES: ReadonlyMap<string, ProviderName> = new Map([
+  ['Anthropic', 'anthropic'],
+  ['OpenAI', 'openai'],
+  ['Antigravity', 'antigravity'],
+  ['opencode Go', 'zen-go'],
+  ['opencode Zen', 'zen'],
+  ['Google', 'gemini'],
+  ['xAI', 'xai'],
+  ['OpenRouter', 'openrouter'],
+  ['DashScope', 'dashscope'],
+  ['Local', 'local'],
+])
+
+/**
+ * Whether selecting `modelId` reaches the provider that listed it. Only the id
+ * survives selection, so an id that routes elsewhere must not be offered.
+ */
+export function routesToSection(modelId: string, section: string): boolean {
+  return profileFor(modelId).provider === SECTION_ROUTES.get(section)
+}
+
 /**
  * Query every authenticated provider's live models endpoint in parallel.
  * Unauthenticated or unreachable providers return `{ ok: false, models: [] }`
@@ -86,7 +109,9 @@ export async function discoverModels(options: DiscoverModelsOptions = {}): Promi
   const settled = await Promise.allSettled(active.map((p) => p.run()))
   return settled.map((res, i) => {
     const provider = active[i]!.provider
-    if (res.status === 'fulfilled') return res.value
+    if (res.status === 'fulfilled') {
+      return { ...res.value, models: res.value.models.filter((m) => routesToSection(m.id, provider)) }
+    }
     const message = res.reason instanceof Error ? res.reason.message : String(res.reason)
     return { provider, models: [], ok: false, error: message }
   })

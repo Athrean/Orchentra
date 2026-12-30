@@ -29,7 +29,7 @@ const minimalPtyTool: ToolDefinition = {
   ...ptyTool,
   description:
     'Persistent interactive shell; cwd, env and running programs survive across calls. ' +
-    'start opens a session (default "main"); write types input, then Enter unless enter=false; read returns new output; ' +
+    'start opens a session (default "main"); write opens it if needed, types input, then Enter unless enter=false; read returns new output; ' +
     'signal sends Ctrl-C (SIGINT) and similar; close kills the session and its jobs, but not detached daemons. ' +
     'Calls return when the shell is idle, a program waits for input, or wait_ms (default 10000) passes. ' +
     'State "running" means working or awaiting input. Input is not echoed. For full-screen programs, export TERM=xterm.',

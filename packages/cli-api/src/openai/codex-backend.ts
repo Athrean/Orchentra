@@ -1,12 +1,6 @@
-import type {
-  ChatMessage,
-  Provider,
-  ProviderRequest,
-  ProviderStreamEvent,
-  ProviderToolSchema,
-  StopReason,
-} from '@orchentra/cli-core'
+import type { Provider, ProviderRequest, ProviderStreamEvent, StopReason } from '@orchentra/cli-core'
 import { emptyUsage } from '@orchentra/cli-core'
+import { buildResponsesPayload, reasoningItem } from '../responses/client'
 import { SseParser } from '../sse'
 import { parseToolArguments } from '../tool-arguments'
 import { ModelProvenanceError } from '../model-provenance'
@@ -52,7 +46,8 @@ export class CodexBackendProvider implements Provider {
       )
     }
 
-    const body = buildResponsesRequest(request, this.sessionId)
+    const encryptedSource = `codex-chatgpt:${this.url}`
+    const body = buildResponsesPayload(request, this.sessionId, 'codex', encryptedSource)
 
     // Auth-expiry retry: fire once; on 401 force-refresh the token and retry.
     let response = await this.post(body, auth.accessToken, auth.accountId, request.signal)
@@ -73,7 +68,7 @@ export class CodexBackendProvider implements Provider {
       throw new Error('ChatGPT backend returned no response body')
     }
 
-    yield* consumeResponsesStream(response.body, request.model)
+    yield* consumeResponsesStream(response.body, request.model, encryptedSource)
   }
 
   private post(
@@ -96,84 +91,12 @@ export class CodexBackendProvider implements Provider {
   }
 }
 
-// ── Request building ────────────────────────────────────────────────────────
-
-function buildResponsesRequest(request: ProviderRequest, sessionId: string): Record<string, unknown> {
-  const instructions = [request.systemStatic, request.systemDynamic].filter((s) => s && s.length > 0).join('\n\n')
-  const body: Record<string, unknown> = {
-    model: request.model,
-    input: request.messages.flatMap(toResponsesInputItems),
-    stream: true,
-    store: false,
-    prompt_cache_key: sessionId,
-  }
-  if (instructions.length > 0) body.instructions = instructions
-  if (request.effort) {
-    // Responses reasoning effort is minimal|low|medium|high; the higher
-    // Orchentra tiers clamp to 'high' on the wire. `summary: auto` surfaces
-    // reasoning summaries, which we render as thinking deltas.
-    const effort = request.effort === 'xhigh' || request.effort === 'max' ? 'high' : request.effort
-    body.reasoning = { effort, summary: 'auto' }
-  }
-  if (request.tools.length > 0) {
-    body.tools = request.tools.map(toResponsesTool)
-    body.tool_choice = 'auto'
-    body.parallel_tool_calls = false
-  }
-  return body
-}
-
-interface ResponsesInputItem {
-  type: string
-  role?: string
-  content?: Array<{ type: string; text: string }>
-  call_id?: string
-  name?: string
-  arguments?: string
-  output?: string
-}
-
-// A single ChatMessage can map to several Responses input items — an assistant
-// turn with text AND tool calls becomes a message item plus one function_call
-// item per call, which the Responses API models separately.
-function toResponsesInputItems(msg: ChatMessage): ResponsesInputItem[] {
-  if (msg.role === 'tool') {
-    return [{ type: 'function_call_output', call_id: msg.toolCallId ?? '', output: msg.content }]
-  }
-  if (msg.role === 'assistant' && msg.toolCalls && msg.toolCalls.length > 0) {
-    const items: ResponsesInputItem[] = []
-    if (msg.content)
-      items.push({ type: 'message', role: 'assistant', content: [{ type: 'output_text', text: msg.content }] })
-    for (const call of msg.toolCalls) {
-      items.push({
-        type: 'function_call',
-        call_id: call.id,
-        name: call.name,
-        arguments: typeof call.input === 'string' ? call.input : JSON.stringify(call.input ?? {}),
-      })
-    }
-    return items
-  }
-  const contentType = msg.role === 'assistant' ? 'output_text' : 'input_text'
-  return [{ type: 'message', role: msg.role, content: [{ type: contentType, text: msg.content }] }]
-}
-
-function toResponsesTool(tool: ProviderToolSchema): Record<string, unknown> {
-  // Responses API function tools are flat (no nested `function` wrapper).
-  return {
-    type: 'function',
-    name: tool.name,
-    description: tool.description,
-    parameters: tool.inputSchema,
-    strict: false,
-  }
-}
-
 // ── Stream consumption ──────────────────────────────────────────────────────
 
 async function* consumeResponsesStream(
   body: ReadableStream<Uint8Array>,
   requestedModel: string,
+  encryptedSource: string,
 ): AsyncIterable<ProviderStreamEvent> {
   const parser = new SseParser()
   const decoder = new TextDecoder()
@@ -181,39 +104,41 @@ async function* consumeResponsesStream(
   // Pending function calls keyed by the Responses item id, so streamed
   // argument deltas can be attached to the right call.
   const pending = new Map<string, { callId: string; name: string; args: string }>()
+  let streamedThinking = false
   let sawToolCall = false
-  let stopReason: StopReason = 'end_turn'
-  let usage = emptyUsage()
-  let cacheReadReported = false
   let provenanceChecked = false
 
   try {
     while (true) {
       const { done, value } = await reader.read()
-      if (done) break
-      for (const frame of parser.push(decoder.decode(value, { stream: true }))) {
+      const frames = done ? parser.finish() : parser.push(decoder.decode(value, { stream: true }))
+      for (const frame of frames) {
         const event = safeParse(frame.data)
         if (!event) continue
 
         switch (event.type) {
           case 'response.created':
           case 'response.completed':
+          case 'response.incomplete':
           case 'response.in_progress': {
             const model = readString((event.response as Record<string, unknown> | undefined)?.model)
             if (!provenanceChecked && model) {
               assertBackendProvenance(requestedModel, model)
               provenanceChecked = true
             }
-            if (event.type === 'response.completed') {
+            if (event.type === 'response.completed' || event.type === 'response.incomplete') {
               const resp = event.response as Record<string, unknown> | undefined
-              const read = readUsage(resp?.usage)
-              if (read) ({ usage, cacheReadReported } = read)
+              const usage = readUsage(resp?.usage) ?? { usage: emptyUsage(), cacheReadReported: false }
+              yield { kind: 'usage', ...usage }
+              let stopReason: StopReason = sawToolCall ? 'tool_use' : 'end_turn'
               if (
                 readString((resp?.incomplete_details as Record<string, unknown> | undefined)?.reason) ===
                 'max_output_tokens'
               ) {
                 stopReason = 'max_tokens'
               }
+              yield { kind: 'finish', stopReason }
+              return
             }
             break
           }
@@ -227,7 +152,10 @@ async function* consumeResponsesStream(
           case 'response.reasoning_summary_text.delta':
           case 'response.reasoning_text.delta': {
             const delta = readString(event.delta)
-            if (delta) yield { kind: 'thinking-delta', delta }
+            if (delta) {
+              streamedThinking = true
+              yield { kind: 'thinking-delta', delta }
+            }
             break
           }
 
@@ -259,7 +187,11 @@ async function* consumeResponsesStream(
 
           case 'response.output_item.done': {
             const item = event.item as Record<string, unknown> | undefined
-            if (item?.type === 'function_call') {
+            if (item?.type === 'reasoning') {
+              const reasoning = reasoningItem(item, streamedThinking, encryptedSource)
+              streamedThinking = false
+              if (reasoning) yield reasoning
+            } else if (item?.type === 'function_call') {
               const id = readString(item.id) ?? ''
               const p = pending.get(id)
               const callId = readString(item.call_id) ?? p?.callId ?? id
@@ -277,17 +209,18 @@ async function* consumeResponsesStream(
           case 'error': {
             const resp = event.response as Record<string, unknown> | undefined
             const err = (resp?.error ?? event.error) as Record<string, unknown> | undefined
-            const message = readString(err?.message) ?? 'ChatGPT backend reported a stream error'
+            const message =
+              readString(err?.message) ?? readString(event.message) ?? 'ChatGPT backend reported a stream error'
             yield { kind: 'finish', stopReason: 'error' as StopReason }
             throw new Error(`ChatGPT backend: ${message}`)
           }
         }
       }
+      if (done) break
     }
 
-    if (sawToolCall && stopReason === 'end_turn') stopReason = 'tool_use'
-    yield { kind: 'usage', usage, cacheReadReported }
-    yield { kind: 'finish', stopReason }
+    yield { kind: 'finish', stopReason: 'error' }
+    throw new Error('ChatGPT backend: stream ended before response.completed')
   } finally {
     reader.releaseLock()
   }
@@ -339,6 +272,7 @@ interface ResponsesEvent {
   item_id?: unknown
   response?: unknown
   error?: unknown
+  message?: unknown
 }
 
 function safeParse(text: string): ResponsesEvent | null {

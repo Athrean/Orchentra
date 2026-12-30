@@ -1,4 +1,5 @@
 import type { ChatMessage } from './provider'
+import { maskStaleToolResults, toolInputHint } from './summary-compression'
 
 export interface CompactionInput {
   messages: ChatMessage[]
@@ -70,12 +71,17 @@ export async function compactWithSummary(
   const plan = planCompaction(input)
   if (!plan) return noop(input)
   if (plan.kind === 'trim') return finalizeTrim(input, plan)
-  return finalize(input, plan, await resolveSummary(plan.dropped, summarizer))
+  return finalize(input, plan, await resolveSummary(plan, summarizer))
 }
 
-type CompactionPlan =
-  | { kind: 'drop'; dropped: ChatMessage[]; recent: ChatMessage[] }
-  | { kind: 'trim'; messages: ChatMessage[]; trimmedCount: number }
+interface DropPlan {
+  kind: 'drop'
+  dropped: ChatMessage[]
+  digestMessages: ChatMessage[]
+  recent: ChatMessage[]
+}
+
+type CompactionPlan = DropPlan | { kind: 'trim'; messages: ChatMessage[]; trimmedCount: number }
 
 function planCompaction(input: CompactionInput): CompactionPlan | null {
   const keep = Math.max(0, input.keepRecent)
@@ -86,14 +92,26 @@ function planCompaction(input: CompactionInput): CompactionPlan | null {
   // orphaned tool_result. Walk back to keep the whole pair group; keeping
   // more is always safe, dropping the results instead would orphan the
   // assistant's dangling tool calls.
-  while (dropIndex > 0 && input.messages[dropIndex]!.role === 'tool') {
+  while (dropIndex > 0 && input.messages[dropIndex]?.role === 'tool') {
     dropIndex--
   }
   if (dropIndex <= 0) return planInPlaceTrim(input)
+  // Explicit compaction can run below threshold. Only rewrite observations
+  // under pressure, leaving room for more turns before the next rewrite.
+  const { messages, contextWindowTokens, thresholdRatio, estimator } = input
+  const masked = shouldCompact(messages, contextWindowTokens, thresholdRatio, estimator)
+    ? maskStaleToolResults(messages, dropIndex)
+    : null
+  if (masked && !shouldCompact(masked.messages, contextWindowTokens, thresholdRatio * 0.8, estimator)) {
+    return { kind: 'trim', ...masked }
+  }
+  const dropped = messages.slice(0, dropIndex)
   return {
     kind: 'drop',
-    dropped: input.messages.slice(0, dropIndex),
-    recent: input.messages.slice(dropIndex),
+    dropped,
+    // Keep buried diagnostics in the LLM digest and raw excerpts in the fallback.
+    digestMessages: masked ? masked.messages.slice(0, dropIndex) : dropped,
+    recent: messages.slice(dropIndex),
   }
 }
 
@@ -124,7 +142,7 @@ function trimToolResultInPlace(content: string, cap: number): string {
   return content.slice(0, headChars) + marker + content.slice(content.length - tailChars)
 }
 
-function finalize(input: CompactionInput, plan: CompactionPlan & { kind: 'drop' }, summary: string): CompactionResult {
+function finalize(input: CompactionInput, plan: DropPlan, summary: string): CompactionResult {
   const estimate = input.estimator ?? defaultEstimator
   const before = estimateMessagesTokens(input.messages, estimate)
   const summaryMsg: ChatMessage = {
@@ -159,11 +177,11 @@ function noop(input: CompactionInput): CompactionResult {
   return { messages: input.messages, summary: '', tokensSaved: 0, droppedCount: 0, compacted: false }
 }
 
-async function resolveSummary(dropped: ChatMessage[], summarizer?: LlmSummarizer): Promise<string> {
+async function resolveSummary({ dropped, digestMessages }: DropPlan, summarizer?: LlmSummarizer): Promise<string> {
   const deterministic = summarize(dropped)
   if (!summarizer) return deterministic
   try {
-    const llm = (await summarizer(buildDigest(dropped))).trim()
+    const llm = (await summarizer(buildDigest(digestMessages))).trim()
     return llm ? clip(llm, MAX_SUMMARY_CHARS) : deterministic
   } catch {
     return deterministic
@@ -228,7 +246,7 @@ function summarize(messages: ChatMessage[]): string {
       if (text) assistantSnippets.push(clip(text, 200))
       for (const t of m.toolCalls ?? []) {
         toolNames.set(t.id, t.name)
-        const hint = toolInputHint(t.input)
+        const hint = toolInputHint(t)
         toolCalls.push(`${t.name}[${t.id}]${hint ? ` ${hint}` : ''}`)
       }
     } else if (m.role === 'tool') {
@@ -245,16 +263,6 @@ function summarize(messages: ChatMessage[]): string {
   if (toolCalls.length > 0) parts.push(`tool calls: ${toolCalls.join(', ')}`)
   if (toolResults.length > 0) parts.push(`tool results: ${toolResults.join(' | ')}`)
   return parts.join('\n')
-}
-
-function toolInputHint(input: unknown): string {
-  if (!input || typeof input !== 'object') return ''
-  const record = input as Record<string, unknown>
-  for (const key of ['command', 'path', 'file_path', 'filePath', 'pattern', 'query', 'url']) {
-    const value = record[key]
-    if (typeof value === 'string' && value.trim()) return clip(value.trim().replace(/\s+/g, ' '), 120)
-  }
-  return ''
 }
 
 function clip(s: string, max: number): string {

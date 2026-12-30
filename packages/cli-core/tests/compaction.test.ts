@@ -7,6 +7,7 @@ import {
   type CompactionInput,
 } from '../src/runtime/compaction'
 import type { ChatMessage } from '../src/runtime/provider'
+import { budgetToolOutput } from '../src/runtime/tool-output-budget'
 
 function msgs(count: number, prefix = 'msg'): ChatMessage[] {
   return Array.from({ length: count }, (_, i) => ({
@@ -131,6 +132,171 @@ describe('compact', () => {
     expect(r.messages[1]!.content.length).toBeLessThan(5000)
     expect(r.messages[1]!.content).toContain('context-compacted')
     expect(r.tokensSaved).toBeGreaterThan(1000)
+  })
+})
+
+describe('stale tool results', () => {
+  function history(): CompactionInput {
+    const messages: ChatMessage[] = [{ role: 'user', content: 'fix the build' }]
+    function add(name: string, input: unknown, content: string) {
+      const id = String(messages.length)
+      messages.push(
+        { role: 'assistant', content: '', toolCalls: [{ id, name, input }] },
+        { role: 'tool', toolCallId: id, content },
+      )
+    }
+    add(
+      'bash',
+      { command: 'make check' },
+      `exit code 2\nHEAD\n${'x'.repeat(6000)}\nImportError: missing lib\n${'y'.repeat(6000)}\nTAIL`,
+    )
+    add(
+      'pty',
+      { action: 'write', input: 'run tests' },
+      `starting\n${'x'.repeat(3000)}\n[pty main idle exit=3 cwd=/tmp]`,
+    )
+    add('grep_search', { pattern: 'TODO' }, 'a'.repeat(1201))
+    add('read_file', { path: 'small' }, 'b'.repeat(1200))
+    for (let i = 0; i < 8; i++) add('read_file', { path: `file-${i}` }, 'c'.repeat(1300))
+    return { messages, keepRecent: 3, estimator: (s) => s.length, contextWindowTokens: 24000, thresholdRatio: 0.8 }
+  }
+
+  function stub(name: string, content: string) {
+    const input = history()
+    input.messages[1]!.toolCalls = [{ id: '1', name, input: {} }]
+    input.messages[2]!.content = content
+    const result = compact(input)
+    expect(result.droppedCount).toBe(0)
+    return result.messages[2]!.content
+  }
+
+  const padding = 'x'.repeat(10000)
+
+  test('keeps an entire emoji at the 140-codepoint diagnostic boundary', () => {
+    const line = `Error:${'a'.repeat(138)}🚀`
+    const masked = stub('bash', `${padding}\n${line}more\n${padding}`)
+    expect(masked).toContain(line)
+    expect(masked).toBe(new TextDecoder().decode(new TextEncoder().encode(masked)))
+  })
+
+  test('preserves the recovery path and original size of a previously budgeted output', () => {
+    const path = '/tmp/run 1/tool-results/build.txt'
+    const original = 'a'.repeat(30000)
+    const budgeted = budgetToolOutput(original, 24000, path)
+    const masked = stub('bash', budgeted.content)
+    expect(masked).toContain(`next_step: read_file(offset, limit) on ${path}`)
+    expect(masked).toContain(`, ${original.length} chars]`)
+  })
+
+  test('only promotes exit statuses from the corresponding tool format', () => {
+    const script = `${padding}\nexit 1\nexit code 2\n[pty main idle exit=3 cwd=/tmp]\n${padding}`
+    expect(stub('read_file', script)).not.toContain('exit')
+    expect(stub('bash', script)).not.toContain('exit')
+    expect(stub('pty', `${padding}\nexit 1\n${padding}\n[pty main idle exit=3 cwd=/${padding}]`)).toContain('exit=3')
+  })
+
+  test('preserves the pty exit status before an rlm context handle', () => {
+    const cwd = '/workspace/' + 'project/'.repeat(50)
+    const note = '[context_handle ctx_1] 10000 chars; use context_read/context_search'
+    const masked = stub('pty', `${padding}\n[pty main idle exit=1 cwd=${cwd}]\n\n${note}`)
+    expect(masked).toContain('exit=1')
+  })
+
+  for (const marker of ['panicked at', 'Traceback', 'Segmentation fault']) {
+    test(`keeps a buried ${marker} diagnostic`, () => {
+      expect(stub('bash', `${padding}\n${marker}: detail\n${padding}`)).toContain(`${marker}: detail`)
+    })
+  }
+
+  test('summarizes once instead of repeatedly masking near the threshold', () => {
+    const input: CompactionInput = {
+      messages: [],
+      contextWindowTokens: 22500,
+      thresholdRatio: 0.8,
+      keepRecent: 2,
+      estimator: (text) => text.length,
+    }
+    const compactions: number[] = []
+    for (let step = 0; step < 16; step++) {
+      const id = String(step)
+      input.messages.push(
+        { role: 'assistant', content: '', toolCalls: [{ id, name: 'bash', input: {} }] },
+        { role: 'tool', toolCallId: id, content: 'x'.repeat(2000) },
+      )
+      if (!shouldCompact(input.messages, input.contextWindowTokens, input.thresholdRatio, input.estimator)) continue
+      const result = compact(input)
+      compactions.push(result.droppedCount)
+      input.messages = result.messages
+    }
+    expect(compactions).toEqual([16])
+  })
+
+  test('deterministic summaries retain the original tool excerpt when masking is insufficient', async () => {
+    const input = { ...history(), contextWindowTokens: 12500 }
+    const excerpt = 'grep_search[5]: ' + 'a'.repeat(160)
+    expect(compact(input).summary).toContain(excerpt)
+    expect((await compactWithSummary(input, async () => '')).summary).toContain(excerpt)
+  })
+
+  test('masks only stale oversized bodies, retaining status, provenance, pairs and exact savings', async () => {
+    const input = history()
+    const original = structuredClone(input.messages)
+    const result = await compactWithSummary(input, async () => 'unexpected summary')
+    expect(result.compacted).toBe(true)
+    expect(result.droppedCount).toBe(0)
+    expect(input.messages).toEqual(original)
+    expect(compact(input)).toEqual(result)
+    const { messages } = result
+    const bash = messages[2]!.content
+    for (const detail of [
+      'make check',
+      'exit code 2',
+      'HEAD',
+      'ImportError: missing lib',
+      'TAIL',
+      `${original[2]!.content.length} chars`,
+    ]) {
+      expect(bash).toContain(detail)
+    }
+    expect(messages[4]!.content).toContain('run tests')
+    expect(messages[4]!.content).toContain('exit=3')
+    expect(messages[6]!.content).toContain('TODO')
+    for (const [i, message] of messages.entries()) {
+      if ([2, 4, 6].includes(i)) {
+        expect(message).toEqual({ ...original[i], content: expect.any(String) })
+        expect(message.content.length).toBeLessThan(1200)
+      } else expect(message).toEqual(original[i]!)
+    }
+    const after = estimateMessagesTokens(messages, input.estimator)
+    expect(after).toBeLessThan(input.contextWindowTokens * input.thresholdRatio * 0.8)
+    expect(result.tokensSaved).toBe(estimateMessagesTokens(original, input.estimator) - after)
+  })
+
+  test('honors a larger pair-safe retention window at the exact threshold', () => {
+    const input = history()
+    const used = estimateMessagesTokens(input.messages, input.estimator)
+    const result = compact({ ...input, contextWindowTokens: used, thresholdRatio: 1, keepRecent: 19 })
+    expect(result.droppedCount).toBe(0)
+    expect(result.messages[4]!.content).toContain('run tests')
+    expect(result.messages.slice(5)).toEqual(input.messages.slice(5))
+  })
+
+  test('summarizes once when recent results alone exceed the configured budget', async () => {
+    const input = { ...history(), contextWindowTokens: 12500 }
+    const digests: string[] = []
+    const result = await compactWithSummary(input, async (digest) => {
+      digests.push(digest)
+      return 'build failed'
+    })
+    expect(digests).toHaveLength(1)
+    expect(digests[0]).toContain('ImportError: missing lib')
+    expect(result.summary).toBe('build failed')
+    expect(result.messages.slice(1)).toEqual(input.messages.slice(-4))
+    expect(result.droppedCount).toBe(input.messages.length - 4)
+    expect(result.tokensSaved).toBe(
+      estimateMessagesTokens(input.messages, input.estimator) -
+        estimateMessagesTokens(result.messages, input.estimator),
+    )
   })
 })
 

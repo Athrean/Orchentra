@@ -1,4 +1,6 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, writeSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import {
   commandShell,
   prepareSandboxDirs,
@@ -25,6 +27,8 @@ const ISIG = process.platform === 'linux' ? 0x1 : 0x80
 const NOFLSH = process.platform === 'linux' ? 0x80 : 0x80000000
 /** Longest line the kernel accepts in canonical mode; the excess would be lost. */
 const MAX_LINE_BYTES = process.platform === 'linux' ? 4095 : 1023
+/** Not looked up on PATH: it runs unsandboxed. */
+const MKFIFO = ['/usr/bin/mkfifo', '/bin/mkfifo'].find((path) => existsSync(path)) ?? '/usr/bin/mkfifo'
 
 // The prompt is an invisible OSC 133 marker carrying exit code and cwd, so state
 // comes from the shell itself. PS0 (bash 4.4+) marks the start of each command.
@@ -61,6 +65,8 @@ export class PtySession {
   readonly mode: PermissionMode | undefined
   readonly pid: number
   state: PtyState = 'running'
+  /** When the shell last became idle. */
+  idleSince = 0
   exitCode?: number
   cwd: string
   closedReason?: string
@@ -90,8 +96,21 @@ export class PtySession {
     this.cwd = ctx.cwd
     // A non-interactive shell discards an inherited PS1, so set these after it, through env(1).
     const vars = Object.entries(SHELL_ENV).map(([k, v]) => `${k}='${v}'`)
+    // The wrapper shell must run no startup file before the gate; only the session gets these.
+    const childEnv = sanitizeChildEnv(process.env)
+    for (const name of ['BASH_ENV', 'ENV']) {
+      const value = childEnv[name]
+      if (value === undefined) continue
+      delete childEnv[name]
+      vars.push(`${name}='${value.replace(/'/g, "'\\''")}'`)
+    }
     const shell = commandShell() === 'bash' ? 'bash --noprofile --norc --noediting -i' : 'sh -i +m'
-    const spawn = resolveBashSpawn({ command: `exec env ${vars.join(' ')} ${shell}` }, ctx)
+    // `read` holds the shell back until ECHO is off (see below). It reads fd 3, not the
+    // terminal, so a startup script that reads stdin cannot take the release byte.
+    const command = `read -r _ <&3; exec 3<&-; exec env ${vars.join(' ')} ${shell}`
+    const spawn = resolveBashSpawn({ command }, ctx)
+    // Nor may it be a login shell, as the sandbox wrappers ask for.
+    const args = spawn.args.map((arg, i) => (arg === '-lc' && spawn.args[i + 1] === command ? '-c' : arg))
     if (spawn.sandboxStatus?.enabled) {
       try {
         prepareSandboxDirs(ctx.cwd)
@@ -99,14 +118,34 @@ export class PtySession {
         // best-effort, as in the bash tool
       }
     }
-    this.proc = Bun.spawn([spawn.program, ...spawn.args], {
-      cwd: ctx.cwd,
-      env: { ...sanitizeChildEnv(process.env), ...Object.fromEntries(spawn.env ?? []) },
-      terminal: { cols: 120, rows: 40, data: (_terminal, data) => this.onData(data) },
-    })
-    this.pid = this.proc.pid
-    this.terminal = this.proc.terminal!
-    this.terminal.localFlags &= ~ECHO
+    const gate = openGate()
+    try {
+      try {
+        this.proc = Bun.spawn([spawn.program, ...args], {
+          cwd: ctx.cwd,
+          env: { ...childEnv, ...Object.fromEntries(spawn.env ?? []) },
+          terminal: { cols: 120, rows: 40, data: (_terminal, data) => this.onData(data) },
+          stdio: ['inherit', 'inherit', 'inherit', gate.read],
+        })
+      } finally {
+        closeSync(gate.read)
+      }
+      this.pid = this.proc.pid
+      this.terminal = this.proc.terminal!
+      try {
+        // Changing the flags discards pending output, so do it before the shell can print
+        // its prompt, and before a caller can type. The newline then releases `read`.
+        this.echoOff()
+        writeSync(gate.write, '\n')
+      } catch (error) {
+        this.terminal.close()
+        this.killGroup('SIGKILL')
+        kill(this.pid, 'SIGKILL')
+        throw error
+      }
+    } finally {
+      closeSync(gate.write)
+    }
     // A forgotten session must not keep the CLI process alive.
     this.proc.unref()
     this.terminal.unref()
@@ -134,9 +173,7 @@ export class PtySession {
   write(input: string): void {
     this.touch()
     this.flushed = false
-    // Programs using readline can leave echo on. Changing the flags discards output
-    // still in flight, so do it only when needed and while the shell is quiet.
-    if (this.state === 'idle' && this.terminal.localFlags & ECHO) this.terminal.localFlags &= ~ECHO
+    this.quietPrompt()
     this.pendingLine = (this.pendingLine + input).split(/[\r\n]/).pop() ?? ''
     this.pendingInput = typeShellInput(this.pendingInput, input).pending
     this.expectOutput()
@@ -145,6 +182,7 @@ export class PtySession {
 
   signal(name: 'SIGINT' | 'SIGQUIT' | 'SIGTERM' | 'EOF'): void {
     this.touch()
+    this.quietPrompt()
     this.expectOutput()
     // Pending input stays: SIGTERM leaves the queue alone, EOF hands a partial line to
     // the reader without ending it, and bash ignores SIGQUIT.
@@ -155,14 +193,20 @@ export class PtySession {
     else this.terminal.write({ SIGINT: '\x03', SIGQUIT: '\x1c', EOF: '\x04' }[name])
   }
 
-  /** Wait until the shell is idle, exits, appears to want input, or time runs out. */
-  async settle(waitMs: number, abort?: AbortSignal): Promise<void> {
+  /**
+   * Wait until the shell is idle, exits, appears to want input, or time runs out.
+   * With `promptOnly`, output that merely looks like a request for input does not count.
+   */
+  async settle(waitMs: number, abort?: AbortSignal, promptOnly = false): Promise<void> {
     const deadline = Date.now() + waitMs
-    while (Date.now() < deadline && !abort?.aborted) {
+    while (!abort?.aborted) {
+      const remaining = deadline - Date.now()
+      if (remaining <= 0) return
       const quiet = Date.now() - this.lastDataAt
       if (this.state !== 'running' && quiet >= PROMPT_QUIET_MS) return
-      if (quiet >= PARTIAL_LINE_QUIET_MS && /[^\r\n]$/.test(Bun.stripANSI(this.tail))) return
-      await Bun.sleep(20)
+      const partialLine = !promptOnly && quiet >= PARTIAL_LINE_QUIET_MS
+      if (partialLine && /[^\r\n]$/.test(Bun.stripANSI(this.tail))) return
+      await Bun.sleep(Math.min(20, remaining))
     }
   }
 
@@ -195,7 +239,7 @@ export class PtySession {
       this.killTree('SIGKILL', known)
       await this.proc.exited
     }
-    this.terminal.close()
+    if (!this.terminal.closed) this.terminal.close()
   }
 
   /** Signal the group plus every descendant of the shell and of `known`. */
@@ -208,6 +252,15 @@ export class PtySession {
 
   private killGroup(signal: NodeJS.Signals): void {
     kill(-this.pid, signal) // the PTY child leads its own session and group
+  }
+
+  /** Programs using readline can leave ECHO on. Clear it while the shell is quiet. */
+  private quietPrompt(): void {
+    if (this.state === 'idle') this.echoOff()
+  }
+
+  private echoOff(): void {
+    if (this.terminal.localFlags & ECHO) this.terminal.localFlags &= ~ECHO
   }
 
   private touch(): void {
@@ -238,6 +291,7 @@ export class PtySession {
         if (!startedAt || startedAt === this.promptNumber) this.state = 'running'
         continue
       }
+      if (this.state !== 'idle') this.idleSince = Date.now()
       this.state = 'idle'
       this.exitCode = Number(exitCode)
       this.cwd = cwd ?? this.cwd
@@ -249,6 +303,39 @@ export class PtySession {
       this.flushed = false
     }
     this.tail = scan.slice(end).slice(-8192)
+  }
+}
+
+/**
+ * An unlinked FIFO for the child's fd 3. The child gets only the read end, so it sees
+ * EOF if the parent gives up. Not Bun's 'pipe' stdio: which side closes that
+ * descriptor differs between Bun versions.
+ */
+function openGate(): { read: number; write: number } {
+  const dir = mkdtempSync(join(tmpdir(), 'pty-gate-'))
+  const opened: number[] = []
+  const open = (path: string, flags: string): number => {
+    const fd = openSync(path, flags)
+    opened.push(fd)
+    return fd
+  }
+  try {
+    const path = join(dir, 'fifo')
+    const made = Bun.spawnSync([MKFIFO, '-m', '600', path])
+    if (!made.success) throw new Error(`mkfifo failed: ${made.stderr.toString().trim()}`)
+    const anchor = open(path, 'r+') // read-write never blocks, and lets each end open alone
+    const gate = { read: open(path, 'r'), write: open(path, 'w') }
+    closeSync(anchor)
+    return gate
+  } catch (error) {
+    opened.forEach((fd) => closeSync(fd))
+    throw error
+  } finally {
+    try {
+      rmSync(dir, { recursive: true, force: true })
+    } catch {
+      // a leftover temp directory is not worth losing the session or the descriptors
+    }
   }
 }
 
@@ -306,15 +393,20 @@ export function getPtySession(ctx: ToolContext, name: string): PtySession | unde
   return sessions.get(keyOf(ctx, name))
 }
 
-/** Start a named session. Throws if it is already live or too many are. */
+/**
+ * Start a named session. Throws if it is already live or too many are. Other sessions that
+ * ended stay registered, so a later call can tell them from ones that never existed.
+ */
 export function startPtySession(ctx: ToolContext, name: string): PtySession {
-  for (const [key, session] of Array.from(sessions)) {
-    if (session.state !== 'exited') continue
-    void session.close()
-    sessions.delete(key)
+  const ended = Array.from(sessions.values()).filter((session) => session.state === 'exited')
+  // Nothing else would release the terminal of a shell that ended by itself.
+  for (const session of ended) void session.close('shell exited')
+  const previous = getPtySession(ctx, name)
+  if (previous && previous.state !== 'exited') throw new Error(`session '${name}' is already running`)
+  if (sessions.size - ended.length >= MAX_SESSIONS) {
+    throw new Error(`too many sessions (max ${MAX_SESSIONS}); close one first`)
   }
-  if (getPtySession(ctx, name)) throw new Error(`session '${name}' is already running`)
-  if (sessions.size >= MAX_SESSIONS) throw new Error(`too many sessions (max ${MAX_SESSIONS}); close one first`)
+  sessions.delete(keyOf(ctx, name))
   if (!exitHookInstalled) {
     exitHookInstalled = true
     process.once('exit', () => {

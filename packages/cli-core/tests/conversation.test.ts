@@ -485,6 +485,47 @@ describe('ConversationRuntime', () => {
     expect(directRequests[0]!.messages[0]!.content).toBe('ctx_aaaaaaaaaa_1_bbbbbbbbbb')
   })
 
+  test('keeps every tool result byte-identical until pressure, then masks once without summarizing', async () => {
+    const outputs = Array.from({ length: 24 }, (_, i) => `line ${i}\n${'x'.repeat(1880)}\nend ${i}`)
+    const histories: string[][] = []
+    const provider: Provider = {
+      async *stream({ messages }) {
+        const i = histories.length
+        histories.push(messages.filter((m) => m.role === 'tool').map((m) => m.content))
+        if (i < outputs.length) {
+          yield { kind: 'tool-use', call: { id: `r${i}`, name: 'read_file', input: { path: `src/${i}.ts` } } }
+          yield { kind: 'finish', stopReason: 'tool_use' }
+        } else {
+          yield { kind: 'finish', stopReason: 'end_turn' }
+        }
+      },
+    }
+    const tools: ToolRegistry = {
+      list: () => [{ name: 'read_file', description: 'fixture', inputSchema: {} }],
+      has: () => true,
+      execute: async () => ({ content: outputs[histories.length - 1]!, isError: false }),
+    }
+    let summaries = 0
+    const config = makeConfig({
+      budget: { maxSteps: 30, maxTokens: 100000 },
+      estimator: (text) => text.length,
+      contextWindowTokens: 60000,
+      compactionThreshold: 0.75,
+    })
+    const runtime = new ConversationRuntime(config, {
+      ...makeDeps(provider, tools),
+      compactionSummarizer: async () => `summary ${++summaries}`,
+    })
+    const events = await collect(runtime, 'inspect')
+    // The 23rd result takes the history over 45,000 estimated tokens.
+    for (let i = 0; i <= 22; i++) expect(histories[i]).toEqual(outputs.slice(0, i))
+    expect(summaries).toBe(0)
+    expect(events.filter((e) => e.kind === 'compacted')).toEqual([expect.objectContaining({ droppedMessageCount: 0 })])
+    expect(histories[23]![0]).toContain('src/0.ts')
+    expect(histories[23]!.slice(-8)).toEqual(outputs.slice(15, 23))
+    expect(histories[24]).toEqual([...histories[23]!, outputs[23]!])
+  })
+
   test('uses the injected compaction summarizer for dropped turns', async () => {
     const provider = fakeProvider([
       [
@@ -1743,22 +1784,57 @@ describe('minimal profile post-edit verification nudge', () => {
       if (name === 'write_file') {
         return { content: 'ok', isError: false, artifacts: [{ uri: '/tmp/a.ts', kind: 'file', action: 'modified' }] }
       }
-      // A refused command carries no exit data: the shell never ran.
-      if ((input as { refused?: boolean }).refused) return { content: 'blocked', isError: true }
-      return { content: 'ok', isError: false }
+      const session = { session: 'main', pid: 1, cwd: '/tmp' }
+      const finished = name === 'pty' ? { ...session, state: 'idle', exitCode: 0 } : { exitCode: 0, sandboxed: false }
+      const running = { content: '[pty main running]', isError: false, data: { ...session, state: 'running' } }
+      switch ((input as { outcome?: string }).outcome) {
+        // A refused command carries no exit data: the shell never ran.
+        case 'refused':
+          return { content: 'blocked', isError: true }
+        case 'fail':
+          return { content: 'FAIL (exit 1)', isError: true, data: { exitCode: 1 } }
+        case 'mutate':
+          return { content: 'wrote script', isError: false, mutatesWorkspace: true, data: finished }
+        case 'running':
+          return running
+        case 'mutateRunning':
+          return { ...running, mutatesWorkspace: true }
+        case 'closed':
+          return { content: '[pty main closed]', isError: false, data: { session: 'main', state: 'exited' } }
+        case 'background':
+          return {
+            content: 'background process ready',
+            isError: false,
+            data: { backgroundProcessId: 'p1', pid: 1, status: 'ready' },
+          }
+        default:
+          return { content: 'ok', isError: false, data: finished }
+      }
     },
   }
 
-  /** Each entry is one model turn: a tool name to call, or 'stop' to answer. */
+  /**
+   * Each entry is one model turn: `tool` or `tool:outcome` to call, or 'stop' to answer.
+   * `pty.read` names the `pty` action, which is otherwise `write`. A write types a
+   * command, or only presses Enter for the outcome `empty`. `pty.read@b` names a session.
+   */
   async function play(
     script: string[],
     overrides: Partial<ConversationConfig> = {},
-  ): Promise<{ done: RuntimeEvent | undefined; nudges: number }> {
+  ): Promise<{ done: RuntimeEvent | undefined; nudges: number; nudge: string | undefined }> {
     const turns = script.map((step, i): ProviderStreamEvent[] => {
       if (step === 'stop') return [{ kind: 'finish', stopReason: 'end_turn' }]
-      const [name, flag] = step.split(':')
+      const [target, outcome] = step.split(':')
+      const [call, session] = target!.split('@')
+      const [name, action = 'write'] = call!.split('.')
+      const input = {
+        ...(name === 'pty' ? { action } : {}),
+        ...(session ? { session } : {}),
+        ...(name === 'pty' && action === 'write' ? { input: outcome === 'empty' ? '' : 'test' } : {}),
+        ...(outcome ? { outcome } : {}),
+      }
       return [
-        { kind: 'tool-use', call: { id: `c${i}`, name: name!, input: flag ? { refused: true } : {} } },
+        { kind: 'tool-use', call: { id: `c${i}`, name: name!, input } },
         { kind: 'finish', stopReason: 'tool_use' },
       ]
     })
@@ -1766,11 +1842,10 @@ describe('minimal profile post-edit verification nudge', () => {
     const runtime = new ConversationRuntime(config, makeDeps(fakeProvider(turns), tools))
     const events = await collect(runtime, 'do the task')
     const done = events.find((e) => e.kind === 'done')
-    return {
-      done,
-      nudges: runtime.getFinalMessages().filter((m) => m.role === 'user' && m.content.startsWith('You edited files'))
-        .length,
-    }
+    const nudges = runtime
+      .getFinalMessages()
+      .filter((m) => m.role === 'user' && m.content.startsWith('You edited files'))
+    return { done, nudges: nudges.length, nudge: nudges[0]?.content }
   }
 
   test('nudges an unverified edit once, then finishes after bash', async () => {
@@ -1800,6 +1875,103 @@ describe('minimal profile post-edit verification nudge', () => {
 
   test('a refused shell command does not count as verification', async () => {
     expect((await play(['write_file', 'bash:refused', 'stop', 'stop'])).nudges).toBe(1)
+  })
+
+  test('a shell command that writes files is an edit, not a check', async () => {
+    for (const shell of ['bash', 'pty']) {
+      const run = await play([`${shell}:mutate`, 'stop', 'bash', 'stop'])
+      expect(run.nudges).toBe(1)
+      expect(run.nudge).toContain('without running a passing verification command')
+      expect(run.done).toMatchObject({ reason: 'stop', steps: 4 })
+    }
+  })
+
+  test('a failing last check earns the failed-verification nudge', async () => {
+    for (const checks of [['bash:fail'], ['bash', 'bash:fail']]) {
+      const run = await play(['write_file', ...checks, 'stop', 'bash', 'stop'])
+      expect(run.nudges).toBe(1)
+      expect(run.nudge).toContain('your last verification command failed')
+      expect(run.done).toMatchObject({ reason: 'stop', steps: checks.length + 4 })
+    }
+  })
+
+  test('a failing command in a run without edits earns no nudge', async () => {
+    const run = await play(['bash:fail', 'stop'])
+    expect(run.nudges).toBe(0)
+    expect(run.done).toMatchObject({ reason: 'stop', steps: 2 })
+  })
+
+  test('shell calls that finish no check leave the edit unverified', async () => {
+    for (const calls of [
+      ['pty.start'],
+      ['pty.close:closed'],
+      ['pty.read'],
+      ['pty:running'],
+      ['pty:empty'],
+      ['pty:mutateRunning', 'pty.read'],
+      ['pty:mutateRunning', 'bash'],
+      ['bash:background'],
+    ]) {
+      const run = await play(['write_file', ...calls, 'stop', 'bash', 'stop'])
+      expect(run.nudges).toBe(1)
+      expect(run.nudge).toContain('without running a passing verification command')
+      expect(run.done).toMatchObject({ reason: 'stop', steps: calls.length + 4 })
+    }
+  })
+
+  test('a long pty check counts once a read sees it pass', async () => {
+    const run = await play(['write_file', 'pty:running', 'pty.read', 'stop'])
+    expect(run.nudges).toBe(0)
+    expect(run.done).toMatchObject({ reason: 'stop', steps: 4 })
+  })
+
+  test('pressing Enter at a prompt of a running pty check can complete it', async () => {
+    const run = await play(['write_file', 'pty:running', 'pty:empty', 'stop'])
+    expect(run.nudges).toBe(0)
+    expect(run.done).toMatchObject({ reason: 'stop', steps: 4 })
+  })
+
+  test('a check counts once the mutating pty command has finished or closed', async () => {
+    for (const end of ['pty.read', 'pty.close:closed']) {
+      const run = await play(['pty:mutateRunning', end, 'bash', 'stop'])
+      expect(run.nudges).toBe(0)
+      expect(run.done).toMatchObject({ reason: 'stop', steps: 4 })
+    }
+  })
+
+  test('a pty check started before an edit does not replace the result of a later one', async () => {
+    const passed = await play(['pty:running', 'write_file', 'bash', 'pty.read', 'stop'])
+    expect(passed.nudges).toBe(0)
+    expect(passed.done).toMatchObject({ reason: 'stop', steps: 5 })
+    const failed = await play(['pty:running', 'write_file', 'bash:fail', 'pty.read', 'stop', 'stop'])
+    expect(failed.nudges).toBe(1)
+    expect(failed.nudge).toContain('your last verification command failed')
+  })
+
+  test('a pty check that overlapped a mutating session says nothing once that session ends', async () => {
+    for (const end of ['pty.read@a', 'pty.close@a:closed', 'pty.start@a']) {
+      const overlap = ['pty.write@a:mutateRunning', 'pty.write@b:running', end]
+
+      const unverified = await play([...overlap, 'pty.read@b', 'stop', 'stop'])
+      expect(unverified.nudges).toBe(1)
+      expect(unverified.nudge).toContain('without running a passing verification command')
+
+      const failed = await play([...overlap, 'bash:fail', 'pty.read@b', 'stop', 'stop'])
+      expect(failed.nudges).toBe(1)
+      expect(failed.nudge).toContain('your last verification command failed')
+
+      const passed = await play([...overlap, 'bash', 'pty.read@b:fail', 'stop'])
+      expect(passed.nudges).toBe(0)
+      expect(passed.done).toMatchObject({ reason: 'stop', steps: 6 })
+    }
+  })
+
+  test('an edit after a failed check earns the unverified nudge, not the failed one', async () => {
+    for (const edit of ['write_file', 'bash:mutate']) {
+      const run = await play(['write_file', 'bash:fail', edit, 'stop', 'stop'])
+      expect(run.nudges).toBe(1)
+      expect(run.nudge).toContain('without running a passing verification command')
+    }
   })
 
   test('does not spend the last steps of the budget on a nudge', async () => {

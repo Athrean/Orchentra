@@ -30,9 +30,10 @@ export function authStateHint(provider: ProviderKey): string {
 export async function authState(provider: ProviderKey, keychain: KeychainShim | null): Promise<string> {
   const envVar = envOverride(provider)
   if (envVar) return `env:${envVar}`
-  // The synchronous read goes first: `getCredentialAsync` moves a credential it
-  // finds in the file into the keychain, and showing status must not do that.
-  return describeStored(getCredential(provider) ?? (await getCredentialAsync(provider, undefined, keychain)))
+  // Showing status must not move a credential from the file into the keychain.
+  return describeStored(
+    getCredential(provider) ?? (await getCredentialAsync(provider, undefined, keychain, { migrate: false })),
+  )
 }
 
 function envOverride(provider: string): string | null {

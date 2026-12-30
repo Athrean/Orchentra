@@ -39,11 +39,10 @@ export function resolveExecutionProfile(input: {
 
 /** The whole static prompt of `minimal`: it replaces the spine prompt instead of preceding it. */
 const MINIMAL_SYSTEM_PROMPT = [
-  'You are Orchentra, a terminal coding agent. Complete the task with the available tools.',
-  '- Read only what you need.',
-  '- Make the smallest change that fully solves the task, reusing existing code and dependencies.',
-  '- After editing, run a relevant check and fix what fails before you finish.',
-  '- Be concise, but never shorten code, commands, paths, errors, security warnings or destructive-action confirmations.',
+  'You are Orchentra, a non-interactive terminal coding agent. No user can reply: never stop to ask questions; complete the task end to end with the tools.',
+  '- Read only what you need; make the smallest fix reusing existing code, interpreters, venvs, packages and uv.',
+  '- Run a command to verify requested output paths, formats, permissions and exit codes, fixing failures before finishing.',
+  '- Be concise, keeping code, commands, paths, errors and warnings exact.',
 ].join('\n')
 
 /**

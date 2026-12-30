@@ -49,6 +49,8 @@ export function ConfirmationPrompt(props: ConfirmationPromptProps): React.ReactE
   const [selected, setSelected] = useState(0)
   const denyBanner = props.request.denyBanner
 
+  const options = props.request.allowPattern ? OPTIONS : OPTIONS.filter((option) => option.choice !== 'allow-pattern')
+
   useInput((input, key) => {
     if (denyBanner) {
       props.onChoose('deny')
@@ -56,12 +58,12 @@ export function ConfirmationPrompt(props: ConfirmationPromptProps): React.ReactE
     }
     if (key.escape) return props.onChoose('cancel')
     if (key.ctrl && input === 'e' && props.onExplain) return props.onExplain()
-    if (key.upArrow) return setSelected((i) => (i - 1 + OPTIONS.length) % OPTIONS.length)
-    if (key.downArrow) return setSelected((i) => (i + 1) % OPTIONS.length)
+    if (key.upArrow) return setSelected((i) => (i - 1 + options.length) % options.length)
+    if (key.downArrow) return setSelected((i) => (i + 1) % options.length)
     if (input === '1') return props.onChoose('allow-once')
-    if (input === '2') return props.onChoose('allow-pattern')
+    if (input === '2' && props.request.allowPattern) return props.onChoose('allow-pattern')
     if (input === '3') return props.onChoose('deny')
-    if (key.return) return props.onChoose(OPTIONS[selected]!.choice)
+    if (key.return) return props.onChoose(options[selected]!.choice)
   })
 
   if (denyBanner) {
@@ -88,7 +90,7 @@ export function ConfirmationPrompt(props: ConfirmationPromptProps): React.ReactE
       {props.request.context ? <Text dimColor>{props.request.context}</Text> : null}
       <Box height={1} />
       <Text>Do you want to proceed?</Text>
-      {OPTIONS.map((opt, i) => (
+      {options.map((opt, i) => (
         <Text key={opt.choice} color={i === selected ? THEME.brand : undefined}>
           {i === selected ? '❯ ' : '  '}
           {opt.label}

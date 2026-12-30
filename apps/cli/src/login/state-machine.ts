@@ -129,6 +129,44 @@ export function subscriptionProviderToCredentialKey(provider: SubscriptionProvid
   return provider
 }
 
+/**
+ * The credential fields the signed-in badges inspect. Structural so this
+ * module keeps no runtime imports; `StoredCredential` from `@orchentra/cli-api`
+ * satisfies it.
+ */
+export interface CredentialShape {
+  readonly apiKey?: string
+  readonly accessToken?: string
+}
+
+function nonEmpty(value: string | undefined): boolean {
+  return typeof value === 'string' && value.trim().length > 0
+}
+
+/**
+ * An API-key row is signed in only when the stored credential carries an API
+ * key. A credential's presence is not enough: an OAuth-only `anthropic` or
+ * `openai` credential (accessToken without apiKey) is a subscription sign-in
+ * and must not mark the Anthropic Console or OpenAI API-key rows.
+ */
+export function credentialSignsInApiKeyRow(credential: CredentialShape | null | undefined): boolean {
+  return nonEmpty(credential?.apiKey)
+}
+
+/**
+ * A subscription row is signed in when the stored credential matches that
+ * subscription's type: OAuth tokens for Claude, ChatGPT and Antigravity; an
+ * API key for opencode Go, which is a plan redeemed with a key rather than a
+ * browser flow.
+ */
+export function credentialSignsInSubscriptionRow(
+  provider: SubscriptionProvider,
+  credential: CredentialShape | null | undefined,
+): boolean {
+  if (provider === 'zen') return credentialSignsInApiKeyRow(credential)
+  return nonEmpty(credential?.accessToken)
+}
+
 export interface ThirdPartyProviderRow {
   readonly provider: ThirdPartyProvider
   readonly label: string

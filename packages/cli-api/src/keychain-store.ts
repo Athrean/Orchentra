@@ -60,10 +60,15 @@ export async function saveCredentialAsync(
   saveCredential(provider, credential, home)
 }
 
+/**
+ * Reads the keychain, then the file. A credential found only in the file moves
+ * to the keychain unless `migrate` is false, which makes the lookup read-only.
+ */
 export async function getCredentialAsync(
   provider: ProviderKey,
   home: string = homedir(),
   shim: KeychainShim | null,
+  { migrate = true }: { readonly migrate?: boolean } = {},
 ): Promise<StoredCredential | null> {
   if (shim) {
     try {
@@ -74,7 +79,7 @@ export async function getCredentialAsync(
     }
   }
   const fromFile = getCredential(provider, home)
-  if (fromFile && shim) {
+  if (fromFile && shim && migrate) {
     try {
       await shim.setPassword(KEYCHAIN_SERVICE, provider, JSON.stringify(fromFile))
       clearCredential(provider, home)

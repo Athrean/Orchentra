@@ -43,6 +43,14 @@ export async function* runTurn(
         // replayed verbatim on the next request of a tool-use continuation.
         thinking.push({ thinking: currentThinking, signature: ev.signature })
         currentThinking = ''
+      } else if (ev.kind === 'reasoning-item') {
+        thinking.push({
+          thinking: currentThinking || ev.summary || '',
+          ...(ev.id ? { id: ev.id } : {}),
+          encryptedContent: ev.encryptedContent,
+          ...(ev.encryptedSource !== undefined ? { encryptedSource: ev.encryptedSource } : {}),
+        })
+        currentThinking = ''
       } else if (ev.kind === 'tool-use') {
         firstStreamedToolId ??= ev.call.id
         toolCalls.push(ev.call)

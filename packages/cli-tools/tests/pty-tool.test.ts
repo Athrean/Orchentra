@@ -1,5 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -43,6 +43,117 @@ afterEach(() => closeAllPtySessions())
 afterAll(() => rmSync(root, { recursive: true, force: true }))
 
 describe('pty tool', () => {
+  test('a prompt printed while the session is starting is not lost', async () => {
+    const realSpawn = Bun.spawn
+    let delayed = 0
+    Bun.spawn = ((...args: Parameters<typeof realSpawn>) => {
+      const proc = realSpawn(...args)
+      if (proc.terminal) {
+        delayed++
+        // Block the parent so the child gets far ahead before the session can touch
+        // the terminal settings.
+        Bun.sleepSync(300)
+      }
+      return proc
+    }) as typeof realSpawn
+    try {
+      const started = await run({ action: 'start', wait_ms: 1000 })
+      expect(delayed).toBe(1)
+      expect(started.data).toMatchObject({ state: 'idle' })
+    } finally {
+      Bun.spawn = realSpawn
+    }
+  })
+
+  test('input typed before the first prompt is not echoed', async () => {
+    const started = await run({ action: 'start', wait_ms: 0 })
+    expect(started.data).toMatchObject({ state: 'running' })
+    const written = await run({ action: 'write', input: 'echo ok-marker' })
+    const output = written.content + (await run({ action: 'read', wait_ms: 200 })).content
+    expect(output).toContain('ok-marker')
+    expect(output).not.toContain('echo ok-marker')
+  })
+
+  for (const mode of ['danger-full-access', 'workspace-write'] as const) {
+    test(`startup scripts stay out of the session wrapper (${mode})`, async () => {
+      const script = join(root, `it's-bash-env-${mode}.sh`)
+      const ran = join(root, `startup-ran-${mode}`)
+      const profile = join(root, '.sandbox-home', '.bash_profile')
+      // Whole seconds: bash 3.2 rejects fractional timeouts and would not read at all.
+      const body = `echo ran >> "${ran}"\nread -t 1 _ || true\nread -t 1 _ <&3 2>/dev/null || true\n`
+      mkdirSync(join(root, '.sandbox-home'), { recursive: true })
+      writeFileSync(script, body)
+      writeFileSync(profile, body)
+      const saved = process.env.BASH_ENV
+      process.env.BASH_ENV = script
+      try {
+        const c = ctx(mode)
+        expect((await run({ action: 'start', wait_ms: 0 }, c)).data).toMatchObject({ state: 'running' })
+        const first = await run({ action: 'write', input: 'echo $((40+2))-first' }, c)
+        const output = first.content + (await run({ action: 'read', wait_ms: 200 }, c)).content
+        expect(output).toContain('42-first')
+        expect(output).not.toContain('echo $((40+2))')
+        expect(existsSync(ran)).toBe(false)
+        // The handshake descriptor does not leak into the session.
+        const probe = '{ : <&3; } 2>/dev/null || echo $((40+2))-closed'
+        expect((await run({ action: 'write', input: probe }, c)).content).toContain('42-closed')
+        expect((await run({ action: 'write', input: 'echo "$BASH_ENV"' }, c)).content).toContain(script)
+      } finally {
+        rmSync(profile, { force: true })
+        if (saved === undefined) delete process.env.BASH_ENV
+        else process.env.BASH_ENV = saved
+      }
+    })
+  }
+
+  test('a failed start does not leave the child blocked on the gate', async () => {
+    const realSpawn = Bun.spawn
+    let pid = 0
+    Bun.spawn = ((...args: Parameters<typeof realSpawn>) => {
+      const proc = realSpawn(...args)
+      if (proc.terminal) {
+        pid = proc.pid
+        Object.defineProperty(proc.terminal, 'localFlags', {
+          get: () => 0x8, // ECHO, so the session tries to clear it
+          set: () => {
+            throw new Error('flags failed')
+          },
+        })
+      }
+      return proc
+    }) as typeof realSpawn
+    try {
+      expect(() => new PtySession(ctx())).toThrow('flags failed')
+      expect(pid).toBeGreaterThan(0)
+      expect(await waitGone(pid)).toBe(true)
+    } finally {
+      Bun.spawn = realSpawn
+      if (pid && alive(pid)) process.kill(pid, 'SIGKILL')
+    }
+  })
+
+  test('fragmented input typed before the first prompt is not echoed', async () => {
+    await run({ action: 'start', wait_ms: 0 })
+    const first = await run({ action: 'write', input: 'echo frag-', enter: false, wait_ms: 0 })
+    const second = await run({ action: 'write', input: 'ok' })
+    const output = first.content + second.content + (await run({ action: 'read', wait_ms: 200 })).content
+    expect(output).toContain('frag-ok')
+    expect(output).not.toContain('echo frag-')
+  })
+
+  test('input stays unechoed after a signal before the first write', async () => {
+    await run({ action: 'start' })
+    await run({ action: 'signal', signal: 'SIGTERM', wait_ms: 200 })
+    expect((await run({ action: 'write', input: 'true quiet-marker' })).content).not.toContain('quiet-marker')
+  })
+
+  test('input stays unechoed after a signal at the prompt', async () => {
+    await run({ action: 'start' })
+    await run({ action: 'write', input: 'stty echo' })
+    await run({ action: 'signal', signal: 'SIGTERM', wait_ms: 200 })
+    expect((await run({ action: 'write', input: 'true quiet-marker' })).content).not.toContain('quiet-marker')
+  })
+
   test('cwd, env vars and exit code persist across writes', async () => {
     expect((await run({ action: 'start' })).isError).toBe(false)
     await run({ action: 'write', input: 'mkdir -p sub && cd sub && export PTY_VAR=kept' })
@@ -265,6 +376,184 @@ describe('pty tool', () => {
     expect(session.closedReason).toContain('idle')
   })
 
+  describe('write without a session', () => {
+    test('opens the session and returns the output of the command in one call', async () => {
+      const res = await run({ action: 'write', input: 'echo $((40+2))-auto; (exit 5)' })
+      expect(res.isError).toBe(false)
+      expect(res.content).toStartWith('42-auto\n[pty main idle')
+      expect(res.data).toMatchObject({ state: 'idle', exitCode: 5, cwd: root })
+      await run({ action: 'write', session: 'other', input: 'export AUTO=kept' })
+      expect((await run({ action: 'write', session: 'other', input: 'echo "$AUTO"' })).content).toStartWith('kept\n')
+      expect((await run({ action: 'write', input: 'echo "[$AUTO]"' })).content).toStartWith('[]\n')
+    })
+
+    test('honors enter=false, wait_ms and the workspace-change report', async () => {
+      expect((await run({ action: 'write', input: 'pwd' })).mutatesWorkspace).toBeUndefined()
+      expect((await run({ action: 'write', session: 'w', input: 'echo x > auto.txt' })).mutatesWorkspace).toBe(true)
+      expect(existsSync(join(root, 'auto.txt'))).toBe(true)
+
+      await run({ action: 'write', session: 'half', input: 'echo half-', enter: false, wait_ms: 1000 })
+      expect((await run({ action: 'write', session: 'half', input: 'done' })).content).toContain('half-done')
+
+      const began = Date.now()
+      const busy = await run({ action: 'write', session: 'busy', input: 'sleep 60', wait_ms: 1000 })
+      expect(busy.data).toMatchObject({ state: 'running' })
+      // One budget for opening and running, not one for each.
+      expect(Date.now() - began).toBeLessThan(1900)
+    })
+
+    test('refused input leaves no session behind', async () => {
+      const realSpawn = Bun.spawn
+      let shells = 0
+      Bun.spawn = ((...args: Parameters<typeof realSpawn>) => {
+        const proc = realSpawn(...args)
+        if (proc.terminal) shells++
+        return proc
+      }) as typeof realSpawn
+      try {
+        const refusals = [
+          [await run({ action: 'write', input: 'pwd' }, ctx('read-only')), 'read-only'],
+          [await run({ action: 'write' }), 'input is required'],
+          [await run({ action: 'write', input: 'git reset --hard' }), 'blocked: destructive pattern'],
+          [await run({ action: 'write', input: 'sh' }, { ...ctx(), pendingInput: ['git pu'] }), 'changed'],
+        ] as const
+        for (const [res, reason] of refusals) {
+          expect(res.isError).toBe(true)
+          expect(res.content).toContain(reason)
+        }
+        expect(shells).toBe(0)
+      } finally {
+        Bun.spawn = realSpawn
+      }
+      // Only the terminal can refuse these, so the shell it took is closed again.
+      expect((await run({ action: 'write', input: 'echo a\x04b' })).content).toContain('control character')
+      expect((await run({ action: 'write', input: 'x'.repeat(5000) })).content).toContain('too long')
+      expect((await run({ action: 'read' })).content).toBe("error: no session 'main'; use action=start")
+    })
+
+    test('a cancelled call types nothing and closes the shell', async () => {
+      const signal = AbortSignal.abort()
+      const res = await run({ action: 'write', input: 'touch cancelled.txt' }, { ...ctx(), signal })
+      expect(res.isError).toBe(true)
+      expect(existsSync(join(root, 'cancelled.txt'))).toBe(false)
+      expect((await run({ action: 'read' })).content).toContain('no session')
+    })
+
+    test('an ended session is not reopened, and other actions never open one', async () => {
+      for (const action of ['read', 'signal', 'close']) {
+        const res = await run({ action, signal: 'SIGINT' })
+        expect(res).toMatchObject({ isError: true, content: "error: no session 'main'; use action=start" })
+      }
+      await run({ action: 'write', input: 'exit 3' })
+      const res = await run({ action: 'write', input: 'echo x' })
+      expect(res.isError).toBe(true)
+      expect(res.content).toContain('has ended')
+    })
+
+    test('an ended session stays ended while others open, until it is started or closed', async () => {
+      // More than the session limit: ended ones must not use it up.
+      const names = Array.from({ length: 9 }, (_, i) => `ended-${i}`)
+      for (const session of names) await run({ action: 'write', session, input: 'exit 3' })
+      expect((await run({ action: 'write', session: 'live', input: 'echo up' })).content).toContain('up\n')
+      for (const session of names) {
+        const res = await run({ action: 'write', session, input: 'echo x' })
+        expect(res).toMatchObject({ isError: true, content: expect.stringContaining('has ended (shell exited)') })
+      }
+      expect((await run({ action: 'read', session: names[0] })).data).toMatchObject({ state: 'exited', exitCode: 3 })
+      expect((await run({ action: 'start', session: names[0] })).data).toMatchObject({ state: 'idle' })
+      await run({ action: 'close', session: names[1] })
+      expect((await run({ action: 'write', session: names[1], input: 'echo $((40+2))' })).content).toStartWith('42\n')
+    })
+
+    /** Run `fn` with every shell started as `wrap(argv)` instead of `argv`. */
+    async function withShell(wrap: (argv: string[]) => string[], fn: () => Promise<void>): Promise<void> {
+      const realSpawn = Bun.spawn
+      Bun.spawn = ((argv: string[], options: { terminal?: unknown }) =>
+        realSpawn(options.terminal ? wrap(argv) : argv, options as object)) as unknown as typeof realSpawn
+      try {
+        await fn()
+      } finally {
+        Bun.spawn = realSpawn
+      }
+    }
+    const noPrompt = 'error: shell did not reach prompt within wait_ms; increase wait_ms or use action=start'
+
+    test('input is not typed if the budget ends before the first prompt', async () => {
+      for (const wait_ms of [0, 1]) {
+        const res = await run({ action: 'write', input: 'touch early.txt', wait_ms })
+        expect(res).toEqual({ isError: true, content: noPrompt })
+        expect((await run({ action: 'read' })).content).toContain('no session')
+      }
+      expect((await run({ action: 'write', input: 'ls early.txt 2>/dev/null; echo retried' })).content).toStartWith(
+        'retried\n',
+      )
+    })
+
+    test('a prompt that arrives after the budget, while the wait overruns, does not count', async () => {
+      const realSleep = Bun.sleep
+      const asked: number[] = []
+      // The first poll wakes up long after both the deadline and the prompt.
+      Bun.sleep = ((ms: number) => realSleep(asked.push(ms) === 1 ? 2500 : ms)) as typeof realSleep
+      try {
+        await withShell(
+          (argv) => ['sh', '-c', 'read -r _ <&3; sleep 1; exec 3</dev/null "$@"', 'sh', ...argv],
+          async () => {
+            const res = await run({ action: 'write', input: 'touch late.txt', wait_ms: 500 })
+            expect(res).toEqual({ isError: true, content: noPrompt })
+          },
+        )
+      } finally {
+        Bun.sleep = realSleep
+      }
+      expect(asked.length).toBeGreaterThan(0)
+      expect(existsSync(join(root, 'late.txt'))).toBe(false)
+      expect((await run({ action: 'read' })).content).toContain('no session')
+    })
+
+    test('a wait never sleeps past its budget', async () => {
+      const session = new PtySession(ctx())
+      const realSleep = Bun.sleep
+      const asked: number[] = []
+      Bun.sleep = ((ms: number) => realSleep((asked.push(ms), ms))) as typeof realSleep
+      try {
+        await session.settle(5)
+      } finally {
+        Bun.sleep = realSleep
+        await session.close()
+      }
+      expect(asked.length).toBeGreaterThan(0)
+      expect(Math.max(...asked)).toBeLessThanOrEqual(5)
+    })
+
+    test('startup output without a newline is not taken for the prompt', async () => {
+      const script = 'read -r _ <&3; printf "loading... "; sleep 1; exec 3</dev/null "$@"'
+      await withShell(
+        (argv) => ['sh', '-c', script, 'sh', ...argv],
+        async () => {
+          expect(await run({ action: 'write', input: 'echo x', wait_ms: 800 })).toEqual({
+            isError: true,
+            content: noPrompt,
+          })
+          expect((await run({ action: 'write', input: 'echo $((40+2))' })).content).toStartWith('42\n[pty main idle')
+        },
+      )
+    })
+
+    test('a shell that fails to start is reported and leaves no session behind', async () => {
+      await withShell(
+        () => ['sh', '-c', 'read -r _ <&3; echo no such shell; exit 9'],
+        async () => {
+          const res = await run({ action: 'write', input: 'echo x' })
+          expect(res.isError).toBe(true)
+          expect(res.content).toContain('no such shell')
+          expect(res.data).toMatchObject({ state: 'exited', exitCode: 9 })
+        },
+      )
+      expect((await run({ action: 'read' })).content).toContain('no session')
+      expect((await run({ action: 'write', input: 'echo $((40+2))' })).content).toStartWith('42\n')
+    })
+  })
+
   test('refuses read-only mode, mode changes, destructive input and overlong lines', async () => {
     expect((await run({ action: 'start' }, ctx('read-only'))).content).toContain('read-only')
     await run({ action: 'start' })
@@ -342,6 +631,12 @@ describe('pty under the permission enforcer', () => {
     // The refused text was never typed, so the queued half is still usable.
     expect(results[5]).toContain('RAN pull')
     expect(results.join('\n')).not.toContain('RAN push')
+  })
+
+  test('a bash deny rule also binds the write that opens the session', async () => {
+    const results = await converse([{ action: 'write', input: 'git push' }, { action: 'read' }])
+    expect(results[0]).toBe('permission denied: policy deny: git push*')
+    expect(results[1]).toContain('no session')
   })
 
   test('input consumed before the line ended cannot hide a denied command', async () => {

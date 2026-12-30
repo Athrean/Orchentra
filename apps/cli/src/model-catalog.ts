@@ -188,6 +188,11 @@ export function registerDynamicModelLabels(models: readonly ModelOption[]): void
   }
 }
 
+/** Ids in the last registered live catalog, which may be newer than the on-disk cache. */
+export function dynamicModelIds(): string[] {
+  return Array.from(DYNAMIC_LABELS_BY_ID.keys())
+}
+
 /** Map a model id to its display label, falling back to the raw id. */
 export function humanizeModelId(id: string): string {
   return DYNAMIC_LABELS_BY_ID.get(id) ?? LABELS_BY_ID.get(id) ?? id

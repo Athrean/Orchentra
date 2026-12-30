@@ -109,6 +109,17 @@ describe('getCredentialAsync', () => {
     expect(loadCredentials(home).providers.anthropic?.apiKey).toBe('sk-file')
   })
 
+  test('migrate: false reads both stores without writing to either', async () => {
+    saveCredential('anthropic', { apiKey: 'sk-file' }, home)
+    const got = await getCredentialAsync('anthropic', home, kc, { migrate: false })
+    expect(got?.apiKey).toBe('sk-file')
+    expect(await kc.findCredentials(KEYCHAIN_SERVICE)).toEqual([])
+    expect(loadCredentials(home).providers.anthropic?.apiKey).toBe('sk-file')
+
+    await kc.setPassword(KEYCHAIN_SERVICE, 'openai', JSON.stringify({ apiKey: 'sk-kc' }))
+    expect((await getCredentialAsync('openai', home, kc, { migrate: false }))?.apiKey).toBe('sk-kc')
+  })
+
   test('returns null when both keychain and file miss', async () => {
     const got = await getCredentialAsync('anthropic', home, kc)
     expect(got).toBeNull()

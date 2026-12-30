@@ -1,8 +1,22 @@
-import { chmodSync, existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  type Stats,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { dirname, join } from 'node:path'
+import { setTimeout as sleep } from 'node:timers/promises'
 import { userPaths } from '@orchentra/cli-core'
 import {
   discoverModels,
+  routesToSection,
   type DiscoveredModel,
   type DiscoverModelsOptions,
   type ProviderDiscoveryResult,
@@ -11,11 +25,13 @@ import {
   MODEL_CATALOG,
   MODEL_SECTIONS,
   SIGN_IN_DEFAULT_MODEL,
+  dynamicModelIds,
   registerDynamicModelLabels,
   type ModelOption,
 } from './model-catalog'
 
 export interface CachedProviderModels {
+  /** When the refresh that produced these models started. */
   readonly fetchedAt: number
   readonly models: readonly DiscoveredModel[]
 }
@@ -44,6 +60,11 @@ export interface RefreshModelCatalogResult {
 export const DEFAULT_CACHE_TTL_MS = 6 * 60 * 60 * 1000
 const FILE_MODE = 0o600
 const DIR_MODE = 0o700
+/** The lock is held for one synchronous read and write, so an older one was left by a crash. */
+const LOCK_STALE_MS = 5_000
+/** Longer than LOCK_STALE_MS, so a refresh that meets a crashed lock still gets to save. */
+const LOCK_WAIT_MS = 6_000
+const LOCK_RETRY_MS = 10
 
 export function modelCachePath(home?: string): string {
   return join(userPaths({ home }).cache, 'models.json')
@@ -90,6 +111,72 @@ export function saveModelCache(cache: ModelCacheFile, home?: string): void {
   }
 }
 
+/** Age is absolute: after the clock moves back, a crashed lock can be stamped in the future. */
+function isLockStale(lock: Stats): boolean {
+  return Math.abs(Date.now() - lock.mtimeMs) > LOCK_STALE_MS
+}
+
+/**
+ * Remove `lockPath` if a crash left it behind. Every owner creates a new file,
+ * and only the holder of the `.evict` guard may remove a stale one, so the file
+ * checked under the guard cannot be swapped for a live lock before the unlink.
+ */
+function evictStaleLock(lockPath: string): void {
+  const guard = `${lockPath}.evict`
+  try {
+    const seen = statSync(lockPath)
+    if (!isLockStale(seen)) return
+    try {
+      writeFileSync(guard, '', { flag: 'wx', mode: FILE_MODE })
+    } catch {
+      // Another process is evicting. If it crashed, its guard is a stale lock too.
+      evictStaleLock(guard)
+      return
+    }
+    try {
+      const current = statSync(lockPath)
+      if (current.ino === seen.ino && isLockStale(current)) unlinkSync(lockPath)
+    } finally {
+      rmSync(guard, { force: true })
+    }
+  } catch {
+    /* released or evicted by another process */
+  }
+}
+
+/**
+ * Take the cross-process lock that guards the cache's read-merge-write.
+ * Resolves to its release function, or null when the lock is unavailable.
+ */
+async function lockModelCache(home?: string): Promise<(() => void) | null> {
+  const lockPath = `${modelCachePath(home)}.lock`
+  const token = randomUUID()
+  const deadline = performance.now() + LOCK_WAIT_MS
+  try {
+    mkdirSync(dirname(lockPath), { recursive: true, mode: DIR_MODE })
+    while (performance.now() < deadline) {
+      try {
+        writeFileSync(lockPath, token, { flag: 'wx', mode: FILE_MODE })
+        return () => {
+          try {
+            // Once stale, the lock belongs to the evictors: removing it here could hit a replacement.
+            if (!isLockStale(statSync(lockPath)) && readFileSync(lockPath, 'utf8') === token) unlinkSync(lockPath)
+          } catch {
+            /* already cleared */
+          }
+        }
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+      }
+      evictStaleLock(lockPath)
+      await sleep(LOCK_RETRY_MS)
+    }
+  } catch {
+    /* unwritable cache directory */
+  }
+  return null
+}
+
 export function isModelCacheStale(
   cache: ModelCacheFile | null,
   ttlMs: number = DEFAULT_CACHE_TTL_MS,
@@ -97,7 +184,13 @@ export function isModelCacheStale(
 ): boolean {
   if (!cache) return true
   if (Object.keys(cache.providers).length === 0) return true
-  return now - cache.updatedAt > ttlMs
+  // A time in the future means the clock moved back, so the real age is unknown.
+  return cache.updatedAt > now || now - cache.updatedAt > ttlMs
+}
+
+/** A section's cached models, minus any id that would route to another provider when selected. */
+function liveModels(cache: ModelCacheFile | null, section: string): readonly DiscoveredModel[] {
+  return (cache?.providers[section]?.models ?? []).filter((m) => routesToSection(m.id, section))
 }
 
 /**
@@ -135,8 +228,8 @@ export function mergeCatalog(fallback: readonly ModelOption[], cache: ModelCache
 
   for (const section of MODEL_SECTIONS) {
     handled.add(section)
-    const live = cache.providers[section]?.models
-    if (live && live.length > 0) {
+    const live = liveModels(cache, section)
+    if (live.length > 0) {
       appendLive(live)
     } else {
       for (const fb of fallbackBySection.get(section) ?? []) out.push(fb)
@@ -144,13 +237,14 @@ export function mergeCatalog(fallback: readonly ModelOption[], cache: ModelCache
   }
 
   // Extra discovered sections not in the static fallback (e.g. Local Ollama, DashScope).
-  for (const [section, entry] of Object.entries(cache.providers)) {
-    if (handled.has(section) || !entry?.models?.length) continue
-    appendLive(entry.models)
+  for (const section of Object.keys(cache.providers)) {
+    if (!handled.has(section)) appendLive(liveModels(cache, section))
   }
 
   return out
 }
+
+let lastRefreshStart = 0
 
 /**
  * Refresh the on-disk model cache from all authenticated providers.
@@ -171,6 +265,10 @@ export async function refreshModelCatalog(
     return { catalog: mergeCatalog(MODEL_CATALOG, existing), results: [], fromCache: true }
   }
 
+  // Strictly increasing, so two refreshes started in the same millisecond still have an order.
+  const startedAt = Math.max(Date.now(), lastRefreshStart + 1)
+  lastRefreshStart = startedAt
+
   const results = await discoverModels({
     fetchImpl: options.fetchImpl,
     timeoutMs: options.timeoutMs,
@@ -179,32 +277,40 @@ export async function refreshModelCatalog(
     signal: options.signal,
   })
 
-  const now = Date.now()
-  const nextProviders: Record<string, CachedProviderModels> = { ...(existing?.providers ?? {}) }
+  const live = results.filter((res) => res.ok && res.models.length > 0)
+  const unlock = live.length > 0 ? await lockModelCache(options.home) : null
+  let latest: ModelCacheFile | null
+  let nextCache: ModelCacheFile
   let changed = false
+  try {
+    // Other refreshes may have saved while this one waited, so merge into what is on disk now.
+    latest = loadModelCache(options.home)
+    const now = Math.max(Date.now(), lastRefreshStart)
+    const nextProviders: Record<string, CachedProviderModels> = { ...(latest?.providers ?? {}) }
 
-  for (const res of results) {
-    if (res.ok && res.models.length > 0) {
-      nextProviders[res.provider] = { fetchedAt: now, models: res.models }
+    for (const res of live) {
+      // Keep the entry of a refresh that started later, or of another process that started in the same
+      // millisecond and saved first. A time in the future means the clock moved back: replace it.
+      const cachedAt = latest?.providers[res.provider]?.fetchedAt ?? 0
+      if (cachedAt >= startedAt && cachedAt <= now) continue
+      nextProviders[res.provider] = { fetchedAt: startedAt, models: res.models }
       changed = true
     }
-  }
 
-  const nextCache: ModelCacheFile = {
-    version: 1,
-    updatedAt: changed ? now : (existing?.updatedAt ?? now),
-    providers: nextProviders,
-  }
-
-  if (changed) {
-    try {
-      saveModelCache(nextCache, options.home)
-    } catch {
-      // Cache persistence is best-effort — never block returning live models.
+    nextCache = { version: 1, updatedAt: Date.now(), providers: nextProviders }
+    // Without the lock a save could drop another process's models, so skip it.
+    if (changed && unlock) {
+      try {
+        saveModelCache(nextCache, options.home)
+      } catch {
+        // Cache persistence is best-effort — never block returning live models.
+      }
     }
+  } finally {
+    unlock?.()
   }
 
-  const merged = mergeCatalog(MODEL_CATALOG, changed ? nextCache : existing)
+  const merged = mergeCatalog(MODEL_CATALOG, changed ? nextCache : latest)
   registerDynamicModelLabels(merged)
 
   return {
@@ -251,8 +357,8 @@ export function loginProviderToSection(provider: string): string | undefined {
  */
 export function resolveSignInDefaultModel(provider: string, home?: string): string | undefined {
   const section = LOGIN_PROVIDER_TO_SECTION[provider]
-  const live = section ? loadModelCache(home)?.providers[section]?.models : undefined
-  if (live && live.length > 0) {
+  const live = section ? liveModels(loadModelCache(home), section) : []
+  if (live.length > 0) {
     if (section === 'Anthropic') {
       const sonnet = live.find((m) => /^claude-sonnet-/i.test(m.id))
       if (sonnet) return sonnet.id
@@ -268,6 +374,13 @@ export function resolveSignInDefaultModel(provider: string, home?: string): stri
     return live[0]!.id
   }
   return SIGN_IN_DEFAULT_MODEL[provider]
+}
+
+/** The offered model whose id is `input`, preferring an exact match over one that differs in case. */
+export function findCatalogModelId(input: string, home?: string): string | undefined {
+  const ids = [...dynamicModelIds(), ...mergeCatalog(MODEL_CATALOG, loadModelCache(home)).map((m) => m.id)]
+  const lower = input.toLowerCase()
+  return ids.find((id) => id === input) ?? ids.find((id) => id.toLowerCase() === lower)
 }
 
 const DYNAMIC_ALIAS_RULES: Readonly<Record<string, { section: string; match: RegExp }>> = {
@@ -290,7 +403,5 @@ const DYNAMIC_ALIAS_RULES: Readonly<Record<string, { section: string; match: Reg
 export function resolveLiveModelAlias(alias: string, home?: string): string | undefined {
   const rule = DYNAMIC_ALIAS_RULES[alias.toLowerCase()]
   if (!rule) return undefined
-  const live = loadModelCache(home)?.providers[rule.section]?.models
-  if (!live || live.length === 0) return undefined
-  return live.find((m) => rule.match.test(m.id))?.id
+  return liveModels(loadModelCache(home), rule.section).find((m) => rule.match.test(m.id))?.id
 }

@@ -6,7 +6,7 @@ import {
   type ProviderKey,
 } from '@orchentra/cli-api'
 import type { CommandHandler, CommandContext, SlashCommandSpec } from '../registry'
-import { authStateHint } from '../auth-state'
+import { authState } from '../auth-state'
 import { LOGIN_PROVIDERS } from '../run-auth'
 import { promptSelect } from '../../ui/select'
 
@@ -66,11 +66,17 @@ async function pickSignedInProvider(keychain: KeychainShim | null): Promise<Prov
   }
   const result = await promptSelect<ProviderKey>({
     title: 'Choose a provider to sign out of:',
-    options: signedIn.map((p) => ({
-      value: p,
-      label: PROVIDER_LABELS[p] ?? p,
-      hint: authStateHint(p),
-    })),
+    options: await Promise.all(
+      signedIn.map(async (p) => ({
+        value: p,
+        label: PROVIDER_LABELS[p] ?? p,
+        // Keychain-aware status: the synchronous hint cannot see a credential
+        // that lives only in the OS keychain outside the default file setup.
+        // authState reads the file first and only then the keychain, so
+        // listing never migrates a file credential into the keychain.
+        hint: await authState(p, keychain),
+      })),
+    ),
   })
   if (result.type === 'cancelled') {
     process.stdout.write('cancelled\n')

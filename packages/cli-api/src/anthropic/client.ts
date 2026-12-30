@@ -475,6 +475,7 @@ export function toAnthropicMessages(messages: readonly ChatMessage[], model?: st
       // content, when an assistant tool-use turn is continued — the API
       // validates the signature and 400s if the blocks were dropped.
       for (const block of m.thinking ?? []) {
+        if (!block.signature) continue
         blocks.push({ type: 'thinking', thinking: block.thinking, signature: block.signature })
       }
       if (m.content) blocks.push({ type: 'text', text: m.content })

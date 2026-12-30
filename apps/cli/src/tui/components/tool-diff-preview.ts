@@ -16,22 +16,40 @@ export function buildToolDiffPreview(toolName: string, inputJson: string): strin
   const path = typeof input.path === 'string' ? input.path : null
   if (path === null) return null
 
+  const sections = [`diff --git a/${path} b/${path}`]
   if (toolName === 'edit_file') {
-    const oldString = typeof input.old_string === 'string' ? input.old_string : null
-    const newString = typeof input.new_string === 'string' ? input.new_string : null
-    if (oldString === null || newString === null) return null
-    return renderDiff(path, oldString, newString)
+    const edits = input.edits === undefined ? [input] : input.edits
+    if (!Array.isArray(edits) || edits.length === 0) return null
+    const replaceAllEdits: number[] = []
+    for (let index = 0; index < edits.length; index++) {
+      const edit: unknown = edits[index]
+      if (typeof edit !== 'object' || edit === null) return null
+      const { old_string: oldText, new_string: newText, replace_all } = edit as Record<string, unknown>
+      if (typeof oldText !== 'string' || !oldText || typeof newText !== 'string') return null
+      if (input.edits !== undefined) {
+        const suffix = replace_all === true ? ' (replace_all)' : ''
+        sections.push(`@@ edit ${index + 1}/${edits.length}${suffix} @@`)
+        if (replace_all === true) replaceAllEdits.push(index + 1)
+      } else if (replace_all === true) {
+        sections.push('@@ replace_all @@')
+      }
+      sections.push([...diffLines(oldText, '-'), ...diffLines(newText, '+')].join('\n'))
+    }
+    // DiffView may truncate the preview before later edit headers.
+    if (replaceAllEdits.some((number) => number > 1)) {
+      const label = replaceAllEdits.length === 1 ? 'edit' : 'edits'
+      sections.splice(1, 0, `@@ replace_all in ${label} ${replaceAllEdits.join(', ')} @@`)
+    }
+    return sections.join('\n')
   }
   if (toolName === 'write_file') {
     const content = typeof input.content === 'string' ? input.content : null
     if (content === null) return null
-    return renderDiff(path, '', content)
+    return sections.concat(diffLines(content, '+')).join('\n')
   }
   return null
 }
 
-function renderDiff(path: string, oldText: string, newText: string): string {
-  const del = oldText === '' ? [] : oldText.split('\n').map((line) => `-${line}`)
-  const add = newText === '' ? [] : newText.split('\n').map((line) => `+${line}`)
-  return [`diff --git a/${path} b/${path}`, ...del, ...add].join('\n')
+function diffLines(text: string, prefix: '-' | '+'): string[] {
+  return text === '' ? [] : text.split('\n').map((line) => `${prefix}${line}`)
 }

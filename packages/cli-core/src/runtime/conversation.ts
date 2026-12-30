@@ -4,13 +4,8 @@ import type { DoneReason, RuntimeEvent } from './events'
 import { LoopDetector } from './loop-detector'
 import { capturePrefixShape } from './optimization'
 import { buildManifest, createActiveTrace, recordManifestSignals, type ActiveTrace } from './run-trace'
-import {
-  createRunState,
-  isVerifiableRun,
-  restoreRunState,
-  resultMutatesWorkspace,
-  transitionRunState,
-} from './run-state'
+import { MinimalVerificationTracker } from './minimal-verification'
+import { createRunState, isVerifiableRun, restoreRunState, transitionRunState } from './run-state'
 import { emitTraceSpec as emitTraceSpecFromManifest } from './trace-to-spec'
 import type { ChatMessage, ProviderRequest, ProviderToolSchema } from './provider'
 import { expireContextHandles, type ContextDescriptor } from './context-store'
@@ -25,9 +20,6 @@ import { maybeCompact, runCompletionGate } from './completion-step'
 import type { ConversationConfig, ConversationDeps, Emit, RunInput, RuntimeHost } from './conversation-types'
 
 export type { ConversationConfig, ConversationDeps, RunInput, RuntimeHost }
-
-const UNVERIFIED_EDIT_NUDGE =
-  'You edited files without running a verification command afterward. Run a quick check (tests, script, or git status) to verify your changes before finishing.'
 
 export class ConversationRuntime {
   private finalMessages: ChatMessage[] = []
@@ -199,10 +191,7 @@ export class ConversationRuntime {
     // transcript reconstruction; RunState follows as the durable checkpoint.
     yield* this.emit({ kind: 'run_state', state: runState })
 
-    // Minimal runs without the completion gate, so an edit that no shell command
-    // followed earns one reminder per turn before the run may finish.
-    let unverifiedEdit = false
-    let nudged = false
+    const verification = new MinimalVerificationTracker()
 
     while (true) {
       if (this.deps.signal?.aborted) {
@@ -396,21 +385,17 @@ export class ConversationRuntime {
             return
           }
         }
-        // The reminder needs two more steps, one to check and one to answer:
-        // with fewer it would turn a finished run into step exhaustion.
-        if (
-          this.config.executionProfile === 'minimal' &&
-          !completionPolicy &&
-          unverifiedEdit &&
-          !nudged &&
-          turn.stopReason === 'end_turn' &&
-          turn.toolCalls.length === 0 &&
-          budget.remainingSteps > 2
-        ) {
-          nudged = true
-          messages.push({ role: 'user', content: UNVERIFIED_EDIT_NUDGE })
+        const nudge = verification.consumeNudge({
+          executionProfile: this.config.executionProfile,
+          hasCompletionPolicy: completionPolicy !== undefined,
+          stopReason: turn.stopReason,
+          toolCallCount: turn.toolCalls.length,
+          remainingSteps: budget.remainingSteps,
+        })
+        if (nudge) {
+          messages.push({ role: 'user', content: nudge })
           // Trace-only, like the run's input: transcripts need it, UIs do not.
-          await this.trace.sink.append({ kind: 'user_message', content: UNVERIFIED_EDIT_NUDGE })
+          await this.trace.sink.append({ kind: 'user_message', content: nudge })
           continue
         }
         // A turn that ran out of output budget did not finish its answer. It
@@ -477,15 +462,7 @@ export class ConversationRuntime {
             runState,
           })
           runState = step.runState
-          // A refused or blocked command returns an error with no data: it never ran.
-          if (
-            (call.name === 'bash' || call.name === 'pty') &&
-            (!step.result.isError || step.result.data !== undefined)
-          ) {
-            unverifiedEdit = false
-          } else if (resultMutatesWorkspace(step.result)) {
-            unverifiedEdit = true
-          }
+          verification.record(call.name, step.result, call.input)
         }
       } finally {
         await batch?.close()

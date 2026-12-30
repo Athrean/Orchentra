@@ -237,6 +237,92 @@ test('bare /logout offers and clears a keychain-only sign-in', async () => {
   }
 })
 
+test('bare /logout labels a keychain-only sign-in as stored, not "not signed in"', async () => {
+  const variables = ['XDG_CONFIG_HOME', 'OPENROUTER_API_KEY'] as const
+  const previous = variables.map((name) => [name, process.env[name]] as const)
+  for (const name of variables) delete process.env[name]
+  const dir = mkdtempSync(join(tmpdir(), 'orchentra-logout-hint-'))
+  process.env.XDG_CONFIG_HOME = dir
+  const tty = { isTTY: process.stdin.isTTY, setRawMode: process.stdin.setRawMode }
+  process.stdin.isTTY = true
+  process.stdin.setRawMode = () => process.stdin
+  const stdin = (['resume', 'pause', 'setEncoding'] as const).map((method) =>
+    spyOn(process.stdin, method).mockImplementation(() => process.stdin),
+  )
+  let output = ''
+  const stdout = spyOn(process.stdout, 'write').mockImplementation((text) => {
+    output += String(text)
+    // Cancel once the picker is drawn so the listing is observed read-only.
+    if (String(text).includes('Choose a provider')) queueMicrotask(() => process.stdin.emit('data', '\x1b'))
+    return true
+  })
+  try {
+    const keychain = fakeKeychain()
+    await keychain.setPassword(KEYCHAIN_SERVICE, 'openrouter', JSON.stringify({ apiKey: 'fake' }))
+    const before = { file: loadCredentials(), keychain: [...keychain.entries] }
+
+    await new LogoutCommand(async () => keychain).execute([], {} as CommandContext)
+
+    expect(output).toContain('OpenRouter')
+    expect(output).toContain('stored (api-key)')
+    expect(output).not.toContain('not signed in')
+    // Read-only listing: neither store moved.
+    expect({ file: loadCredentials(), keychain: [...keychain.entries] }).toEqual(before)
+  } finally {
+    stdout.mockRestore()
+    for (const spy of stdin) spy.mockRestore()
+    process.stdin.isTTY = tty.isTTY
+    process.stdin.setRawMode = tty.setRawMode
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('bare /logout listing does not migrate a file-only credential into the keychain', async () => {
+  const variables = ['XDG_CONFIG_HOME', 'XAI_API_KEY'] as const
+  const previous = variables.map((name) => [name, process.env[name]] as const)
+  for (const name of variables) delete process.env[name]
+  const dir = mkdtempSync(join(tmpdir(), 'orchentra-logout-no-migrate-'))
+  process.env.XDG_CONFIG_HOME = dir
+  const tty = { isTTY: process.stdin.isTTY, setRawMode: process.stdin.setRawMode }
+  process.stdin.isTTY = true
+  process.stdin.setRawMode = () => process.stdin
+  const stdin = (['resume', 'pause', 'setEncoding'] as const).map((method) =>
+    spyOn(process.stdin, method).mockImplementation(() => process.stdin),
+  )
+  let output = ''
+  const stdout = spyOn(process.stdout, 'write').mockImplementation((text) => {
+    output += String(text)
+    if (String(text).includes('Choose a provider')) queueMicrotask(() => process.stdin.emit('data', '\x1b'))
+    return true
+  })
+  try {
+    const keychain = fakeKeychain()
+    saveCredential('xai', { apiKey: 'fake' })
+    const before = { file: loadCredentials(), keychain: [...keychain.entries] }
+
+    await new LogoutCommand(async () => keychain).execute([], {} as CommandContext)
+
+    expect(output).toContain('stored (api-key)')
+    // Status listing must not move the file credential into the keychain.
+    expect({ file: loadCredentials(), keychain: [...keychain.entries] }).toEqual(before)
+    expect([...keychain.entries]).toEqual([])
+  } finally {
+    stdout.mockRestore()
+    for (const spy of stdin) spy.mockRestore()
+    process.stdin.isTTY = tty.isTTY
+    process.stdin.setRawMode = tty.setRawMode
+    for (const [name, value] of previous) {
+      if (value === undefined) delete process.env[name]
+      else process.env[name] = value
+    }
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 for (const [surface, status] of [
   ['orchentra auth status', (keychain: KeychainShim) => runAuthStatus(async () => keychain)],
   ['/auth', (keychain: KeychainShim) => new AuthStatusCommand(async () => keychain).execute([], {} as CommandContext)],
@@ -265,6 +351,20 @@ for (const [surface, status] of [
       expect(output).toMatch(/zen +not signed in\n/)
       expect(output).not.toContain('fake-secret')
       expect({ file: loadCredentials(), keychain: [...keychain.entries] }).toEqual(before)
+
+      // A sign-in that lands in the file while the keychain lookup is in flight stays there.
+      keychain.entries.clear()
+      output = ''
+      const lookup = keychain.getPassword
+      keychain.getPassword = async (service, account) => {
+        const found = await lookup(service, account)
+        if (account === 'openrouter') saveCredential('openrouter', { apiKey: 'fake-secret' })
+        return found
+      }
+      await status(keychain)
+      expect(output).toMatch(/openrouter +stored \(api-key\)\n/)
+      expect([...keychain.entries]).toEqual([])
+      expect(loadCredentials().providers.openrouter).toEqual({ apiKey: 'fake-secret' })
     } finally {
       stdout.mockRestore()
       for (const [name, value] of previous) {

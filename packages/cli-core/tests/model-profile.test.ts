@@ -31,6 +31,23 @@ describe('profileFor — provider routing parity with the retired heuristics', (
     ['qwen/qwen3.6-35b-a3b', 'qwen', 'openrouter'],
     ['z-ai/glm-5.2', 'glm', 'openrouter'],
     ['zhipu/glm-4', 'glm', 'openrouter'],
+    // Any other vendor OpenRouter lists, including ids that contain a native family name.
+    ['meta-llama/llama-3.3-70b-instruct', 'generic', 'openrouter'],
+    ['cohere/command-r-plus', 'generic', 'openrouter'],
+    ['Nvidia/Nemotron-3:free', 'generic', 'openrouter'],
+    ['acme/qwen-openai-google-distill', 'generic', 'openrouter'],
+    ['acme+labs/chat', 'generic', 'openrouter'],
+    // `codex/<id>` is OpenAI's own namespace, not an OpenRouter vendor.
+    ['codex/example', 'gpt', 'openai'],
+    // OpenRouter's rolling aliases carry a leading tilde.
+    ['~anthropic/claude-sonnet-latest', 'claude', 'openrouter'],
+    ['~openai/gpt-mini-latest', 'gpt', 'openrouter'],
+    ['~moonshotai/kimi-latest', 'generic', 'openrouter'],
+    // Explicit gateways keep their own route even for a nested vendor id.
+    ['ollama/library/llama3', 'local', 'local'],
+    ['zen/meta-llama/llama-3.3', 'generic', 'zen'],
+    ['go/meta-llama/llama-3.3', 'generic', 'zen-go'],
+    ['antigravity/meta-llama/llama-3.3', 'gemini', 'antigravity'],
   ])('%s → family %s via %s', (model, family, provider) => {
     const profile = profileFor(model)
     expect(profile.family).toBe(family)
@@ -181,6 +198,15 @@ describe('isKnownModel (folded in from model-availability)', () => {
     expect(isKnownModel('z-ai/glm-5.2')).toBe(true)
     expect(isKnownModel('mistralai/mistral-medium-3-5')).toBe(true)
     expect(isKnownModel('deepseek/deepseek-v4-pro')).toBe(true)
+  })
+
+  test('accepts any OpenRouter vendor/model id but not a malformed one', () => {
+    expect(isKnownModel('meta-llama/llama-3.3-70b-instruct')).toBe(true)
+    expect(isKnownModel('cohere/command-r-plus')).toBe(true)
+    expect(isKnownModel('~anthropic/claude-sonnet-latest')).toBe(true)
+    expect(isKnownModel('meta-llama/')).toBe(false)
+    expect(isKnownModel('/llama-3.3')).toBe(false)
+    expect(isKnownModel('not a vendor/llama-3.3')).toBe(false)
   })
 
   test('rejects bare aliases and garbage', () => {

@@ -103,6 +103,26 @@ describe('CodexBackendProvider', () => {
     // Flat function tools (no nested `function` wrapper).
     expect(body.tools[0]).toMatchObject({ type: 'function', name: 'get_weather' })
     expect(body.tool_choice).toBe('auto')
+    expect(body.parallel_tool_calls).toBe(true)
+    expect(body).not.toHaveProperty('max_output_tokens')
+    expect(body).not.toHaveProperty('include')
+  })
+
+  test.each([
+    ['gpt-5.1', 'high'],
+    ['o3', 'high'],
+    ['gpt-5.2', 'xhigh'],
+    ['gpt-6.3-astra', 'xhigh'],
+    ['codex-mini', 'xhigh'],
+  ])('maps max effort for %s to %s and requests encrypted reasoning', async (model, effort) => {
+    let body: unknown
+    globalThis.fetch = (async (_url: string, init: RequestInit) => {
+      body = JSON.parse(init.body as string)
+      return sseResponse(sse([{ type: 'response.completed', response: { model } }]))
+    }) as typeof globalThis.fetch
+    const provider = new CodexBackendProvider()
+    await collect(provider.stream(baseRequest({ model, effort: 'max' })))
+    expect(body).toMatchObject({ reasoning: { effort, summary: 'auto' }, include: ['reasoning.encrypted_content'] })
   })
 
   test('reuses one prompt cache key per provider so follow-up calls can hit the cache', async () => {
@@ -125,7 +145,7 @@ describe('CodexBackendProvider', () => {
   })
 
   test('streams text, a tool call, usage, and a tool_use finish', async () => {
-    globalThis.fetch = (async () =>
+    globalThis.fetch = (async (_url: string) =>
       sseResponse(
         sse([
           { type: 'response.created', response: { model: 'gpt-5-codex' } },
@@ -178,8 +198,57 @@ describe('CodexBackendProvider', () => {
     expect(finish).toEqual({ kind: 'finish', stopReason: 'tool_use' })
   })
 
-  test('reports cached input only as cache reads, not again as uncached input', async () => {
+  test('flushes a final response.completed frame without a trailing blank line', async () => {
+    const frame = sse([{ type: 'response.completed', response: { usage: { output_tokens: 7 } } }]).trimEnd()
+    globalThis.fetch = (async () => sseResponse(frame)) as typeof globalThis.fetch
+    const events = await collect(new CodexBackendProvider().stream(baseRequest()))
+    expect(events).toMatchObject([
+      { kind: 'usage', usage: { outputTokens: 7 } },
+      { kind: 'finish', stopReason: 'end_turn' },
+    ])
+  })
+
+  test.each(['empty', 'after a tool call'])('a disconnect fails the turn (%s)', async (scenario) => {
+    const item = { type: 'function_call', call_id: 'c', name: 'read', arguments: '{}' }
+    const body = scenario === 'empty' ? '' : sse([{ type: 'response.output_item.done', item }])
+    globalThis.fetch = (async () => sseResponse(body)) as typeof globalThis.fetch
+    const stream = new CodexBackendProvider().stream(baseRequest())[Symbol.asyncIterator]()
+    if (scenario !== 'empty') expect((await stream.next()).value.kind).toBe('tool-use')
+    expect((await stream.next()).value).toEqual({ kind: 'finish', stopReason: 'error' })
+    await expect(stream.next()).rejects.toThrow('ChatGPT backend: stream ended before response.completed')
+  })
+
+  test('reports usage and the output limit on response.incomplete', async () => {
     globalThis.fetch = (async () =>
+      sseResponse(
+        sse([
+          {
+            type: 'response.incomplete',
+            response: {
+              incomplete_details: { reason: 'max_output_tokens' },
+              usage: { input_tokens: 10, output_tokens: 6, input_tokens_details: { cached_tokens: 3 } },
+            },
+          },
+        ]),
+      )) as typeof globalThis.fetch
+
+    expect(await collect(new CodexBackendProvider().stream(baseRequest()))).toEqual([
+      {
+        kind: 'usage',
+        usage: { inputTokens: 7, outputTokens: 6, cacheReadTokens: 3, cacheCreationTokens: 0 },
+        cacheReadReported: true,
+      },
+      { kind: 'finish', stopReason: 'max_tokens' },
+    ])
+  })
+
+  test.each(['error', 'response.failed'])('surfaces the top-level message on %s', async (type) => {
+    globalThis.fetch = (async () => sseResponse(sse([{ type, message: 'too busy' }]))) as typeof globalThis.fetch
+    await expect(collect(new CodexBackendProvider().stream(baseRequest()))).rejects.toThrow('ChatGPT backend: too busy')
+  })
+
+  test('reports cached input only as cache reads, not again as uncached input', async () => {
+    globalThis.fetch = (async (_url: string) =>
       sseResponse(
         sse([
           {
@@ -205,7 +274,7 @@ describe('CodexBackendProvider', () => {
     ['no cache details', undefined, false],
   ] as const) {
     test(`tells optimization metrics whether the backend reported ${name}`, async () => {
-      globalThis.fetch = (async () =>
+      globalThis.fetch = (async (_url: string) =>
         sseResponse(
           sse([
             {
@@ -236,7 +305,7 @@ describe('CodexBackendProvider', () => {
   }
 
   test('fails closed when the backend answers as a different model family', async () => {
-    globalThis.fetch = (async () =>
+    globalThis.fetch = (async (_url: string) =>
       sseResponse(
         sse([
           { type: 'response.created', response: { model: 'gpt-4o' } },
@@ -249,7 +318,7 @@ describe('CodexBackendProvider', () => {
   })
 
   test('fails closed when a shorter model id is substituted (gpt-5.5 -> gpt-5)', async () => {
-    globalThis.fetch = (async () =>
+    globalThis.fetch = (async (_url: string) =>
       sseResponse(
         sse([
           { type: 'response.created', response: { model: 'gpt-5' } },
@@ -262,7 +331,7 @@ describe('CodexBackendProvider', () => {
   })
 
   test('accepts a resolved dated variant of the requested model', async () => {
-    globalThis.fetch = (async () =>
+    globalThis.fetch = (async (_url: string) =>
       sseResponse(
         sse([
           { type: 'response.created', response: { model: 'gpt-5-codex-2026-01-01' } },
@@ -280,7 +349,7 @@ describe('CodexBackendProvider', () => {
   })
 
   test('turns a 429 usage-limit body into a readable message with the reset time', async () => {
-    globalThis.fetch = (async () =>
+    globalThis.fetch = (async (_url: string) =>
       new Response(
         JSON.stringify({
           error: {
@@ -300,7 +369,7 @@ describe('CodexBackendProvider', () => {
   })
 
   test('turns a 400 unsupported-model body into a hint to switch models', async () => {
-    globalThis.fetch = (async () =>
+    globalThis.fetch = (async (_url: string) =>
       new Response(
         JSON.stringify({ detail: "The 'gpt-5-codex' model is not supported when using Codex with a ChatGPT account." }),
         { status: 400 },

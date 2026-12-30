@@ -25,12 +25,13 @@ export function createHeadlessAskToolUser(deps: HeadlessToolPromptDeps): ToolAsk
       )
       return 'deny'
     }
+    const patternOption = request.suggestedPattern ? '  2) Yes, allow this pattern' : ''
     deps.writePrompt(
-      `\nAllow ${request.toolName}? input=${request.inputJson}\n` + '  1) Yes  2) Yes, allow this pattern  3) No\n> ',
+      `\nAllow ${request.toolName}? input=${request.inputJson}\n` + `  1) Yes${patternOption}  3) No\n> `,
     )
     const text = (await deps.readLineRaw())?.trim() ?? ''
     if (text === '1') return 'allow-once'
-    if (text === '2') return 'allow-pattern'
+    if (text === '2' && request.suggestedPattern) return 'allow-pattern'
     if (text === '3') return 'deny'
     return 'cancel'
   }

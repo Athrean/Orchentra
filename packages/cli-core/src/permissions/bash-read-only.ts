@@ -1,4 +1,5 @@
-import { nestedShellCommands } from './shell-substitution'
+import { commandTokens } from './classifier'
+import { scanShell } from './shell-substitution'
 
 /**
  * Tighter "is this bash command safe to auto-allow without prompting" check.
@@ -11,8 +12,8 @@ import { nestedShellCommands } from './shell-substitution'
  *
  * Rule: first token must be in PURE_READ. For `git`/`gh` the second token
  * must be in the per-tool sub-verb whitelist. Output redirects and in-place
- * editing always require a prompt. Every command run by a substitution must
- * pass the same rule.
+ * editing always require a prompt. Every command in a chain or substitution
+ * must pass the same rule.
  */
 const PURE_READ = new Set([
   'cat',
@@ -106,14 +107,20 @@ const GH_READ_VERBS_FOR_SUBCOMMAND: Record<string, ReadonlySet<string>> = {
 }
 
 export function isBashReadOnly(command: string): boolean {
-  const nested = nestedShellCommands(command)
-  return nested !== null && [command, ...nested].every(isReadOnlyCommand)
+  const scan = scanShell(command)
+  return (
+    !!scan &&
+    !scan.outputRedirect &&
+    scan.commands.length > 0 &&
+    isReadOnlyCommand(command) &&
+    scan.commands.every(isReadOnlyCommand)
+  )
 }
 
 function isReadOnlyCommand(command: string): boolean {
   if (hasUnsafeFragment(command)) return false
-  const tokens = command.trim().split(/\s+/)
-  const head = tokens[0]?.split('/').pop() ?? ''
+  const tokens = commandTokens(command)
+  const head = tokens[0]
   if (!head) return false
   if (head === 'git') {
     const sub = tokens[1] ?? ''
@@ -131,8 +138,6 @@ function isReadOnlyCommand(command: string): boolean {
 }
 
 function hasUnsafeFragment(command: string): boolean {
-  if (command.includes(' > ') || command.includes(' >> ')) return true
-  if (command.includes(' >&') || command.includes(' |&')) return true
   if (command.includes('-i ') || command.includes('--in-place')) return true
   return false
 }

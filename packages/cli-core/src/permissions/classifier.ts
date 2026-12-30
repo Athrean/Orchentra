@@ -1,3 +1,5 @@
+import { stripShellPrefixes } from './shell-substitution'
+
 export interface ClassifiedCommand {
   /** Verb token after stripping env-var prefix and any path. Empty if input has no verb. */
   readonly verb: string
@@ -11,38 +13,17 @@ export interface ClassifiedCommand {
 
 const SUBVERB_TOOLS = new Set(['git', 'gh', 'npm', 'pnpm', 'cargo', 'docker'])
 
-/**
- * Tokenize a single Bash command string into verb / subverb / flags / args.
- *
- * Scope: a single command. Pipes (`|`), conjunctions (`&&`/`||`), and
- * background (`&`) are not split here — that is the policy layer's job.
- * Redirects (`>`, `>>`, etc.) and their targets are kept as positional args
- * so a policy can match on them; the legacy bash-validation layer is
- * responsible for blocking unsafe redirects.
- */
-/**
- * Strip env-var assignments and the leading path on the verb, returning
- * the remaining tokens joined by single spaces. Used by the policy engine
- * for raw glob matching against the rendered command form.
- */
+/** Render a simple command for policy glob matching after normalizing its verb. */
 export function commandTail(input: string): string {
-  const tokens = tokenize(input)
-  let i = 0
-  while (i < tokens.length && isEnvAssignment(tokens[i]!)) i += 1
-  if (i >= tokens.length) return ''
-  const verb = tokens[i]!.split('/').pop() ?? ''
-  return [verb, ...tokens.slice(i + 1)].join(' ')
+  return commandTokens(input).join(' ')
 }
 
+/** Classify one simple command. Redirects after the verb remain positional arguments. */
 export function classify(input: string): ClassifiedCommand {
-  const tokens = tokenize(input)
-  let i = 0
-  while (i < tokens.length && isEnvAssignment(tokens[i]!)) i += 1
-
-  const verbToken = tokens[i]
-  if (verbToken === undefined) return { verb: '', flags: [], args: [] }
-  const verb = verbToken.split('/').pop() ?? ''
-  i += 1
+  const tokens = commandTokens(input)
+  const verb = tokens[0]
+  if (verb === undefined) return { verb: '', flags: [], args: [] }
+  let i = 1
 
   let subverb: string | undefined
   const next = tokens[i]
@@ -71,10 +52,10 @@ export function classify(input: string): ClassifiedCommand {
   return subverb === undefined ? { verb, flags, args } : { verb, subverb, flags, args }
 }
 
-const ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*=/
-
-function isEnvAssignment(token: string): boolean {
-  return ENV_RE.test(token)
+export function commandTokens(input: string): string[] {
+  const tokens = tokenize(stripShellPrefixes(input))
+  if (tokens.length) tokens[0] = tokens[0]!.split('/').pop() ?? ''
+  return tokens
 }
 
 /**
