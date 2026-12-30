@@ -38,7 +38,8 @@ export function budgetToolOutput(
   const head = content.slice(0, headEnd)
   const tail = content.slice(tailStart)
   const dropped = originalChars - head.length - tail.length
-  const totalLines = content.split('\n').length
+  let totalLines = 1
+  for (let i = content.indexOf('\n'); i >= 0; i = content.indexOf('\n', i + 1)) totalLines++
   const marker = recoveryPath
     ? `\n… [${dropped} chars across ${totalLines} lines trimmed by tool-output budget — next_step: read_file(offset, limit) on ${recoveryPath} or grep it for the full result] …\n`
     : `\n… [${dropped} chars across ${totalLines} lines trimmed by tool-output budget — full result in session log] …\n`
@@ -54,7 +55,8 @@ function headCut(content: string, ideal: number): number {
   if (ideal <= 0) return 0
   if (ideal >= content.length) return content.length
   const newline = content.lastIndexOf('\n', ideal)
-  if (newline > 0) return newline
+  // A short exit-code header alone would hide the start of a long diagnostic.
+  if (newline >= ideal / 2) return newline
   return safeHeadEnd(content, ideal)
 }
 

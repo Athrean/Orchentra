@@ -75,6 +75,14 @@ describe('budgetToolOutput', () => {
     const stderr = Array.from({ length: 80 }, (_, i) => `    at frame${i} (src/app.ts:${i})`).join('\n')
     const content = `exit code 1\n${stdout}\nTypeError: boom\n${stderr}`
 
+    test('keeps both ends of a long diagnostic after the exit status', () => {
+      const output = `exit code 17\nSyntaxError: ${'x'.repeat(5000)} at main.ts:1\n`
+      const r = budgetToolOutput(output, 400, undefined, true)
+      expect(r.content.startsWith('exit code 17\nSyntaxError: ')).toBe(true)
+      expect(r.content.endsWith(' at main.ts:1\n')).toBe(true)
+      expect(r.content).toContain('across 3 lines trimmed')
+    })
+
     test('keep a stack trace that an even split would cut into', () => {
       const failed = budgetToolOutput(content, 4000, undefined, true)
       expect(failed.content.startsWith('exit code 1\nok 0\n')).toBe(true)

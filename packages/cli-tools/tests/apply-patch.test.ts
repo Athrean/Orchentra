@@ -47,6 +47,13 @@ const FILE = [
 ].join('\n')
 
 describe('applyUnifiedPatch', () => {
+  test('counts overlapping drift candidates and anchors a missing final newline only at EOF', () => {
+    const repeated = 'a\n'.repeat(1001)
+    expect(() => applyUnifiedPatch(repeated, '@@ -2000,2 +2000,1 @@\n-a\n-a\n+b\n')).toThrow(/matches 1000 locations/)
+    const patch = '@@ -1 +1 @@\n-a\n\\ No newline at end of file\n+b\n'
+    expect(applyUnifiedPatch(repeated + 'a', patch).updated).toBe(repeated + 'b\n')
+  })
+
   test('applies a single hunk at the declared position', () => {
     const patch = ['@@ -1,3 +1,3 @@', ' function add(a, b) {', '-  return a - b', '+  return a + b', ' }'].join('\n')
     const { updated, hunksApplied } = applyUnifiedPatch(FILE, patch)

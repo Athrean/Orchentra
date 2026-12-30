@@ -36,22 +36,9 @@ export interface JsonRpcFailure {
 
 export type JsonRpcResponse = JsonRpcSuccess | JsonRpcFailure
 
-export type JsonRpcMessage = JsonRpcRequest | JsonRpcNotification | JsonRpcResponse
-
-export interface McpClientInfo {
-  name: string
-  version: string
-}
-
 export interface McpServerInfo {
   name: string
   version: string
-}
-
-export interface McpInitializeParams {
-  protocolVersion: string
-  capabilities: Record<string, unknown>
-  clientInfo: McpClientInfo
 }
 
 export interface McpInitializeResult {
@@ -64,15 +51,6 @@ export interface McpToolSpec {
   name: string
   description?: string
   inputSchema: Record<string, unknown>
-}
-
-export interface McpToolsListResult {
-  tools: McpToolSpec[]
-}
-
-export interface McpToolsCallParams {
-  name: string
-  arguments?: Record<string, unknown>
 }
 
 export type McpContentBlock =
