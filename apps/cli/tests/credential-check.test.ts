@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { saveCredential, type KeychainShim, KEYCHAIN_SERVICE } from '@orchentra/cli-api'
@@ -28,25 +28,26 @@ class InMemoryKeychain implements KeychainShim {
 
 let home: string
 let kc: InMemoryKeychain
-const ENV_KEYS = [
-  'ANTHROPIC_API_KEY',
-  'ANTHROPIC_AUTH_TOKEN',
-  'OPENAI_API_KEY',
-  'OPENROUTER_API_KEY',
-  'XAI_API_KEY',
-  'GEMINI_API_KEY',
-  'ZEN_API_KEY',
-]
+const saved = new Map<string, string | undefined>()
 
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'orchentra-credcheck-'))
   kc = new InMemoryKeychain()
-  for (const k of ENV_KEYS) delete process.env[k]
+  for (const key of ['HOME', 'XDG_CONFIG_HOME', 'CODEX_HOME', ...Object.values(LLM_PROVIDER_ENV_VARS).flat()]) {
+    saved.set(key, process.env[key])
+    delete process.env[key]
+  }
+  process.env.HOME = home
+  process.env.XDG_CONFIG_HOME = home
+  process.env.CODEX_HOME = home
 })
 
 afterEach(() => {
+  for (const [key, value] of saved) {
+    if (value === undefined) delete process.env[key]
+    else process.env[key] = value
+  }
   rmSync(home, { recursive: true, force: true })
-  for (const k of ENV_KEYS) delete process.env[k]
 })
 
 describe('LLM_PROVIDER_ENV_VARS', () => {
@@ -62,6 +63,17 @@ describe('hasAnyLlmCredential', () => {
   test('returns false when nothing configured', async () => {
     expect(await hasAnyLlmCredential(home, kc)).toBe(false)
   })
+
+  test.each([{ tokens: { access_token: 'external' } }, { OPENAI_API_KEY: 'external-key' }])(
+    'recognizes an external login without a stored credential: %j',
+    async (auth) => {
+      writeFileSync(join(home, 'auth.json'), JSON.stringify(auth))
+      expect(await hasAnyLlmCredential(home, kc)).toBe(true)
+      expect(await listLlmProvidersWithCreds(home, kc)).toEqual(['openai'])
+      rmSync(join(home, 'auth.json'))
+      expect(await hasAnyLlmCredential(home, kc)).toBe(false)
+    },
+  )
 
   test('returns true when env var is set', async () => {
     process.env['ANTHROPIC_API_KEY'] = 'sk-from-env'

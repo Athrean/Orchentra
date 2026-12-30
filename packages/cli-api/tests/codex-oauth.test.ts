@@ -1,16 +1,20 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
   buildCodexAuthorizeUrl,
   completeCodexLogin,
+  CODEX_CHATGPT_SOURCE,
   parseCodexIdToken,
   importCodexCliAuth,
   isCodexBackendLogin,
   resolveOpenAiApiKeyFromCodex,
+  resolveCodexBackendAuth,
+  saveCredential,
   readCodexCliAuth,
   getCredential,
+  logoutCodex,
 } from '../src/index'
 
 // A JWT is header.payload.signature; only the payload is read. Sign-nothing is
@@ -31,24 +35,34 @@ const ID_TOKEN = fakeJwt({
 
 describe('codex oauth', () => {
   const originalFetch = globalThis.fetch
-  const originalConfigHome = process.env['XDG_CONFIG_HOME']
-  const originalCodexHome = process.env['CODEX_HOME']
+  const saved = new Map<string, string | undefined>()
   let configHome: string
 
   beforeEach(() => {
     configHome = mkdtempSync(join(tmpdir(), 'codex-oauth-test-'))
-    process.env['XDG_CONFIG_HOME'] = configHome
-    delete process.env['CODEX_HOME']
+    for (const key of ['HOME', 'XDG_CONFIG_HOME', 'CODEX_HOME', 'CODEX_OAUTH_CLIENT_ID']) {
+      saved.set(key, process.env[key])
+      delete process.env[key]
+    }
+    process.env.HOME = configHome
+    process.env.XDG_CONFIG_HOME = configHome
   })
 
   afterEach(() => {
     globalThis.fetch = originalFetch
+    for (const [key, value] of saved) {
+      if (value === undefined) delete process.env[key]
+      else process.env[key] = value
+    }
     rmSync(configHome, { recursive: true, force: true })
-    if (originalConfigHome === undefined) delete process.env['XDG_CONFIG_HOME']
-    else process.env['XDG_CONFIG_HOME'] = originalConfigHome
-    if (originalCodexHome === undefined) delete process.env['CODEX_HOME']
-    else process.env['CODEX_HOME'] = originalCodexHome
   })
+
+  function writeLogin(folder: string, auth: unknown): string {
+    const home = join(configHome, folder)
+    mkdirSync(home, { recursive: true })
+    writeFileSync(join(home, 'auth.json'), JSON.stringify(auth))
+    return home
+  }
 
   test('builds the ChatGPT authorize URL with PKCE + Codex params', () => {
     const url = new URL(
@@ -182,6 +196,118 @@ describe('codex oauth', () => {
     expect(isCodexBackendLogin()).toBe(true)
   })
 
+  test('an explicit login takes precedence over stored keys and tokens', async () => {
+    process.env.CODEX_HOME = writeLogin('first', {
+      OPENAI_API_KEY: '  ',
+      tokens: { access_token: 'first', account_id: 'explicit', id_token: ID_TOKEN },
+    })
+    saveCredential('openai', { apiKey: 'stored-key' })
+    expect(isCodexBackendLogin()).toBe(true)
+    expect(await resolveCodexBackendAuth()).toEqual({ accessToken: 'first', accountId: 'explicit' })
+    saveCredential('openai', { accessToken: 'stored', extra: { source: CODEX_CHATGPT_SOURCE } })
+    expect(await resolveCodexBackendAuth()).toEqual({ accessToken: 'first', accountId: 'explicit' })
+    expect(getCredential('openai')?.accessToken).toBe('stored')
+  })
+
+  test('the default login is a fallback behind stored keys and backend tokens', async () => {
+    writeLogin('.codex', { tokens: { access_token: 'fallback', id_token: ID_TOKEN } })
+    expect(isCodexBackendLogin()).toBe(true)
+    expect(await resolveCodexBackendAuth()).toEqual({ accessToken: 'fallback', accountId: 'acc_123' })
+    expect(getCredential('openai')).toBeNull()
+    saveCredential('openai', { apiKey: 'stored-key' })
+    expect(isCodexBackendLogin()).toBe(false)
+    expect(await resolveCodexBackendAuth()).toBeNull()
+    saveCredential('openai', { accessToken: 'stored', extra: { source: CODEX_CHATGPT_SOURCE } })
+    expect((await resolveCodexBackendAuth())?.accessToken).toBe('stored')
+  })
+
+  test('an ambient default CODEX_HOME is not an override and stays out of a redirected config root', async () => {
+    const xdg = mkdtempSync(join(tmpdir(), 'codex-xdg-'))
+    process.env.XDG_CONFIG_HOME = xdg
+    process.env.CODEX_HOME = writeLogin('.codex', { tokens: { access_token: 'host', id_token: ID_TOKEN } })
+    try {
+      saveCredential('openai', { accessToken: 'stored', extra: { source: CODEX_CHATGPT_SOURCE } })
+      expect((await resolveCodexBackendAuth())?.accessToken).toBe('stored')
+      saveCredential('openai', { apiKey: 'stored-key' })
+      expect(isCodexBackendLogin()).toBe(false)
+      expect(resolveOpenAiApiKeyFromCodex()).toBe('stored-key')
+      logoutCodex()
+      expect(isCodexBackendLogin()).toBe(false)
+      expect(await resolveCodexBackendAuth()).toBeNull()
+      writeLogin('.codex', { OPENAI_API_KEY: 'host-key' })
+      expect(resolveOpenAiApiKeyFromCodex()).toBeNull()
+    } finally {
+      rmSync(xdg, { recursive: true, force: true })
+    }
+  })
+
+  test('an explicit home holding an API key beats stored ChatGPT tokens and keys', () => {
+    process.env.CODEX_HOME = writeLogin('first', { OPENAI_API_KEY: 'external-key' })
+    saveCredential('openai', { accessToken: 'stored', extra: { source: CODEX_CHATGPT_SOURCE } })
+    expect(isCodexBackendLogin()).toBe(false)
+    saveCredential('openai', { apiKey: 'stored-key' })
+    expect(resolveOpenAiApiKeyFromCodex()).toBe('external-key')
+  })
+
+  test('ignores blank tokens and defers to a nonempty key in the same file', async () => {
+    process.env.CODEX_HOME = writeLogin('first', { tokens: { access_token: '  ' } })
+    expect(isCodexBackendLogin()).toBe(false)
+    writeLogin('first', { OPENAI_API_KEY: 'key', tokens: { access_token: 'unused' } })
+    expect(isCodexBackendLogin()).toBe(false)
+    expect(await resolveCodexBackendAuth()).toBeNull()
+    expect(resolveOpenAiApiKeyFromCodex()).toBe('key')
+  })
+
+  test('a failed external refresh keeps the original login and allows a later retry', async () => {
+    writeLogin('.codex', { tokens: { access_token: 'original', refresh_token: 'initial' } })
+    let attempts = 0
+    globalThis.fetch = (async () =>
+      jsonResponse(++attempts === 1 ? {} : { access_token: 'renewed', id_token: ID_TOKEN })) as typeof globalThis.fetch
+    expect((await resolveCodexBackendAuth({ forceRefresh: true }))?.accessToken).toBe('original')
+    expect(await resolveCodexBackendAuth({ forceRefresh: true })).toEqual({
+      accessToken: 'renewed',
+      accountId: 'acc_123',
+    })
+    expect(getCredential('openai')).toBeNull()
+  })
+
+  test('shares a pending refresh and keeps rotated tokens isolated by home and login', async () => {
+    saveCredential('openai', { apiKey: 'stored-key' })
+    const tokens = {
+      access_token: fakeJwt({ exp: Math.floor(Date.now() / 1000) + 30 }),
+      refresh_token: 'initial',
+      account_id: 'first',
+    }
+    const first = writeLogin('first', { tokens })
+    const second = writeLogin('second', { tokens: { access_token: 'other', account_id: 'second' } })
+    const requests: Array<string | null> = []
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      const body = new URLSearchParams(String(init?.body))
+      requests.push(body.get('refresh_token'))
+      return jsonResponse({ access_token: `fresh-${requests.length}`, refresh_token: 'rotated' })
+    }) as typeof globalThis.fetch
+
+    process.env.CODEX_HOME = first
+    const refreshed = { accessToken: 'fresh-1', accountId: 'first' }
+    expect(await Promise.all([resolveCodexBackendAuth(), resolveCodexBackendAuth()])).toEqual([refreshed, refreshed])
+    process.env.CODEX_HOME = second
+    expect(await resolveCodexBackendAuth()).toEqual({ accessToken: 'other', accountId: 'second' })
+    process.env.CODEX_HOME = first
+    expect(await resolveCodexBackendAuth()).toEqual(refreshed)
+    expect(await resolveCodexBackendAuth({ forceRefresh: true })).toEqual({
+      accessToken: 'fresh-2',
+      accountId: 'first',
+    })
+    expect(requests).toEqual(['initial', 'rotated'])
+    expect(readCodexCliAuth()?.tokens).toEqual(tokens)
+    expect(getCredential('openai')?.apiKey).toBe('stored-key')
+
+    writeLogin('first', { tokens: { access_token: 'replacement' } })
+    expect((await resolveCodexBackendAuth())?.accessToken).toBe('replacement')
+    rmSync(join(first, 'auth.json'))
+    expect(await resolveCodexBackendAuth()).toBeNull()
+  })
+
   test('imports an existing Codex CLI login from auth.json', () => {
     const codexHomeDir = mkdtempSync(join(tmpdir(), 'codex-home-'))
     process.env['CODEX_HOME'] = codexHomeDir
@@ -206,24 +332,18 @@ describe('codex oauth', () => {
   })
 
   test('import returns null when no Codex login exists', () => {
-    process.env['CODEX_HOME'] = mkdtempSync(join(tmpdir(), 'codex-empty-'))
+    process.env['CODEX_HOME'] = configHome
     expect(importCodexCliAuth()).toBeNull()
   })
 
-  test('resolveOpenAiApiKeyFromCodex prefers the stored credential over the CLI import', () => {
-    const codexHomeDir = mkdtempSync(join(tmpdir(), 'codex-home-'))
-    process.env['CODEX_HOME'] = codexHomeDir
-    writeFileSync(join(codexHomeDir, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-cli' }))
-    try {
-      // No stored credential yet → falls back to the CLI import.
-      expect(resolveOpenAiApiKeyFromCodex()).toBe('sk-cli')
-      // Stored credential wins once present.
-      importCodexCliAuth() // seeds store from CLI with sk-cli
-      writeFileSync(join(codexHomeDir, 'auth.json'), JSON.stringify({ OPENAI_API_KEY: 'sk-cli-changed' }))
-      expect(resolveOpenAiApiKeyFromCodex()).toBe('sk-cli')
-    } finally {
-      rmSync(codexHomeDir, { recursive: true, force: true })
-    }
+  test('resolveOpenAiApiKeyFromCodex prefers the stored credential over the default CLI login', () => {
+    writeLogin('.codex', { OPENAI_API_KEY: 'sk-cli' })
+    // No stored credential yet → falls back to the CLI import.
+    expect(resolveOpenAiApiKeyFromCodex()).toBe('sk-cli')
+    // Stored credential wins once present.
+    importCodexCliAuth() // seeds store from CLI with sk-cli
+    writeLogin('.codex', { OPENAI_API_KEY: 'sk-cli-changed' })
+    expect(resolveOpenAiApiKeyFromCodex()).toBe('sk-cli')
   })
 })
 

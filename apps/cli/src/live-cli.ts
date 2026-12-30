@@ -75,6 +75,10 @@ import type { LiveCliSessionDeps, ModelResolver, RuntimeEventSink } from './live
  */
 export const DEFAULT_MAX_OUTPUT_TOKENS = 4096
 
+// Each tool step counts the full cached context again, unlike the context window limit.
+const DEFAULT_TURN_MAX_STEPS = 100
+const DEFAULT_TURN_MAX_TOKENS = 8_000_000
+
 /** Outcome of a single turn: `ok` only when the runtime finished with a clean stop. */
 export interface TurnRunResult {
   readonly ok: boolean
@@ -135,6 +139,10 @@ export class LiveCli extends LiveCliSession implements SessionControl {
   private readonly speculativeToolCalls: boolean
   private readonly modelFunctionLimits?: ConversationDeps['modelFunctionLimits']
   private readonly maxOutputTokens: number
+  private readonly turnLimits = {
+    maxSteps: this.budgetConfig?.maxSteps ?? DEFAULT_TURN_MAX_STEPS,
+    maxTokens: this.budgetConfig?.maxTokens ?? DEFAULT_TURN_MAX_TOKENS,
+  }
   /** Last emitted autonomous checkpoint; session events restore this after interruption. */
   private runState: RunState | null = null
   private readonly fileUndo = new FileUndoLog()
@@ -394,8 +402,7 @@ export class LiveCli extends LiveCliSession implements SessionControl {
       keepRecentOnCompact: this.keepRecentOnCompact,
       toolOutputBudgetChars: this.toolOutputBudgetChars,
       budget: {
-        maxSteps: 50,
-        maxTokens: 200_000,
+        ...this.turnLimits,
         maxCostUsd: this.budgetConfig?.maxCostUsd,
         warnCostUsd: this.budgetConfig?.warnCostUsd,
         model: this.model,
@@ -611,7 +618,7 @@ export class LiveCli extends LiveCliSession implements SessionControl {
         compactionThreshold: this.compactionThreshold,
         keepRecentOnCompact: this.keepRecentOnCompact,
         toolOutputBudgetChars: this.toolOutputBudgetChars,
-        budget: { maxSteps: 10, maxTokens: 50_000, model: this.model },
+        budget: { maxSteps: 10, maxTokens: 2_000_000, model: this.model },
         sessionId: this.sessionId,
         cwd: this.cwd,
         effort: this.effort,

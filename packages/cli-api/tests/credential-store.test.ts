@@ -13,12 +13,17 @@ import {
 } from '../src/credential-store'
 
 let home: string
+let previousConfigHome: string | undefined
 
 beforeEach(() => {
+  previousConfigHome = process.env.XDG_CONFIG_HOME
+  delete process.env.XDG_CONFIG_HOME
   home = mkdtempSync(join(tmpdir(), 'orchentra-cred-'))
 })
 
 afterEach(() => {
+  if (previousConfigHome === undefined) delete process.env.XDG_CONFIG_HOME
+  else process.env.XDG_CONFIG_HOME = previousConfigHome
   rmSync(home, { recursive: true, force: true })
 })
 

@@ -1,6 +1,9 @@
 import {
   ConfigLoader,
+  EFFORT_TIERS,
+  isEffortTier,
   isExecutionProfile,
+  type EffortTier,
   type ExecutionProfile,
   type LearningSplit,
   type PermissionMode,
@@ -23,8 +26,15 @@ export type CliAction =
       /** Set only by an explicit flag, so that settings can fill the gap. */
       permissionMode?: PermissionMode
       executionProfile?: ExecutionProfile
+      effort?: EffortTier
     }
-  | { kind: 'repl'; model: string; permissionMode?: PermissionMode; executionProfile?: ExecutionProfile }
+  | {
+      kind: 'repl'
+      model: string
+      permissionMode?: PermissionMode
+      executionProfile?: ExecutionProfile
+      effort?: EffortTier
+    }
   | { kind: 'resume'; sessionPath: string }
   | { kind: 'session-replay'; idOrLatest: string }
   | {
@@ -187,6 +197,7 @@ export function parseArgs(argv: string[]): CliAction {
   let permissionMode: PermissionMode | undefined
   let prompt = ''
   let resumePath: string | undefined
+  let effort: EffortTier | undefined
   let executionProfile: ExecutionProfile | undefined
 
   let i = 0
@@ -197,6 +208,10 @@ export function parseArgs(argv: string[]): CliAction {
       model = args[++i] ?? model
     } else if (arg.startsWith('--model=')) {
       model = arg.slice('--model='.length)
+    } else if (arg === '--effort') {
+      effort = parseEffortFlag(args[++i])
+    } else if (arg.startsWith('--effort=')) {
+      effort = parseEffortFlag(arg.slice('--effort='.length))
     } else if (arg === '--permission-mode') {
       const flag = args[++i]
       const val = flag === 'full-access' ? 'danger-full-access' : flag
@@ -229,7 +244,11 @@ export function parseArgs(argv: string[]): CliAction {
     return { kind: 'resume', sessionPath: resumePath }
   }
 
-  const overrides = { ...(permissionMode ? { permissionMode } : {}), ...(executionProfile ? { executionProfile } : {}) }
+  const overrides = {
+    ...(permissionMode ? { permissionMode } : {}),
+    ...(executionProfile ? { executionProfile } : {}),
+    ...(effort ? { effort } : {}),
+  }
   if (prompt.length > 0) {
     return { kind: 'prompt', prompt, model, ...overrides }
   }
@@ -265,6 +284,7 @@ USAGE
 FLAGS
   -p, --prompt <text>                 One-shot prompt (non-interactive)
   -m, --model <model>                 Model to use (overrides ORCHENTRA_MODEL, settings and saved default)
+      --effort <tier>                 Reasoning effort: ${EFFORT_TIERS.join(', ')} (overrides settings)
       --permission-mode <mode>        Permission mode: read-only, workspace-write, danger-full-access (or full-access); overrides settings
       --dangerously-skip-permissions  Shortcut for --permission-mode allow
       --execution-profile <profile>   Inference profile: direct (default), rlm (experimental), or minimal (core tools only)
@@ -441,6 +461,13 @@ function parseLearningSplit(value: string | undefined): LearningSplit {
     throw new Error(`curriculum: invalid split: ${value ?? ''}. valid: ${LEARNING_SPLITS.join(', ')}`)
   }
   return value as LearningSplit
+}
+
+function parseEffortFlag(value: string | undefined): EffortTier {
+  if (!isEffortTier(value)) {
+    throw new Error(`--effort: expected ${EFFORT_TIERS.join(', ')}, got '${value ?? ''}'`)
+  }
+  return value
 }
 
 function parseExecutionProfileFlag(value: string | undefined): ExecutionProfile {

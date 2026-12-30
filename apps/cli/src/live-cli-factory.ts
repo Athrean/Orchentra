@@ -11,6 +11,7 @@ import {
   isKnownModel,
   profileFor,
   resolveExecutionProfile,
+  type EffortTier,
   type ExecutionProfile,
   type PermissionMode,
   type Provider,
@@ -54,6 +55,7 @@ export interface CliContextOptions {
   readonly permissionMode?: PermissionMode
   readonly cwd: string
   readonly executionProfile?: ExecutionProfile
+  readonly effort?: EffortTier
   /** Overrides the configured per-turn output cap (experiment harnesses). */
   readonly maxOutputTokens?: number
 }
@@ -163,7 +165,7 @@ export async function createCliContext(options: CliContextOptions): Promise<CliC
     cwd: options.cwd,
     sessionId,
     sharedState,
-    effort: config.featureConfig.effort,
+    effort: options.effort ?? config.featureConfig.effort,
     terseMode: resolvedTerseMode,
     memoryConfig: config.featureConfig.memory,
     budgetConfig: config.featureConfig.budget,

@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve, sep } from 'node:path'
 import { buildAuthorizeUrl, captureLoopbackCode, generatePkce, generateState } from '../oauth-pkce'
 import { clearCredential, getCredential, saveCredential, type StoredCredential } from '../credential-store'
 
@@ -265,44 +265,114 @@ export interface CodexBackendAuth {
   readonly accountId?: string
 }
 
-/** True when the stored `openai` login drives the ChatGPT backend (no api key). */
-export function isCodexBackendLogin(): boolean {
-  const cred = getCredential('openai')
-  return cred?.extra?.['source'] === CODEX_CHATGPT_SOURCE && !!cred.accessToken
+interface BackendLogin {
+  credential: StoredCredential & { accessToken: string }
+  source: 'stored' | 'external'
+  refreshing?: Promise<CodexBackendAuth>
 }
 
-/**
- * Resolve a usable ChatGPT-backend access token, refreshing (and re-persisting)
- * proactively when it is within a minute of expiry, or when `forceRefresh` is
- * set (used to retry once after a 401). Returns null when the stored login is
- * not a ChatGPT-backend login.
- */
-export async function resolveCodexBackendAuth(opts: { forceRefresh?: boolean } = {}): Promise<CodexBackendAuth | null> {
-  const cred = getCredential('openai')
-  if (cred?.extra?.['source'] !== CODEX_CHATGPT_SOURCE || !cred.accessToken) return null
+// Keep rotated tokens in memory only, and discard them on sign-out or a change of login.
+const cliLogins = new Map<string, BackendLogin & { snapshot: string }>()
 
+function readCliLogin(): BackendLogin | null {
+  const home = codexHome()
+  const auth = readCodexCliAuth()
+  const tokens = auth?.tokens
+  const accessToken = asString(tokens?.access_token)?.trim()
+  if (!accessToken || asString(auth?.OPENAI_API_KEY)?.trim()) {
+    cliLogins.delete(home)
+    return null
+  }
+  const snapshot = JSON.stringify(tokens)
+  const cached = cliLogins.get(home)
+  if (cached?.snapshot === snapshot) return cached
+
+  const accountId = asString(tokens?.account_id)?.trim() || parseCodexIdToken(tokens?.id_token ?? '').accountId
+  const login = {
+    source: 'external' as const,
+    snapshot,
+    credential: {
+      accessToken,
+      refreshToken: asString(tokens?.refresh_token)?.trim(),
+      expiresAt: jwtExpiryMs(accessToken),
+      extra: pruneUndefined({ account_id: accountId }),
+    },
+  }
+  cliLogins.set(home, login)
+  return login
+}
+
+// Hosts often export the default folder as CODEX_HOME, so only another folder selects an account.
+function isExplicitCodexHome(): boolean {
+  const raw = process.env['CODEX_HOME']?.trim()
+  return !!raw && resolve(raw) !== resolve(process.env['HOME'] || homedir(), '.codex')
+}
+
+// Like the Keychain lookup, a config root redirected outside HOME must not pick up the host's login.
+function isConfigRedirected(): boolean {
+  const xdg = process.env['XDG_CONFIG_HOME']?.trim()
+  if (!xdg) return false
+  const home = resolve(process.env['HOME'] || homedir())
+  return resolve(xdg) !== home && !resolve(xdg).startsWith(home + sep)
+}
+
+function backendLogin(): BackendLogin | null {
+  const explicit = isExplicitCodexHome()
+  if (explicit) {
+    const login = readCliLogin()
+    if (login) return login
+    if (asString(readCodexCliAuth()?.OPENAI_API_KEY)?.trim()) return null
+  }
+  const cred = getCredential('openai')
+  if (cred?.extra?.['source'] === CODEX_CHATGPT_SOURCE && cred.accessToken) {
+    return { source: 'stored', credential: { ...cred, accessToken: cred.accessToken } }
+  }
+  return explicit || cred?.apiKey || isConfigRedirected() ? null : readCliLogin()
+}
+
+export function isCodexBackendLogin(): boolean {
+  return backendLogin() !== null
+}
+
+async function refreshBackendLogin(login: BackendLogin, refreshToken: string): Promise<CodexBackendAuth> {
+  const cred = login.credential
+  try {
+    const refreshed = await refreshCodexTokens(refreshToken)
+    if (!asString(refreshed.access_token)?.trim()) throw new Error('Token refresh returned no access token')
+    const claims = parseCodexIdToken(refreshed.id_token)
+    const accountId = claims.accountId ?? cred.extra?.['account_id']
+    const updated = {
+      accessToken: refreshed.access_token,
+      refreshToken: refreshed.refresh_token || refreshToken,
+      expiresAt: jwtExpiryMs(refreshed.access_token),
+      accountEmail: claims.email ?? cred.accountEmail,
+      extra: pruneUndefined({
+        source: CODEX_CHATGPT_SOURCE,
+        account_id: accountId,
+        plan_type: claims.planType ?? cred.extra?.['plan_type'],
+      }),
+    }
+    if (login.source === 'stored') saveCredential('openai', updated)
+    else login.credential = updated
+    return { accessToken: updated.accessToken, accountId }
+  } catch {
+    // A failed refresh still lets the original token surface a 401 if expired.
+    return { accessToken: cred.accessToken, accountId: cred.extra?.['account_id'] }
+  }
+}
+
+/** Refresh within a minute of expiry or on a forced retry after a 401. */
+export async function resolveCodexBackendAuth(opts: { forceRefresh?: boolean } = {}): Promise<CodexBackendAuth | null> {
+  const login = backendLogin()
+  if (!login) return null
+  if (login.refreshing) return login.refreshing
+  const cred = login.credential
   const nearExpiry = typeof cred.expiresAt === 'number' && cred.expiresAt - Date.now() < 60_000
   if ((opts.forceRefresh || nearExpiry) && cred.refreshToken) {
-    try {
-      const refreshed = await refreshCodexTokens(cred.refreshToken)
-      const claims = parseCodexIdToken(refreshed.id_token)
-      const accountId = claims.accountId ?? cred.extra?.['account_id']
-      saveCredential('openai', {
-        accessToken: refreshed.access_token,
-        refreshToken: refreshed.refresh_token || cred.refreshToken,
-        expiresAt: jwtExpiryMs(refreshed.access_token),
-        accountEmail: claims.email ?? cred.accountEmail,
-        extra: pruneUndefined({
-          source: CODEX_CHATGPT_SOURCE,
-          account_id: accountId,
-          plan_type: claims.planType ?? cred.extra?.['plan_type'],
-        }),
-      })
-      return { accessToken: refreshed.access_token, accountId }
-    } catch {
-      // Refresh failed — fall back to the existing token. If it is genuinely
-      // expired the request will 401 and surface honestly (no silent success).
-    }
+    login.refreshing = refreshBackendLogin(login, cred.refreshToken).finally(() => {
+      delete login.refreshing
+    })
+    return login.refreshing
   }
   return { accessToken: cred.accessToken, accountId: cred.extra?.['account_id'] }
 }
@@ -384,7 +454,7 @@ interface CodexAuthDotJson {
 export function codexHome(): string {
   const override = process.env['CODEX_HOME']
   if (override && override.trim().length > 0) return override.trim()
-  return join(homedir(), '.codex')
+  return join(process.env['HOME'] || homedir(), '.codex')
 }
 
 /** Read the official Codex CLI's `auth.json`, or null if absent/unreadable. */
@@ -401,12 +471,11 @@ export function readCodexCliAuth(): CodexAuthDotJson | null {
 /**
  * Import an existing official `codex login` into our credential store — the
  * analogue of `readClaudeCodeFromKeychain`. Returns the OpenAI API key when the
- * Codex CLI has one cached, else null. Only imports the api key material; we do
- * not copy or refresh Codex's OAuth tokens (Codex owns their rotation).
+ * CLI has one cached, else null. Token-only logins are read through separately.
  */
 export function importCodexCliAuth(opts: { persist?: boolean } = {}): string | null {
   const auth = readCodexCliAuth()
-  const apiKey = auth?.OPENAI_API_KEY
+  const apiKey = asString(auth?.OPENAI_API_KEY)?.trim()
   if (!apiKey) return null
   if (opts.persist !== false) {
     saveCredential('openai', {
@@ -420,14 +489,16 @@ export function importCodexCliAuth(opts: { persist?: boolean } = {}): string | n
 }
 
 /**
- * Resolve an OpenAI API key from a Codex login: the stored `openai` credential
- * first, then a read-through import of the official Codex CLI's auth.json.
+ * Resolve an OpenAI API key from a Codex login: an explicit `CODEX_HOME` first,
+ * then the stored `openai` credential, then the default Codex CLI auth.json.
  * Environment `OPENAI_API_KEY` still takes precedence at the provider layer.
  */
 export function resolveOpenAiApiKeyFromCodex(): string | null {
-  const stored = getCredential('openai')
-  if (stored?.apiKey) return stored.apiKey
-  return importCodexCliAuth({ persist: false })
+  const explicit = isExplicitCodexHome()
+  const external = explicit ? importCodexCliAuth({ persist: false }) : null
+  const key = external || getCredential('openai')?.apiKey
+  if (key) return key
+  return explicit || isConfigRedirected() ? null : importCodexCliAuth({ persist: false })
 }
 
 export function logoutCodex(): boolean {
