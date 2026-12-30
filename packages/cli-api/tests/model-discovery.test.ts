@@ -106,7 +106,13 @@ describe('discoverModels', () => {
       return new Response(
         JSON.stringify({
           models: [
-            { slug: 'gpt-6.5-nova', display_name: 'GPT-6.5 Nova', description: 'Flagship coding', visibility: 'list' },
+            {
+              slug: 'gpt-6.5-nova',
+              context_window: 321000,
+              display_name: 'GPT-6.5 Nova',
+              description: 'Flagship coding',
+              visibility: 'list',
+            },
             { slug: 'gpt-internal', display_name: 'Internal', visibility: 'hide' },
             { slug: 'gpt-unsupported', display_name: 'No API', supported_in_api: false },
           ],
@@ -120,6 +126,7 @@ describe('discoverModels', () => {
     expect(seenHeaders['chatgpt-account-id']).toBe('acct_123')
     expect(results[0]!.ok).toBe(true)
     expect(results[0]!.models.map((m) => m.id)).toEqual(['gpt-6.5-nova'])
+    expect(results[0]!.models[0]!.contextWindowTokens).toBe(321000)
     expect(results[0]!.models[0]!.hint).toBe('Flagship coding')
   })
 

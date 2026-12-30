@@ -1,3 +1,4 @@
+import type { SubscriptionUsage, QuotaWindow } from '@orchentra/cli-api'
 import { basename } from 'node:path'
 import React from 'react'
 import { Box, Text } from 'ink'
@@ -11,6 +12,7 @@ import { THEME } from '../theme'
 import { FIGURES } from '../figures'
 import type { TurnStatus } from '../types'
 import { ShimmerText } from '../components/ShimmerText'
+import { useColumns } from '../columns'
 import { useNow } from '../use-now'
 
 export interface FooterContextStats {
@@ -31,6 +33,7 @@ export interface FooterProps {
   readonly exitHintActive: boolean
   /** Which exit key armed the hint, so the message names the right key. */
   readonly exitHintKey?: 'ctrl+c' | 'ctrl+d'
+  readonly subscription?: SubscriptionUsage
   readonly contextStats?: FooterContextStats
   readonly tasks?: readonly SessionTaskSummary[]
   readonly statusline?: StatuslineConfig
@@ -39,22 +42,77 @@ export interface FooterProps {
 export function Footer(props: FooterProps): React.ReactElement {
   // While a turn is running, the only thing the footer needs to say is what
   // the agent is doing — the rest is noise. When idle, show a single compact
-  // status line: model, cwd, branch, context, mode, terse, and cost.
+  // status line: model, cwd, branch, context, mode, terse, and quota.
   if (props.turn.state !== 'idle') return <RunningStatus turn={props.turn} />
 
+  return <IdleFooter {...props} />
+}
+
+function IdleFooter(props: FooterProps): React.ReactElement {
+  const [, refresh] = React.useReducer((n: number) => n + 1, 0)
+  const now = Date.now()
+  const expiry = Math.min(
+    ...Object.values(props.subscription ?? {})
+      .map((w) => w?.expiresAtMs)
+      .filter((t) => t > now),
+  )
+  React.useEffect(() => {
+    if (!Number.isFinite(expiry)) return
+    const timer = setTimeout(refresh, Math.max(0, expiry - Date.now()))
+    return () => clearTimeout(timer)
+  }, [expiry])
   const statusline = props.statusline ?? DEFAULT_STATUSLINE_CONFIG
-  const segments = statusline.fields
-    .map((field) => renderStatuslineField(field, props))
-    .filter((segment): segment is string => !!segment)
+  // Older saved configurations included cost by default. Replace that slot
+  // only when the user hasn't already selected individual quota fields.
+  const fields =
+    props.subscription && !statusline.fields.some((id) => id === 'five-hour-limit' || id === 'weekly-limit')
+      ? statusline.fields.flatMap<StatuslineFieldId>((id) =>
+          id === 'session-cost' ? ['five-hour-limit', 'weekly-limit'] : [id],
+        )
+      : statusline.fields
+  const entries = fields
+    .map((field) => ({ field, text: renderStatuslineField(field, props) }))
+    .filter((entry): entry is { field: StatuslineFieldId; text: string } => !!entry.text)
+  // Ink's stdout is the terminal in production; process.stdout additionally
+  // covers launchers that size the process rather than Ink's stdout.
+  const inkColumns = useColumns()
+  const processColumns = process.stdout?.columns
+  const width = Math.max(1, Math.min(inkColumns, processColumns && processColumns > 0 ? processColumns : inkColumns))
+  // paddingX (2) + dot (1) + two spaces before the first segment.
+  const textWidth = Math.max(1, width - 5)
+  const separator = ` ${THEME.separator} `
+  const fullText = entries.map((entry) => entry.text).join(separator)
+  const quotaTexts = entries.filter((entry) => isQuotaField(entry.field)).map((entry) => entry.text)
+  const primaryText = entries
+    .filter((entry) => !isQuotaField(entry.field))
+    .map((entry) => entry.text)
+    .join(separator)
+  const quotaText = quotaTexts.length > 0 ? compactQuotaLine(quotaTexts, textWidth, separator) : ''
+  // On a narrow terminal keep the percentages (and their resets) readable on
+  // their own line instead of letting truncate-end clip the end of the line.
+  const showQuotaSecondLine = quotaTexts.length > 0 && primaryText.length > 0 && displayWidth(fullText) > textWidth
+  const lineText = quotaTexts.length > 0 && !primaryText ? quotaText : truncateToDisplayWidth(fullText, textWidth)
 
   return (
     <Box flexDirection="column" paddingX={1}>
-      <Box>
-        <Text color={statusline.useThemeColors ? THEME.brand : THEME.muted} bold>
-          {THEME.dot}
-        </Text>
-        <Text dimColor wrap="truncate-end">{`  ${segments.join(` ${THEME.separator} `)}`}</Text>
-      </Box>
+      {showQuotaSecondLine ? (
+        <>
+          <Box>
+            <Text color={statusline.useThemeColors ? THEME.brand : THEME.muted} bold>
+              {THEME.dot}
+            </Text>
+            <Text dimColor wrap="truncate-end">{`  ${truncateToDisplayWidth(primaryText, textWidth)}`}</Text>
+          </Box>
+          <Text dimColor wrap="truncate-end">{`   ${quotaText}`}</Text>
+        </>
+      ) : (
+        <Box>
+          <Text color={statusline.useThemeColors ? THEME.brand : THEME.muted} bold>
+            {THEME.dot}
+          </Text>
+          <Text dimColor wrap="truncate-end">{`  ${lineText}`}</Text>
+        </Box>
+      )}
       {props.exitHintActive ? (
         <Text color={THEME.warn}>{`press ${props.exitHintKey === 'ctrl+d' ? 'Ctrl+D' : 'Ctrl+C'} again to exit`}</Text>
       ) : null}
@@ -81,7 +139,11 @@ function renderStatuslineField(field: StatuslineFieldId, props: FooterProps): st
     case 'active-tasks':
       return renderActiveTasks(props.tasks)
     case 'session-cost':
-      return renderCost(usage, props.model)
+      return props.subscription ? null : renderCost(usage, props.model)
+    case 'five-hour-limit':
+      return props.subscription ? renderQuota('5h', props.subscription.fiveHour) : null
+    case 'weekly-limit':
+      return props.subscription ? renderQuota('week', props.subscription.weekly) : null
     case 'model':
       return modelLabel
     case 'reasoning':
@@ -118,6 +180,18 @@ function renderActiveTasks(tasks: readonly SessionTaskSummary[] | undefined): st
   const activeTasks = tasks?.filter((t) => t.status === 'running' || t.status === 'pending').length ?? 0
   if (activeTasks === 0) return null
   return `${FIGURES.gear} ${activeTasks} ${activeTasks === 1 ? 'task' : 'tasks'}`
+}
+
+function renderQuota(label: string, window?: QuotaWindow): string {
+  if (!window || window.expiresAtMs <= Date.now()) return `${label} unknown`
+  const reset = window.resetsAtMs
+    ? new Date(window.resetsAtMs).toLocaleString('en-GB', {
+        weekday: label === 'week' ? 'short' : undefined,
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    : null
+  return `${label} ${Math.round(window.remainingPercent)}% left${reset ? ` ↻ ${reset}` : ''}`
 }
 
 function renderCost(usage: UsageTotals, model: string): string | null {
@@ -212,4 +286,40 @@ function formatMode(mode: PermissionMode): string {
     default:
       return mode
   }
+}
+
+function isQuotaField(field: StatuslineFieldId): boolean {
+  return field === 'five-hour-limit' || field === 'weekly-limit'
+}
+
+/** Full quota text when it fits, then without "left", then bare percentages. */
+function compactQuotaLine(texts: readonly string[], maxWidth: number, separator: string): string {
+  const full = texts.join(separator)
+  if (displayWidth(full) <= maxWidth) return full
+  const compact = texts.map((text) => text.replace(' left', '')).join(separator)
+  if (displayWidth(compact) <= maxWidth) return compact
+  const minimal = texts
+    .map((text) => {
+      const percent = text.match(/^.+?%/)
+      return percent ? percent[0] : text
+    })
+    .join(separator)
+  return truncateToDisplayWidth(minimal, maxWidth)
+}
+
+function displayWidth(text: string): number {
+  return Bun.stringWidth(text)
+}
+
+function truncateToDisplayWidth(text: string, maxWidth: number): string {
+  if (maxWidth <= 0 || displayWidth(text) <= maxWidth) return maxWidth <= 0 ? '' : text
+  let used = 0
+  let out = ''
+  for (const char of text) {
+    const charWidth = Bun.stringWidth(char)
+    if (used + charWidth > maxWidth) break
+    used += charWidth
+    out += char
+  }
+  return out
 }

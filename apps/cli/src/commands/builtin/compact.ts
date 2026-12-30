@@ -8,9 +8,23 @@ export class CompactCommand implements CommandHandler {
   }
 
   async execute(_args: string[], ctx: CommandContext): Promise<boolean> {
-    ctx.session.forceCompact()
-    const text = 'Compaction will be applied on next turn.'
-    if (ctx.ui) ctx.ui({ kind: 'note', text })
+    let text: string
+    let tone: 'info' | 'warn' = 'info'
+    try {
+      if (!ctx.session.compactNow) {
+        ctx.session.forceCompact()
+        text = 'Compaction will be applied on next turn.'
+      } else {
+        const result = await ctx.session.compactNow()
+        text = result
+          ? `Compacted context: ${result.droppedMessageCount} messages dropped, ~${result.tokensSaved} tokens saved.`
+          : 'Nothing to compact yet; recent messages are kept intact.'
+      }
+    } catch (error) {
+      tone = 'warn'
+      text = `Could not compact context: ${error instanceof Error ? error.message : String(error)}`
+    }
+    if (ctx.ui) ctx.ui({ kind: 'note', tone, text })
     else process.stdout.write(text + '\n')
     return true
   }

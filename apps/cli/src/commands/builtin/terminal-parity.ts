@@ -1,3 +1,4 @@
+import { StatusCommand } from './status'
 import { spawnSync } from 'node:child_process'
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
@@ -396,6 +397,7 @@ export class UsageCommand implements CommandHandler {
   }
 
   async execute(_args: string[], ctx: CommandContext): Promise<boolean> {
+    if (ctx.session.getSubscriptionUsage?.()) return new StatusCommand().execute(['usage'], ctx)
     const usage = ctx.session.getUsage()
     const pricing = pricingForModel(ctx.session.getModel())
     const cost = pricing ? estimateCost(usage, pricing) : undefined

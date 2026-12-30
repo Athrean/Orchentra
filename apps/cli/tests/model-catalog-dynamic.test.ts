@@ -15,7 +15,7 @@ import {
   saveModelCache,
   type CachedProviderModels,
 } from '../src/model-catalog-cache'
-import { humanizeModelId, MODEL_CATALOG, registerDynamicModelLabels } from '../src/model-catalog'
+import { contextWindowForModel, humanizeModelId, MODEL_CATALOG, registerDynamicModelLabels } from '../src/model-catalog'
 import { profileFor } from '@orchentra/cli-core'
 import { createProvider, resolveModelAlias } from '../src/provider-factory'
 
@@ -68,6 +68,29 @@ describe('dynamic model catalog & cache', () => {
       else process.env[k] = savedEnv[k]
     }
     rmSync(tempDir, { recursive: true, force: true })
+  })
+
+  test('cached context limits follow the selected route and clear on catalog replacement', async () => {
+    saveModelCache({
+      version: 1,
+      updatedAt: Date.now(),
+      providers: {
+        Anthropic: {
+          fetchedAt: Date.now(),
+          models: [
+            { id: 'claude-sonnet-6', label: 'Sonnet 6', provider: 'Anthropic', contextWindowTokens: 64000 },
+            { id: 'claude-opus-6', label: 'Opus 6', provider: 'Anthropic', contextWindowTokens: -1 },
+          ],
+        },
+      },
+    })
+    process.env['ORCHENTRA_OFFLINE'] = '1'
+    await refreshModelCatalog()
+    expect(contextWindowForModel('claude-sonnet-6')).toBe(64000)
+    expect(contextWindowForModel('claude-opus-6')).toBe(200000)
+    expect(contextWindowForModel('antigravity/claude-sonnet-6')).toBe(200000)
+    registerDynamicModelLabels([])
+    expect(contextWindowForModel('claude-sonnet-6')).toBe(200000)
   })
 
   test('mergeCatalog replaces live provider sections and preserves fallback for others', () => {

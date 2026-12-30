@@ -230,4 +230,61 @@ describe('ResumeCommand workspace scope', () => {
     expect(continuations).toBe(1)
     expect(notes(events)).toContain('Autonomous run resumed: stop.')
   })
+
+  test('runs the autonomous continuation inside the turn lifecycle when the host provides one', async () => {
+    const wsA = '/workspace/repo-a'
+    const id = 'lifecycle'
+    writeSession(join(sessionsRoot(), fingerprintWorkspace(wsA)), id, [
+      { event: { kind: 'user_message', content: 'fix it' } },
+    ])
+
+    const calls: string[] = []
+    const session: SessionControl = {
+      ...makeSession(),
+      resumeSession: async (path) => ({
+        sessionId: id,
+        path,
+        cwd: wsA,
+        model: 'test-model',
+        events: 1,
+        messages: 1,
+        toolCalls: 0,
+        contextComplete: true,
+      }),
+      resumeAutonomousRun: async () => {
+        calls.push('continue')
+        return { ok: true, reason: 'stop' }
+      },
+    }
+    const { ctx, events } = makeCtxWithSession(wsA, session)
+    ctx.withTurnLifecycle = async (fn) => {
+      calls.push('start')
+      try {
+        return await fn()
+      } finally {
+        calls.push('end')
+      }
+    }
+
+    await new ResumeCommand().execute([id], ctx)
+
+    expect(calls).toEqual(['start', 'continue', 'end'])
+    expect(notes(events)).toContain('Autonomous run resumed: stop.')
+  })
+
+  test('latest skips the active session and empty startup files; ambiguous prefixes do not switch sessions', async () => {
+    const cwd = '/workspace/repo-a'
+    const dir = join(sessionsRoot(), fingerprintWorkspace(cwd))
+    const { ctx, events } = makeCtx(cwd)
+    writeSession(dir, 'previous', [{ event: { kind: 'user_message', content: 'earlier' } }])
+    writeSession(dir, ctx.session.getSessionId(), [{ event: { kind: 'user_message', content: 'current' } }])
+    writeFileSync(join(dir, 'blank.jsonl'), '')
+    await new ResumeCommand().execute([], ctx)
+    expect(events[0]).toMatchObject({ subtitle: expect.stringContaining('previous.jsonl') })
+    writeSession(dir, 'previous-two', [{ event: { kind: 'user_message', content: 'previous' } }])
+    await new ResumeCommand().execute(['prev'], ctx)
+    expect(notes(events).join(' ')).toContain('Ambiguous')
+    await new ResumeCommand().execute(['previous'], ctx)
+    expect(events[2]).toMatchObject({ subtitle: expect.stringContaining('previous.jsonl') })
+  })
 })

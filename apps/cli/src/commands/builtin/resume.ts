@@ -21,52 +21,55 @@ export class ResumeCommand implements CommandHandler {
 
     const buckets: string[] = crossWorkspace ? await listBucketDirs() : [getSessionsDirForWorkspace(ctx.cwd)]
 
-    // `latest` picks by recency; any other arg is a search matched against the
-    // session id prefix OR its content tag (the first-user-prompt slug).
-    const searching = idArg !== 'latest'
+    const candidates = (await Promise.all(buckets.map(listSessions))).flat()
     const needle = idArg.toLowerCase()
-
-    const candidates: Array<{ dir: string; file: string; mtimeMs: number; tag: string | null }> = []
-    for (const dir of buckets) {
-      let files: string[]
-      try {
-        files = await readdir(dir)
-      } catch {
-        continue
-      }
-      for (const f of files) {
-        if (!f.endsWith('.jsonl')) continue
-        const full = join(dir, f)
-        let s
-        try {
-          s = await stat(full)
-          if (!s.isFile()) continue
-        } catch {
-          continue
+    let matches = candidates.filter(({ id }) => id !== ctx.session.getSessionId())
+    if (idArg !== 'latest') {
+      const exact = candidates.filter(({ id }) => id.toLowerCase() === needle)
+      matches = exact.length ? exact : candidates.filter(({ id }) => id.toLowerCase().startsWith(needle))
+      if (matches.length > 1) return note(ctx, 'Ambiguous session ID. Use a longer ID from /session list.', 'warn')
+      if (!matches.length) {
+        for (const candidate of candidates) {
+          if ((await readSessionTag(candidate.path))?.includes(needle)) matches.push(candidate)
         }
-        let tag: string | null = null
-        if (searching) {
-          tag = await readSessionTag(full)
-          if (!f.startsWith(idArg) && !(tag !== null && tag.includes(needle))) continue
-        }
-        candidates.push({ dir, file: f, mtimeMs: s.mtimeMs, tag })
       }
     }
 
-    if (candidates.length === 0) {
+    if (matches.length === 0) {
       const where = crossWorkspace ? 'across workspaces' : 'in this workspace'
       return note(ctx, `No sessions found ${where}.`, 'warn')
     }
 
-    candidates.sort((a, b) => b.mtimeMs - a.mtimeMs)
-    const target = candidates[0]!
-    const sessionPath = join(target.dir, target.file)
-    const tag = target.tag ?? (await readSessionTag(sessionPath))
+    matches.sort((a, b) => b.mtimeMs - a.mtimeMs)
+    const target = matches[0]!
+    const sessionPath = target.path
+    const tag = await readSessionTag(sessionPath)
 
     if (ctx.session.resumeSession) {
-      const result = await ctx.session.resumeSession(sessionPath)
-      const continuation = await ctx.session.resumeAutonomousRun?.()
+      let result
+      try {
+        result = await ctx.session.resumeSession(sessionPath)
+      } catch (error) {
+        return note(
+          ctx,
+          `Could not resume ${target.file}: ${error instanceof Error ? error.message : String(error)}`,
+          'warn',
+        )
+      }
       if (ctx.setCwd && result.cwd !== ctx.cwd) ctx.setCwd(result.cwd)
+      let continuation
+      try {
+        const resumeRun = async (): Promise<
+          Awaited<ReturnType<NonNullable<typeof ctx.session.resumeAutonomousRun>>> | undefined
+        > => ctx.session.resumeAutonomousRun?.()
+        continuation = await (ctx.withTurnLifecycle ? ctx.withTurnLifecycle(resumeRun) : resumeRun())
+      } catch (error) {
+        note(
+          ctx,
+          `Session restored, but continuation failed: ${error instanceof Error ? error.message : String(error)}`,
+          'warn',
+        )
+      }
       if (ctx.ui) {
         ctx.ui({
           kind: 'card',
@@ -159,7 +162,23 @@ export class ResumeCommand implements CommandHandler {
   }
 }
 
-async function readSessionTag(path: string): Promise<string | null> {
+export async function listSessions(
+  dir: string,
+): Promise<Array<{ file: string; path: string; id: string; mtimeMs: number; size: number }>> {
+  const files = await readdir(dir, { withFileTypes: true }).catch(() => [])
+  const sessions = []
+  for (const entry of files) {
+    const file = entry.name
+    if (!entry.isFile() || !file.endsWith('.jsonl')) continue
+    const path = join(dir, file)
+    const info = await stat(path).catch(() => null)
+    if (!info || (!info.size && !(await stat(`${path}.1`).catch(() => null))?.size)) continue
+    sessions.push({ file, path, id: file.slice(0, -6), mtimeMs: info.mtimeMs, size: info.size })
+  }
+  return sessions.sort((a, b) => b.mtimeMs - a.mtimeMs)
+}
+
+export async function readSessionTag(path: string): Promise<string | null> {
   try {
     return sessionTag(await readFile(path, 'utf8'))
   } catch {

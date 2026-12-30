@@ -330,6 +330,10 @@ function backendLogin(): BackendLogin | null {
   return explicit || cred?.apiKey || isConfigRedirected() ? null : readCliLogin()
 }
 
+export function currentCodexAccountId(): string | undefined {
+  return backendLogin()?.credential.extra?.['account_id']
+}
+
 export function isCodexBackendLogin(): boolean {
   return backendLogin() !== null
 }

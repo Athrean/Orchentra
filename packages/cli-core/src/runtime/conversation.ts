@@ -15,7 +15,7 @@ import { runTurn, type TurnResult } from './provider-turn'
 import { contextManifest, RlmSession, untrustedReferenceSeed } from './rlm-session'
 import { startParallelReads, type ParallelBatch } from './parallel-reads'
 import { runToolStep } from './tool-step'
-import { appendCompactionNote, compactionNotesPath, renderCompactionNote } from './compaction-notes'
+import { recordCompaction } from './compaction-notes'
 import { maybeCompact, runCompletionGate } from './completion-step'
 import type { ConversationConfig, ConversationDeps, Emit, RunInput, RuntimeHost } from './conversation-types'
 
@@ -136,18 +136,9 @@ export class ConversationRuntime {
       // the command's existing "compact before the next turn" semantics.
       const compaction = await maybeCompact(this.host(), messages, true)
       if (compaction) {
+        const event = await recordCompaction(this.config, compaction, this.now(), this.deps.persistCompactionNote)
         messages.splice(0, messages.length, ...compaction.messages)
-        const persistNote = this.deps.persistCompactionNote ?? appendCompactionNote
-        await persistNote(
-          compactionNotesPath(this.config.cwd, this.config.sessionId),
-          renderCompactionNote(this.now(), compaction),
-        )
-        yield* this.emit({
-          kind: 'compacted',
-          droppedMessageCount: compaction.droppedCount,
-          tokensSaved: compaction.tokensSaved,
-          summary: compaction.summary,
-        })
+        yield* this.emit(event)
         yield* this.emit({
           kind: 'context_invalidated',
           reason: 'forced_compaction',
@@ -216,20 +207,9 @@ export class ConversationRuntime {
 
       const compaction = await maybeCompact(this.host(), messages, false)
       if (compaction) {
+        const event = await recordCompaction(this.config, compaction, this.now(), this.deps.persistCompactionNote)
         messages.splice(0, messages.length, ...compaction.messages)
-        // Durable artifact: the summary the model will act on also lands on
-        // disk, so dropped history stays auditable after the run.
-        const persistNote = this.deps.persistCompactionNote ?? appendCompactionNote
-        await persistNote(
-          compactionNotesPath(this.config.cwd, this.config.sessionId),
-          renderCompactionNote(this.now(), compaction),
-        )
-        yield* this.emit({
-          kind: 'compacted',
-          droppedMessageCount: compaction.droppedCount,
-          tokensSaved: compaction.tokensSaved,
-          summary: compaction.summary,
-        })
+        yield* this.emit(event)
       }
 
       if (compaction)
@@ -256,7 +236,7 @@ export class ConversationRuntime {
         systemStatic: systemPrompt.static,
         systemDynamic: systemPrompt.dynamic,
         messages,
-        tools: advertisedTools ?? tools.list(),
+        tools: advertisedTools ?? tools.listForProvider?.() ?? tools.list(),
         model: this.config.model,
         maxOutputTokens: this.config.maxOutputTokens,
         effort: this.config.effort,

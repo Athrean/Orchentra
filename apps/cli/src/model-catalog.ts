@@ -1,6 +1,7 @@
 export interface ModelOption {
   readonly id: string
   readonly label: string
+  readonly contextWindowTokens?: number
   /** Section heading in the picker, and the account the model is billed to. */
   readonly provider: string
   readonly hint?: string
@@ -180,11 +181,21 @@ LABELS_BY_ID.set('claude-3-5-sonnet-20241022', 'Sonnet 3.5')
 LABELS_BY_ID.set('ollama/gpt-oss:120b', 'gpt-oss-120b')
 LABELS_BY_ID.set('ollama/qwen3.6:35b', 'Qwen3.6 35B')
 
+const contextLimits = new Map<string, number>()
+
+/** Fall back to the previous compaction budget when the provider omits its limit. */
+export function contextWindowForModel(id: string): number {
+  return contextLimits.get(id) ?? 200_000
+}
+
 /** Register labels from a live-discovered catalog so status/banner humanize new ids. */
 export function registerDynamicModelLabels(models: readonly ModelOption[]): void {
   DYNAMIC_LABELS_BY_ID.clear()
+  contextLimits.clear()
   for (const m of models) {
     DYNAMIC_LABELS_BY_ID.set(m.id, m.label)
+    const limit = m.contextWindowTokens
+    if (limit !== undefined && Number.isSafeInteger(limit) && limit > 0) contextLimits.set(m.id, limit)
   }
 }
 

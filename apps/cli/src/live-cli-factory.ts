@@ -1,3 +1,4 @@
+import { getModelCatalog } from './model-catalog-cache'
 import { ExtensionStore, type ParsedSkill, type SkillLoadError } from '@orchentra/cli-core'
 import { loadExtensionCatalog } from './extensions/catalog'
 import { randomUUID } from 'node:crypto'
@@ -109,6 +110,8 @@ export async function createCliContext(options: CliContextOptions): Promise<CliC
     return resolved
   }
 
+  // Populate provider limits for one-shot runs as well as the interactive picker.
+  getModelCatalog()
   const initial = resolveModel(options.model)
   const resolvedPermissionMode = options.permissionMode ?? config.featureConfig.permissionMode ?? 'workspace-write'
   const resolvedTerseMode = getActiveTerseMode() ?? config.featureConfig.terseMode
@@ -239,9 +242,11 @@ export function buildToolRegistry(
   if (executionProfile === 'minimal') return new DefaultToolRegistry(MINIMAL_TOOLS)
   // The dynamic `agent` tool (built over the merged roles) overrides the static
   // one baked into BUILTIN_TOOLS — same tool name, so the registry Map dedups.
-  return new DefaultToolRegistry([
+  const registry = new DefaultToolRegistry([
     ...BUILTIN_TOOLS,
     createAgentTool(roles, caps),
     ...(executionProfile === 'rlm' ? [...contextTools, rlmExecuteTool] : []),
   ])
+  if (executionProfile === 'direct') registry.deferSpecializedTools()
+  return registry
 }

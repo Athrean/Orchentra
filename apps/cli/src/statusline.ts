@@ -60,12 +60,17 @@ export const STATUSLINE_OPTIONS: readonly StatuslineOption[] = [
   },
   { id: 'terse-mode', label: 'terse-mode', description: 'Active output discipline mode', supported: true },
   { id: 'active-tasks', label: 'active-tasks', description: 'Active background task count', supported: true },
-  { id: 'session-cost', label: 'session-cost', description: 'Estimated session token cost', supported: true },
+  {
+    id: 'session-cost',
+    label: 'session-cost',
+    description: 'Estimated session cost for metered APIs',
+    supported: true,
+  },
   {
     id: 'five-hour-limit',
     label: 'five-hour-limit',
     description: 'Remaining usage on the 5-hour usage limit',
-    supported: false,
+    supported: true,
   },
   { id: 'model', label: 'model', description: 'Current model name', supported: true },
   { id: 'reasoning', label: 'reasoning', description: 'Current reasoning effort', supported: true },
@@ -101,7 +106,7 @@ export const STATUSLINE_OPTIONS: readonly StatuslineOption[] = [
     id: 'weekly-limit',
     label: 'weekly-limit',
     description: 'Remaining usage on the weekly usage limit',
-    supported: false,
+    supported: true,
   },
   { id: 'codex-version', label: 'codex-version', description: 'Orchentra CLI version', supported: true },
   {
@@ -156,7 +161,8 @@ export const DEFAULT_STATUSLINE_CONFIG: StatuslineConfig = {
     'active-tasks',
     'permissions',
     'terse-mode',
-    'session-cost',
+    'five-hour-limit',
+    'weekly-limit',
   ],
 }
 

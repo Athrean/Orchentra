@@ -25,6 +25,7 @@ import { countWrappedLines } from './use-line-count'
 import { Suggestions } from './components/Suggestions'
 import { Footer } from './status/Footer'
 import { useFactory } from './components/Factory'
+import { THEME } from './theme'
 import { Transcript } from './components/Transcript'
 import { ActiveCard } from './components/ActiveCard'
 import { buildToolDiffPreview } from './components/tool-diff-preview'
@@ -299,6 +300,11 @@ export function Tui(props: TuiProps): React.ReactElement {
       dispatch({ type: 'turn/start' })
       try {
         await cli.runTurn(text)
+      } catch (err) {
+        dispatch({
+          type: 'transcript/push',
+          row: { kind: 'error', id: randomUUID(), message: err instanceof Error ? err.message : String(err) },
+        })
       } finally {
         streamingIdRef.current = null
         dispatch({ type: 'transcript/stream-end' })
@@ -410,12 +416,24 @@ export function Tui(props: TuiProps): React.ReactElement {
   const showSuggestions = state.suggestions.open && state.turn.state === 'idle' && state.historySearch === null
   // Input stays live while a turn runs so the user can type ahead; queued
   // messages drain in order once idle (see the drain effect above).
-  const factory = useFactory(cli, state, cwd, cols, workers)
+  const subscription = useMemo(
+    () => cli.getSubscriptionUsage?.(),
+    [cli, state.model, state.turn.state, state.turn.tokens, state.screenGeneration],
+  )
+  const factory = useFactory(
+    cli,
+    state,
+    cwd,
+    cols,
+    workers,
+    !subscription && statuslineConfig.fields.includes('session-cost'),
+  )
   const suggestionsWidth = useMemo(() => Math.max(40, Math.min(cols - 2, 100)), [cols])
 
   return (
     <Box flexDirection="column">
       <Transcript
+        theme={THEME}
         left={factory.left}
         right={factory.right}
         rows={state.transcript}
@@ -469,6 +487,7 @@ export function Tui(props: TuiProps): React.ReactElement {
           turn={state.turn}
           exitHintActive={state.exitHintUntil !== null}
           exitHintKey={state.exitHintKey ?? undefined}
+          subscription={subscription}
           contextStats={factory.stats}
           tasks={factory.tasks}
           statusline={statuslineConfig}

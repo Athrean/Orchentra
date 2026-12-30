@@ -5,7 +5,7 @@ import type { CommandHandler, CommandContext, SlashCommandSpec } from '../regist
 import { THEME } from '../../tui/theme'
 import type { UiKVRow } from '../ui-output'
 import { getSessionsDirForWorkspace } from '../../session-config'
-import { ResumeCommand } from './resume'
+import { ResumeCommand, listSessions, readSessionTag } from './resume'
 
 export class SessionCommand implements CommandHandler {
   spec: SlashCommandSpec = {
@@ -74,30 +74,17 @@ export class SessionCommand implements CommandHandler {
 
   private async handleList(ctx: CommandContext): Promise<boolean> {
     const dir = getSessionsDirForWorkspace(ctx.cwd)
-    let files: string[]
-    try {
-      files = await readdir(dir)
-    } catch {
-      return note(ctx, 'No sessions found.')
-    }
-
-    const jsonlFiles = files
-      .filter((f) => f.endsWith('.jsonl'))
-      .sort()
-      .reverse()
-    if (jsonlFiles.length === 0) return note(ctx, 'No sessions found.')
+    const sessions = await listSessions(dir)
+    if (!sessions.length) return note(ctx, 'No sessions found.')
 
     const sessionId = ctx.session.getSessionId()
     const rows: UiKVRow[] = []
-    for (const f of jsonlFiles.slice(0, 20)) {
-      const filePath = join(dir, f)
-      const s = await stat(filePath)
-      const size = (s.size / 1024).toFixed(1)
-      const id = f.replace('.jsonl', '')
-      const isCurrent = id === sessionId.slice(0, id.length) || f.startsWith(sessionId.slice(0, 8))
+    for (const { path, id, size, mtimeMs } of sessions.slice(0, 20)) {
+      const tag = await readSessionTag(path)
+      const isCurrent = id === sessionId
       rows.push({
-        key: id.slice(0, 12),
-        value: `${size.padStart(6)}KB  ${s.mtime.toISOString().slice(0, 16)}${isCurrent ? '  · current' : ''}`,
+        key: id,
+        value: `${(size / 1024).toFixed(1)}KB  ${new Date(mtimeMs).toISOString().slice(0, 16)}${tag ? `  · ${tag}` : ''}${isCurrent ? '  · current' : ''}`,
         valueColor: isCurrent ? THEME.brand : undefined,
         bold: isCurrent,
       })
@@ -107,7 +94,7 @@ export class SessionCommand implements CommandHandler {
       ctx.ui({
         kind: 'card',
         title: 'Sessions',
-        subtitle: `${jsonlFiles.length} total · showing ${rows.length} · /session resume <id>`,
+        subtitle: `${sessions.length} total · showing ${rows.length} · /session resume <id>`,
         sections: [{ rows }],
       })
       return true

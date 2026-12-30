@@ -44,6 +44,18 @@ export async function executeSlashCommand(args: SlashCommandExecutorArgs): Promi
     activeStreamId = routeUiOutput(output, args, activeStreamId)
   }
 
+  const withTurnLifecycle = async <T>(fn: () => Promise<T>): Promise<T> => {
+    args.streamingIdRef.current = null
+    args.dispatch({ type: 'turn/start' })
+    try {
+      return await fn()
+    } finally {
+      args.streamingIdRef.current = null
+      args.dispatch({ type: 'transcript/stream-end' })
+      args.dispatch({ type: 'turn/end' })
+    }
+  }
+
   const ctx: CommandContext = {
     cwd: args.cwd,
     session: args.cli,
@@ -54,16 +66,9 @@ export async function executeSlashCommand(args: SlashCommandExecutorArgs): Promi
     },
     getRecentTranscriptContext: () => planNeedFromTranscript(args.getState().transcript),
     getTranscriptText: () => transcriptText(args.getState().transcript),
+    withTurnLifecycle,
     runTurn: async (input) => {
-      args.streamingIdRef.current = null
-      args.dispatch({ type: 'turn/start' })
-      try {
-        await args.cli.runTurn(input)
-      } finally {
-        args.streamingIdRef.current = null
-        args.dispatch({ type: 'transcript/stream-end' })
-        args.dispatch({ type: 'turn/end' })
-      }
+      await withTurnLifecycle(() => args.cli.runTurn(input))
     },
   }
 
@@ -72,6 +77,7 @@ export async function executeSlashCommand(args: SlashCommandExecutorArgs): Promi
     const shouldContinue = await resolved.handler.execute(resolved.args, ctx)
     flushCapturedOutput(captured.stop().trimEnd(), usedUiSink, args.dispatch)
     if (activeStreamId !== null) args.dispatch({ type: 'transcript/system-stream-end' })
+    args.dispatch({ type: 'model/set', model: args.cli.getModel() })
     args.dispatch({ type: 'mode/set', mode: args.cli.getPermissionMode() })
     args.dispatch({ type: 'terse/set', mode: args.cli.getTerseMode() })
     if (!shouldContinue) args.exit()

@@ -18,12 +18,21 @@ import {
 export interface DiscoveredModel {
   readonly id: string
   readonly label: string
+  readonly contextWindowTokens?: number
   /** Picker section heading and billing account (e.g. 'Anthropic', 'OpenAI', 'Antigravity'). */
   readonly provider: string
   readonly hint?: string
   readonly tag?: string
   /** Epoch ms if the backend reported a creation timestamp, used for newest-first sorting. */
   readonly createdAt?: number
+}
+
+/** Only explicit per-model metadata is suitable for sizing a conversation. */
+function contextLimit(model: unknown): { contextWindowTokens?: number } {
+  if (!model || typeof model !== 'object') return {}
+  const meta = model as Record<string, unknown>
+  const value = meta.context_window ?? meta.context_length ?? meta.inputTokenLimit ?? meta.max_input_tokens
+  return typeof value === 'number' && Number.isSafeInteger(value) && value > 0 ? { contextWindowTokens: value } : {}
 }
 
 export interface ProviderDiscoveryResult {
@@ -153,6 +162,7 @@ async function discoverAnthropic(
     if (!item.id || !/^claude-/i.test(item.id)) continue
     const createdAt = item.created_at ? Date.parse(item.created_at) : undefined
     models.push({
+      ...contextLimit(item),
       id: item.id,
       label: item.display_name?.trim() || formatModelLabel(item.id),
       provider: 'Anthropic',
@@ -198,6 +208,7 @@ async function discoverOpenAi(
         if (!id) continue
         if (item.visibility === 'hide' || item.supported_in_api === false) continue
         models.push({
+          ...contextLimit(item),
           id,
           label: item.display_name?.trim() || formatModelLabel(id),
           provider: 'OpenAI',
@@ -208,6 +219,7 @@ async function discoverOpenAi(
       for (const item of json.data) {
         if (!item.id) continue
         models.push({
+          ...contextLimit(item),
           id: item.id,
           label: item.display_name?.trim() || formatModelLabel(item.id),
           provider: 'OpenAI',
@@ -234,6 +246,7 @@ async function discoverOpenAi(
   for (const item of json.data ?? []) {
     if (!item.id || !isOpenAiChatModel(item.id)) continue
     models.push({
+      ...contextLimit(item),
       id: item.id,
       label: formatModelLabel(item.id),
       provider: 'OpenAI',
@@ -300,6 +313,7 @@ async function discoverAntigravity(
       const rawId = (item.id ?? item.name ?? '').replace(/^models\//, '')
       if (skipAntigravity(rawId, item.isInternal)) continue
       models.push({
+        ...contextLimit(item),
         id: `antigravity/${rawId}`,
         label: item.displayName?.trim() || formatModelLabel(rawId),
         provider: 'Antigravity',
@@ -309,6 +323,7 @@ async function discoverAntigravity(
     for (const [rawId, meta] of Object.entries(json.models)) {
       if (skipAntigravity(rawId, meta?.isInternal)) continue
       models.push({
+        ...contextLimit(meta),
         id: `antigravity/${rawId}`,
         label: meta?.displayName?.trim() || formatModelLabel(rawId),
         provider: 'Antigravity',
@@ -344,6 +359,7 @@ async function discoverOpencodeGo(
   for (const item of json.data ?? []) {
     if (!item.id) continue
     models.push({
+      ...contextLimit(item),
       id: `go/${item.id}`,
       label: item.name?.trim() || formatModelLabel(item.id),
       provider: 'opencode Go',
@@ -368,6 +384,7 @@ async function discoverOpencodeZen(
     if (!item.id) continue
     const isFree = /-free$/i.test(item.id)
     models.push({
+      ...contextLimit(item),
       id: `zen/${item.id}`,
       label: item.name?.trim() || formatModelLabel(item.id.replace(/-free$/i, '')),
       provider: 'opencode Zen',
@@ -408,6 +425,7 @@ async function discoverGemini(
         continue
       }
       models.push({
+        ...contextLimit(item),
         id,
         label: item.displayName?.trim() || formatModelLabel(id),
         provider: 'Google',
@@ -442,6 +460,7 @@ async function discoverGemini(
   for (const [rawId, meta] of Object.entries(json.models ?? {})) {
     if (!rawId || meta?.isInternal || isNonChatModel(rawId)) continue
     models.push({
+      ...contextLimit(meta),
       id: rawId,
       label: meta?.displayName?.trim() || formatModelLabel(rawId),
       provider: 'Google',
@@ -471,6 +490,7 @@ async function discoverXai(
   for (const item of json.data ?? []) {
     if (!item.id || !/^grok/i.test(item.id) || isNonChatModel(item.id)) continue
     models.push({
+      ...contextLimit(item),
       id: item.id,
       label: formatModelLabel(item.id),
       provider: 'xAI',
@@ -502,6 +522,7 @@ async function discoverOpenRouter(
   for (const item of json.data ?? []) {
     if (!item.id || !item.id.includes('/') || isNonChatModel(item.id)) continue
     models.push({
+      ...contextLimit(item),
       id: item.id,
       label: item.name?.trim() || formatModelLabel(item.id),
       provider: 'OpenRouter',
@@ -533,6 +554,7 @@ async function discoverDashScope(
   for (const item of json.data ?? []) {
     if (!item.id || !/^qwen/i.test(item.id) || isNonChatModel(item.id)) continue
     models.push({
+      ...contextLimit(item),
       id: item.id,
       label: formatModelLabel(item.id),
       provider: 'DashScope',
@@ -559,6 +581,7 @@ async function discoverLocal(
   for (const item of json.data ?? []) {
     if (!item.id || isNonChatModel(item.id)) continue
     models.push({
+      ...contextLimit(item),
       id: `ollama/${item.id}`,
       label: item.id,
       provider: 'Local',

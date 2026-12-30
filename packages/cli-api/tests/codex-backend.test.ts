@@ -32,6 +32,12 @@ async function collect(iter: AsyncIterable<ProviderStreamEvent>): Promise<Provid
   return out
 }
 
+// Drain the microtask queue so an in-flight stream reaches its fetch mock
+// before the test drives another request.
+function flush(): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, 0))
+}
+
 describe('CodexBackendProvider', () => {
   const originalFetch = globalThis.fetch
   const originalCodexHome = process.env['CODEX_HOME']
@@ -61,6 +67,246 @@ describe('CodexBackendProvider', () => {
     else process.env['XDG_CONFIG_HOME'] = originalConfigHome
     if (originalOpenAiKey === undefined) delete process.env['OPENAI_API_KEY']
     else process.env['OPENAI_API_KEY'] = originalOpenAiKey
+  })
+
+  test('reads scoped quota from response headers and discards it on account change', async () => {
+    const provider = new CodexBackendProvider()
+    const request = baseRequest()
+    const reset = Math.floor(Date.now() / 1000) + 300
+    globalThis.fetch = (async () =>
+      new Response(sse([{ type: 'response.completed' }]), {
+        headers: {
+          'x-codex-primary-used-percent': '23.5',
+          'x-codex-primary-window-minutes': '300',
+          'x-codex-primary-reset-at': String(reset),
+          'x-codex-secondary-used-percent': '100',
+          'x-codex-secondary-window-minutes': '10080',
+        },
+      })) as typeof fetch
+    await collect(provider.stream(request))
+    expect(provider.getSubscriptionUsage(request.model).fiveHour).toMatchObject({
+      remainingPercent: 76.5,
+      resetsAtMs: reset * 1000,
+    })
+    expect(provider.getSubscriptionUsage(request.model).weekly?.remainingPercent).toBe(0)
+    expect(provider.getSubscriptionUsage('other')).toEqual({})
+    saveCredential('openai', { accessToken: 'mock', extra: { source: 'codex-chatgpt', account_id: 'other' } })
+    expect(provider.getSubscriptionUsage(request.model)).toEqual({})
+  })
+
+  test('observes stream limits by duration, rejecting expired, malformed and previous observations', async () => {
+    const provider = new CodexBackendProvider()
+    const request = baseRequest()
+    let rateLimits: Record<string, unknown> = {
+      primary: { used_percent: 40, window_minutes: 10080, reset_after_seconds: 100 },
+      secondary: { used_percent: 1, window_minutes: 300, reset_at: 1 },
+    }
+    globalThis.fetch = (async () =>
+      sseResponse(
+        sse([{ type: 'codex.rate_limits', rate_limits: rateLimits }, { type: 'response.completed' }]),
+      )) as typeof fetch
+    await collect(provider.stream(request))
+    expect(provider.getSubscriptionUsage(request.model).weekly?.remainingPercent).toBe(60)
+    expect(provider.getSubscriptionUsage(request.model).fiveHour).toBeUndefined()
+    rateLimits = { primary: { used_percent: -1, window_minutes: 10080 } }
+    await collect(provider.stream(request))
+    expect(provider.getSubscriptionUsage(request.model).weekly).toBeUndefined()
+  })
+
+  test('merges partial quota windows across response headers and SSE rate-limit events', async () => {
+    const provider = new CodexBackendProvider()
+    const request = baseRequest()
+    globalThis.fetch = (async () =>
+      new Response(
+        sse([
+          // The SSE event reports only the weekly window.
+          {
+            type: 'codex.rate_limits',
+            rate_limits: {
+              secondary: { used_percent: 25, window_minutes: 10080, reset_after_seconds: 2000 },
+            },
+          },
+          { type: 'response.completed' },
+        ]),
+        {
+          headers: {
+            // The response headers report only the five-hour window.
+            'x-codex-primary-used-percent': '40',
+            'x-codex-primary-window-minutes': '300',
+            'x-codex-primary-reset-after-seconds': '1000',
+          },
+        },
+      )) as typeof fetch
+    await collect(provider.stream(request))
+    const usage = provider.getSubscriptionUsage(request.model)
+    expect(usage.fiveHour?.remainingPercent).toBe(60)
+    expect(usage.weekly?.remainingPercent).toBe(75)
+  })
+
+  test('merges partial quota windows across two SSE rate-limit events', async () => {
+    const provider = new CodexBackendProvider()
+    const request = baseRequest()
+    globalThis.fetch = (async () =>
+      sseResponse(
+        sse([
+          {
+            type: 'codex.rate_limits',
+            rate_limits: {
+              secondary: { used_percent: 30, window_minutes: 10080, reset_after_seconds: 2000 },
+            },
+          },
+          {
+            type: 'codex.rate_limits',
+            rate_limits: { primary: { used_percent: 55, window_minutes: 300, reset_after_seconds: 1000 } },
+          },
+          { type: 'response.completed' },
+        ]),
+      )) as typeof fetch
+    await collect(provider.stream(request))
+    const usage = provider.getSubscriptionUsage(request.model)
+    expect(usage.fiveHour?.remainingPercent).toBe(45)
+    expect(usage.weekly?.remainingPercent).toBe(70)
+  })
+
+  test('tracks quota snapshots independently per model on a shared provider', async () => {
+    const provider = new CodexBackendProvider()
+    const modelA = 'gpt-5-codex'
+    const modelB = 'gpt-5.5'
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      const model = JSON.parse(init?.body as string).model
+      if (model === modelA) {
+        return new Response(sse([{ type: 'response.completed' }]), {
+          headers: {
+            'x-codex-primary-used-percent': '40',
+            'x-codex-primary-window-minutes': '300',
+            'x-codex-primary-reset-after-seconds': '1000',
+          },
+        })
+      }
+      return new Response(sse([{ type: 'response.completed' }]), {
+        headers: {
+          'x-codex-secondary-used-percent': '20',
+          'x-codex-secondary-window-minutes': '10080',
+          'x-codex-secondary-reset-after-seconds': '2000',
+        },
+      })
+    }) as typeof fetch
+
+    await collect(provider.stream(baseRequest({ model: modelA })))
+    await collect(provider.stream(baseRequest({ model: modelB })))
+
+    // Each model keeps its own windows; neither request disturbed the other.
+    expect(provider.getSubscriptionUsage(modelA).fiveHour?.remainingPercent).toBe(60)
+    expect(provider.getSubscriptionUsage(modelA).weekly).toBeUndefined()
+    expect(provider.getSubscriptionUsage(modelB).weekly?.remainingPercent).toBe(80)
+    expect(provider.getSubscriptionUsage(modelB).fiveHour).toBeUndefined()
+
+    // A follow-up request for model A that reports no quota data resets only
+    // model A's snapshot.
+    globalThis.fetch = (async () => sseResponse(sse([{ type: 'response.completed' }]))) as typeof fetch
+    await collect(provider.stream(baseRequest({ model: modelA })))
+    expect(provider.getSubscriptionUsage(modelA).fiveHour).toBeUndefined()
+    expect(provider.getSubscriptionUsage(modelA).weekly).toBeUndefined()
+    expect(provider.getSubscriptionUsage(modelB).weekly?.remainingPercent).toBe(80)
+
+    // Data observed under a previous account is rejected for every model.
+    saveCredential('openai', { accessToken: 'mock', extra: { source: 'codex-chatgpt', account_id: 'other' } })
+    expect(provider.getSubscriptionUsage(modelA)).toEqual({})
+    expect(provider.getSubscriptionUsage(modelB)).toEqual({})
+  })
+
+  test('records quota for an in-flight request while another model interleaves', async () => {
+    const provider = new CodexBackendProvider()
+    const modelA = 'gpt-5-codex'
+    const modelB = 'gpt-5.5'
+    let calls = 0
+    let releaseFirst: (response: Response) => void = () => {}
+    const firstResponse = new Promise<Response>((resolve) => {
+      releaseFirst = resolve
+    })
+    globalThis.fetch = (async () => {
+      calls += 1
+      if (calls === 1) return firstResponse
+      return new Response(sse([{ type: 'response.completed' }]), {
+        headers: {
+          'x-codex-secondary-used-percent': '20',
+          'x-codex-secondary-window-minutes': '10080',
+          'x-codex-secondary-reset-after-seconds': '2000',
+        },
+      })
+    }) as typeof fetch
+
+    const pendingA = collect(provider.stream(baseRequest({ model: modelA })))
+    await flush()
+    expect(calls).toBe(1)
+    await collect(provider.stream(baseRequest({ model: modelB })))
+
+    // Model A's response arrives only after model B's request finished; its
+    // observation must still be recorded under model A.
+    releaseFirst(
+      new Response(sse([{ type: 'response.completed' }]), {
+        headers: {
+          'x-codex-primary-used-percent': '50',
+          'x-codex-primary-window-minutes': '300',
+          'x-codex-primary-reset-after-seconds': '1000',
+        },
+      }),
+    )
+    await pendingA
+
+    expect(provider.getSubscriptionUsage(modelA).fiveHour?.remainingPercent).toBe(50)
+    expect(provider.getSubscriptionUsage(modelB).weekly?.remainingPercent).toBe(80)
+  })
+
+  test('rejects quota observations from a superseded request for the same model', async () => {
+    const provider = new CodexBackendProvider()
+    const request = baseRequest()
+    let calls = 0
+    let releaseFirst: (response: Response) => void = () => {}
+    const firstResponse = new Promise<Response>((resolve) => {
+      releaseFirst = resolve
+    })
+    globalThis.fetch = (async () => {
+      calls += 1
+      if (calls === 1) return firstResponse
+      return new Response(sse([{ type: 'response.completed' }]), {
+        headers: {
+          'x-codex-primary-used-percent': '10',
+          'x-codex-primary-window-minutes': '300',
+          'x-codex-primary-reset-after-seconds': '1000',
+        },
+      })
+    }) as typeof fetch
+
+    const pendingFirst = collect(provider.stream(request))
+    await flush()
+    // A newer request for the same model supersedes the in-flight one and
+    // records its own window (90% remaining).
+    await collect(provider.stream(request))
+
+    // The superseded request resolves late; its header and SSE observations
+    // are stale and must not overwrite the newer snapshot.
+    releaseFirst(
+      new Response(
+        sse([
+          {
+            type: 'codex.rate_limits',
+            rate_limits: { primary: { used_percent: 95, window_minutes: 300, reset_after_seconds: 500 } },
+          },
+          { type: 'response.completed' },
+        ]),
+        {
+          headers: {
+            'x-codex-primary-used-percent': '90',
+            'x-codex-primary-window-minutes': '300',
+            'x-codex-primary-reset-after-seconds': '1000',
+          },
+        },
+      ),
+    )
+    await pendingFirst
+
+    expect(provider.getSubscriptionUsage(request.model).fiveHour?.remainingPercent).toBe(90)
   })
 
   test('posts a Responses-API request to the ChatGPT backend with Codex auth headers', async () => {

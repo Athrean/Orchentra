@@ -65,6 +65,57 @@ const BUILTIN_TOOLS: ToolDefinition[] = [
 ]
 
 export class DefaultToolRegistry implements ToolRegistry {
+  private readonly deferred = new Set<string>()
+  private readonly advertised = new Set<string>()
+
+  /** Keep execution, validation and permission metadata in the original registry.
+   * Only the provider-facing serialization changes as schemas are requested. */
+  deferSpecializedTools(): void {
+    if (this.has('tool_search')) return
+    for (const tool of BUILTIN_TOOLS) {
+      if (
+        /^(browser_|github_|git_|web_crawl$|notebook_edit$|diagnostics$|enter_plan_mode$|exit_plan_mode$)/.test(
+          tool.name,
+        ) &&
+        this.has(tool.name)
+      )
+        this.deferred.add(tool.name)
+    }
+    if (!this.deferred.size) return
+    const names = Array.from(this.deferred).sort()
+    this.register({
+      name: 'tool_search',
+      description: 'Load optional tool schemas for the next step by name or keyword. Available: ' + names.join(', '),
+      level: 'read',
+      inputSchema: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] },
+      execute: async (input) => {
+        const query = (input as { query: string }).query.trim().toLowerCase()
+        const words = query.split(/[^a-z0-9]+/).filter(Boolean)
+        const matches = names.filter(
+          (name) =>
+            this.has(name) &&
+            (names.includes(query) ? name === query : words.some((word) => name.split('_').includes(word))),
+        )
+        for (const name of matches) this.deferred.delete(name)
+        return {
+          content: matches.length ? 'Loaded: ' + matches.join(', ') : 'No match. Available: ' + names.join(', '),
+          isError: false,
+        }
+      },
+    })
+  }
+
+  listForProvider(): ProviderToolSchema[] {
+    const schemas = this.list()
+    if (!this.has('tool_search')) return schemas
+    const current = new Map(schemas.map((schema) => [schema.name, schema]))
+    for (const name of Array.from(current.keys())) {
+      if (!this.deferred.has(name)) this.advertised.add(name)
+    }
+    // Preserve the entire cached prefix even when MCP and built-ins interleave.
+    return Array.from(this.advertised).flatMap((name) => current.get(name) ?? [])
+  }
+
   private tools: Map<string, ToolDefinition> = new Map()
   private readonly fixed: ReadonlySet<string>
 

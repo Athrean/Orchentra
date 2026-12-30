@@ -50,6 +50,7 @@ function toolContext(host: ToolDispatchHost, call: ToolCall, budget: RuntimeBudg
     workspaceRoots: [...(host.deps.workspaceRoots ?? [host.config.cwd]), ...(recoveryDir ? [recoveryDir] : [])],
     toolOutputBudgetChars: host.config.toolOutputBudgetChars,
     model: host.config.model,
+    contextWindowTokens: host.config.contextWindowTokens,
     sharedState: host.deps.sharedState,
     askUser: host.deps.askUser,
     provider: host.deps.provider,

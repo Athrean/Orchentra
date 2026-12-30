@@ -162,7 +162,19 @@ export function hydrateSessionRecords(
       case 'usage':
         tracker.record(event.turn, terseMode)
         break
+      case 'done':
+        flushAssistant()
+        break
       case 'compacted':
+        flushAssistant()
+        if (event.retainedMessages) {
+          messages.splice(0, messages.length, ...event.retainedMessages)
+        } else if (event.droppedMessageCount > 0) {
+          messages.splice(0, event.droppedMessageCount, {
+            role: 'user',
+            content: `[context-compacted] earlier turns summarized:\n${event.summary}`,
+          })
+        }
         tracker.recordCompaction(event.tokensSaved)
         break
       case 'tool_output_budgeted':
@@ -173,11 +185,39 @@ export function hydrateSessionRecords(
   flushAssistant()
 
   return {
-    messages,
+    messages: repairInterruptedTools(messages),
     tracker,
     toolCalls,
     contextComplete: userMessages > 0,
   }
+}
+
+/** A crash can leave a partial tool batch. Never re-execute it or claim success. */
+function repairInterruptedTools(messages: ChatMessage[]): ChatMessage[] {
+  const repaired: ChatMessage[] = []
+  const pending = new Set<string>()
+  const finishBatch = (): void => {
+    for (const toolCallId of Array.from(pending)) {
+      repaired.push({
+        role: 'tool',
+        toolCallId,
+        content: 'Session interrupted before the result was recorded. Outcome unknown; verify before retrying.',
+      })
+    }
+    pending.clear()
+  }
+  for (const message of messages) {
+    if (message.role === 'tool') {
+      // The earliest retained rotation may start in the middle of a batch.
+      if (!message.toolCallId || !pending.delete(message.toolCallId)) continue
+    } else {
+      finishBatch()
+      for (const call of message.toolCalls ?? []) pending.add(call.id)
+    }
+    repaired.push(message)
+  }
+  finishBatch()
+  return repaired
 }
 
 /** Newest valid autonomous checkpoint in the transcript, if any. */

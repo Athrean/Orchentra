@@ -94,7 +94,7 @@ export async function runSubagent(
       {
         model,
         maxOutputTokens: SUBAGENT_MAX_OUTPUT_TOKENS,
-        contextWindowTokens: 200_000,
+        contextWindowTokens: model === ctx.model ? (ctx.contextWindowTokens ?? 200_000) : 200_000,
         compactionThreshold: 0.8,
         keepRecentOnCompact: 6,
         toolOutputBudgetChars: ctx.toolOutputBudgetChars,

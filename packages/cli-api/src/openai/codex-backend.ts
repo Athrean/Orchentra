@@ -4,7 +4,8 @@ import { buildResponsesPayload, reasoningItem } from '../responses/client'
 import { SseParser } from '../sse'
 import { parseToolArguments } from '../tool-arguments'
 import { ModelProvenanceError } from '../model-provenance'
-import { resolveCodexBackendAuth } from './codex-oauth'
+import { readCodexUsage, type SubscriptionUsage } from './codex-usage'
+import { currentCodexAccountId, resolveCodexBackendAuth } from './codex-oauth'
 
 // The private ChatGPT backend the official Codex CLI talks to for Plus/Pro
 // subscriptions (openai/codex → codex-rs/core/src/client.rs). It speaks the
@@ -37,7 +38,36 @@ export class CodexBackendProvider implements Provider {
     this.url = config.baseUrl ?? CODEX_BACKEND_URL
   }
 
+  // Quota snapshots are tracked per model: one provider instance is shared
+  // across models, and a request for one model must not disturb another
+  // model's windows. `generations` marks the latest request per model so
+  // observations arriving from a superseded request are rejected as stale.
+  private readonly generations = new Map<string, number>()
+  private readonly snapshots = new Map<string, { account: string; usage: SubscriptionUsage }>()
+
+  getSubscriptionUsage(model: string): SubscriptionUsage {
+    const snapshot = this.snapshots.get(model)
+    if (!snapshot) return {}
+    if (snapshot.account !== currentCodexAccountId()) {
+      this.snapshots.delete(model)
+      return {}
+    }
+    const { fiveHour, weekly } = snapshot.usage
+    const now = Date.now()
+    return {
+      fiveHour: fiveHour && fiveHour.expiresAtMs > now ? fiveHour : undefined,
+      weekly: weekly && weekly.expiresAtMs > now ? weekly : undefined,
+    }
+  }
+
   async *stream(request: ProviderRequest): AsyncIterable<ProviderStreamEvent> {
+    const model = request.model
+    const generation = (this.generations.get(model) ?? 0) + 1
+    this.generations.set(model, generation)
+    // Reset only this model's snapshot: when the new response reports no quota
+    // data, the previous request's windows must not linger. Other models keep
+    // theirs.
+    this.snapshots.delete(model)
     const auth = await resolveCodexBackendAuth()
     if (!auth) {
       yield { kind: 'finish', stopReason: 'error' as StopReason }
@@ -50,14 +80,39 @@ export class CodexBackendProvider implements Provider {
     const body = buildResponsesPayload(request, this.sessionId, 'codex', encryptedSource)
 
     // Auth-expiry retry: fire once; on 401 force-refresh the token and retry.
+    let account = auth.accountId
     let response = await this.post(body, auth.accessToken, auth.accountId, request.signal)
     if (response.status === 401) {
       const refreshed = await resolveCodexBackendAuth({ forceRefresh: true })
       if (refreshed && refreshed.accessToken !== auth.accessToken) {
+        account = refreshed.accountId
         response = await this.post(body, refreshed.accessToken, refreshed.accountId, request.signal)
       }
     }
 
+    const observe = (usage: SubscriptionUsage): void => {
+      const observedAccount = account
+      // Reject stale observations (a newer request for this model superseded
+      // this one) and data observed under a different account than the current
+      // login.
+      if (!observedAccount?.trim() || this.generations.get(model) !== generation) return
+      if (observedAccount !== currentCodexAccountId()) return
+      // Headers and SSE events can each carry only one of the two quota
+      // windows. Merge into this response's snapshot so a partial update never
+      // wipes the window an earlier observation reported. The snapshot was
+      // reset when this request started, so any previous entry belongs to this
+      // same response.
+      const previous = this.snapshots.get(model)
+      const prior = previous?.account === observedAccount ? previous.usage : undefined
+      this.snapshots.set(model, {
+        account: observedAccount,
+        usage: {
+          fiveHour: usage.fiveHour ?? prior?.fiveHour,
+          weekly: usage.weekly ?? prior?.weekly,
+        },
+      })
+    }
+    if (response.ok || response.status === 429) observe(readCodexUsage(response.headers))
     if (!response.ok) {
       const text = await response.text().catch(() => '')
       yield { kind: 'finish', stopReason: 'error' as StopReason }
@@ -68,7 +123,7 @@ export class CodexBackendProvider implements Provider {
       throw new Error('ChatGPT backend returned no response body')
     }
 
-    yield* consumeResponsesStream(response.body, request.model, encryptedSource)
+    yield* consumeResponsesStream(response.body, request.model, encryptedSource, observe)
   }
 
   private post(
@@ -97,6 +152,7 @@ async function* consumeResponsesStream(
   body: ReadableStream<Uint8Array>,
   requestedModel: string,
   encryptedSource: string,
+  observe: (usage: SubscriptionUsage) => void,
 ): AsyncIterable<ProviderStreamEvent> {
   const parser = new SseParser()
   const decoder = new TextDecoder()
@@ -113,9 +169,12 @@ async function* consumeResponsesStream(
       const { done, value } = await reader.read()
       const frames = done ? parser.finish() : parser.push(decoder.decode(value, { stream: true }))
       for (const frame of frames) {
-        const event = safeParse(frame.data)
+        const event = safeParse(frame.data, frame.event)
         if (!event) continue
 
+        if (event.type === 'codex.rate_limits' && event.rate_limits && typeof event.rate_limits === 'object') {
+          observe(readCodexUsage(event.rate_limits as Record<string, unknown>))
+        }
         switch (event.type) {
           case 'response.created':
           case 'response.completed':
@@ -267,6 +326,7 @@ function readUsage(raw: unknown): { usage: StreamUsage; cacheReadReported: boole
 
 interface ResponsesEvent {
   type?: string
+  rate_limits?: unknown
   delta?: unknown
   item?: unknown
   item_id?: unknown
@@ -275,9 +335,10 @@ interface ResponsesEvent {
   message?: unknown
 }
 
-function safeParse(text: string): ResponsesEvent | null {
+function safeParse(text: string, name?: string): ResponsesEvent | null {
   try {
     const parsed = JSON.parse(text) as ResponsesEvent
+    if (name === 'codex.rate_limits' && parsed && typeof parsed === 'object' && !parsed.type) parsed.type = name
     return parsed && typeof parsed.type === 'string' ? parsed : null
   } catch {
     return null

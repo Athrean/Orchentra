@@ -30,18 +30,38 @@ export function loadPolicy(cwd: string, opts: LoadPolicyOptions = {}): PolicyHan
   let watcher: FSWatcher | null = null
   let closed = false
 
-  if (opts.watch) {
+  let pending: ReturnType<typeof setInterval> | undefined
+  const dir = dirname(filePath)
+  function reload(): void {
+    if (closed) return
+    const next = readRulesetOrEmpty(filePath, onWarn)
+    if (next === null) return // keep last good on parse error
+    current = next
+    for (const cb of listeners) cb(current)
+  }
+
+  function startWatching(): void {
     try {
-      watcher = fsWatch(dirname(filePath), { persistent: false }, (_event, name) => {
-        if (closed) return
-        if (name && name !== FILE_REL_PATH[1]) return
-        const next = readRulesetOrEmpty(filePath, onWarn)
-        if (next === null) return // keep last good on parse error
-        current = next
-        for (const cb of listeners) cb(current)
+      watcher = fsWatch(dir, { persistent: false }, (_event, name) => {
+        if (!name || name === FILE_REL_PATH[1]) reload()
       })
     } catch (err) {
-      onWarn(`policy loader: cannot watch ${dirname(filePath)}: ${(err as Error).message}`)
+      onWarn(`policy loader: cannot watch ${dir}: ${(err as Error).message}`)
+    }
+  }
+
+  if (opts.watch) {
+    if (existsSync(dir)) startWatching()
+    else {
+      // Fresh checkouts have no policy directory. Avoid creating one or
+      // subscribing to every change in the repository root.
+      pending = setInterval(() => {
+        if (closed || !existsSync(dir)) return
+        clearInterval(pending)
+        startWatching()
+        reload()
+      }, 250)
+      pending.unref()
     }
   }
 
@@ -54,6 +74,7 @@ export function loadPolicy(cwd: string, opts: LoadPolicyOptions = {}): PolicyHan
     },
     close() {
       closed = true
+      clearInterval(pending)
       watcher?.close()
       watcher = null
       listeners.length = 0

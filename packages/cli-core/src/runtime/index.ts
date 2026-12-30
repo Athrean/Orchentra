@@ -360,7 +360,7 @@ export {
   cacheUsageMetrics,
 } from './usage'
 
-export { compactionNotesPath, renderCompactionNote, appendCompactionNote } from './compaction-notes'
+export { compactionNotesPath, renderCompactionNote, appendCompactionNote, recordCompaction } from './compaction-notes'
 
 export type {
   ProcessStatus,

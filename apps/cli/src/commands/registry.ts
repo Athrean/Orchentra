@@ -1,3 +1,4 @@
+import type { SubscriptionUsage } from '@orchentra/cli-api'
 import type { SessionControl } from '@orchentra/cli-core'
 import type { UiSink } from './ui-output'
 
@@ -10,9 +11,14 @@ export interface SlashCommandSpec {
 
 export interface CommandContext {
   cwd: string
-  session: SessionControl
+  session: SessionControl & {
+    getProviderName?: () => string
+    getSubscriptionUsage?: () => SubscriptionUsage | undefined
+  }
   /** Optional runtime turn hook for commands that need the repo-aware agent path. */
   runTurn?: (input: string) => Promise<void>
+  /** Optional TUI hook that shows agent work as a live turn, so it can be interrupted and input queues. */
+  withTurnLifecycle?: <T>(fn: () => Promise<T>) => Promise<T>
   /** Optional TUI hook used by /cd to refresh footer and suggestion context. */
   setCwd?: (cwd: string) => void
   /** Optional compact transcript context for commands that can infer omitted args. */

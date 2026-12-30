@@ -1,3 +1,5 @@
+import { contextWindowForModel } from './model-catalog'
+import { CodexBackendProvider, GeminiCodeAssistProvider, type SubscriptionUsage } from '@orchentra/cli-api'
 import { resolve } from 'node:path'
 import type {
   ChatMessage,
@@ -75,7 +77,7 @@ export abstract class LiveCliSession {
   private planLevel: PlanLevel = 'plus'
   protected provider: Provider
   protected providerName: string
-  private readonly resolveModel: ModelResolver
+  protected readonly resolveModel: ModelResolver
   protected readonly tools: ToolRegistry
   protected cwd: string
   protected sessionId: string
@@ -120,12 +122,19 @@ export abstract class LiveCliSession {
   }
 
   // SessionControl implementation (the rest is in LiveCli)
+  getProviderName(): string {
+    return this.providerName
+  }
+
   getModel(): string {
     return this.model
   }
 
   setModel(newModel: string): string {
-    const resolved = this.resolveModel(newModel)
+    return this.applyModel(this.resolveModel(newModel))
+  }
+
+  protected applyModel(resolved: ReturnType<ModelResolver>): string {
     this.model = resolved.model
     this.provider = resolved.provider
     this.providerName = resolved.providerName
@@ -273,6 +282,18 @@ export abstract class LiveCliSession {
     return this.tracker.cumulativeUsage()
   }
 
+  // Undefined denotes a metered route; an empty subscription has unknown limits.
+  getSubscriptionUsage(): SubscriptionUsage | undefined {
+    if (this.provider instanceof CodexBackendProvider) return this.provider.getSubscriptionUsage(this.model)
+    if (
+      this.provider instanceof GeminiCodeAssistProvider ||
+      this.providerName === 'zen-go' ||
+      (this.providerName === 'anthropic' && !process.env['ANTHROPIC_API_KEY'])
+    )
+      return {}
+    return undefined
+  }
+
   getContextStats(): {
     messages: number
     estimatedTokens: number
@@ -282,7 +303,7 @@ export abstract class LiveCliSession {
     return {
       messages: this.messages.length,
       estimatedTokens: estimateMessagesTokens(this.messages, defaultEstimator),
-      contextWindowTokens: 200_000,
+      contextWindowTokens: contextWindowForModel(this.model),
       compactThresholdRatio: this.compactionThreshold,
     }
   }
@@ -294,7 +315,7 @@ export abstract class LiveCliSession {
   getContextBreakdown(): ContextBreakdown {
     const serverOf = (name: string): string => (isMcpToolName(name) ? name.split('__')[1] : 'built-in')
     return {
-      toolSources: groupToolSources(this.tools.list(), serverOf, defaultEstimator),
+      toolSources: groupToolSources(this.tools.listForProvider?.() ?? this.tools.list(), serverOf, defaultEstimator),
       duplicateReads: findDuplicateReads(this.messages),
     }
   }
