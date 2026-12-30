@@ -97,24 +97,16 @@ async function main(argv: string[]): Promise<number> {
       })
     }
 
-    case 'prompt': {
-      const { runRepl } = await import('./repl')
-      return runRepl({
-        model: action.model,
-        permissionMode: action.permissionMode,
-        cwd: process.cwd(),
-        prompt: action.prompt,
-        executionProfile: action.executionProfile,
-      })
-    }
-
+    case 'prompt':
     case 'repl': {
       const { runRepl } = await import('./repl')
       return runRepl({
         model: action.model,
         permissionMode: action.permissionMode,
         cwd: process.cwd(),
+        prompt: action.kind === 'prompt' ? action.prompt : undefined,
         executionProfile: action.executionProfile,
+        effort: action.effort,
       })
     }
 

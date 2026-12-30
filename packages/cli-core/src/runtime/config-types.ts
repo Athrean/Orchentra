@@ -31,6 +31,9 @@ export interface MemoryFeatureConfig {
 }
 
 export interface BudgetFeatureConfig {
+  /** Per-turn limits. Token usage includes repeated cache reads. */
+  maxSteps?: number
+  maxTokens?: number
   /** Hard-stop the agent loop once estimated spend reaches this many USD. */
   maxCostUsd: number | undefined
   /** Warn once when estimated spend reaches this many USD. */

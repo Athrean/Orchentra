@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { homedir } from 'node:os'
-import type { ExecutionProfile, PermissionMode } from '@orchentra/cli-core'
+import type { EffortTier, ExecutionProfile, PermissionMode } from '@orchentra/cli-core'
 import { PluginsCommand } from './extensions/commands'
 import type { SkillTurnOptions } from './commands/builtin/skills-adapter'
 import { tryLoadKeytar } from '@orchentra/cli-api'
@@ -25,6 +25,7 @@ export interface ReplOptions {
   cwd: string
   prompt?: string
   executionProfile?: ExecutionProfile
+  effort?: EffortTier
 }
 
 export async function runRepl(options: ReplOptions): Promise<number> {
@@ -58,6 +59,7 @@ export async function runRepl(options: ReplOptions): Promise<number> {
     permissionMode: options.permissionMode,
     cwd: options.cwd,
     executionProfile: options.executionProfile,
+    effort: options.effort,
   })
   const { cli, resolvedModel, resolvedPermissionMode: resolvedMode, sessionId, sessionPath, providerName } = cliCtx
 
