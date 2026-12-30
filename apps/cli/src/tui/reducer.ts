@@ -373,7 +373,7 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
         turn: {
           state: 'running',
           startedAt: Date.now(),
-          tokens: state.turn.tokens,
+          tokens: emptyUsage(),
           verb: pickVerb(),
         },
       }

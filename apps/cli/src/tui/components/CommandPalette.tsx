@@ -4,7 +4,16 @@ import type { CommandRegistry, SlashCommandSpec } from '../../commands/registry'
 import { fuzzyScore } from '../suggestions/fuzzy'
 import { THEME } from '../theme'
 
+export const viewCommands = {
+  zen: 'Toggle Zen mode',
+  swarm: 'Toggle Swarm mode',
+  left: 'Toggle sessions sidebar',
+  right: 'Toggle activity sidebar',
+}
+export type ViewCommand = keyof typeof viewCommands
+
 export interface CommandPaletteProps {
+  readonly views?: boolean
   readonly registry: CommandRegistry
   readonly onPick: (command: string) => void
   readonly onCancel: () => void
@@ -15,7 +24,7 @@ const MAX_ITEMS = 8
 export function CommandPalette(props: CommandPaletteProps): React.ReactElement {
   const [query, setQuery] = useState('')
   const [index, setIndex] = useState(0)
-  const items = useMemo(() => filterCommands(props.registry, query), [props.registry, query])
+  const items = useMemo(() => filterCommands(props.registry, query, props.views), [props.registry, query, props.views])
   const selected = items.length === 0 ? 0 : Math.min(index, items.length - 1)
   const labelW = items.reduce((m, item) => Math.max(m, item.name.length + 1), 0)
 
@@ -71,24 +80,30 @@ export function CommandPalette(props: CommandPaletteProps): React.ReactElement {
               <Text color={active ? THEME.brand : undefined} bold={active}>
                 {label}
               </Text>
-              <Text dimColor>{hint ? `${hint}  ${item.summary}` : `  ${item.summary}`}</Text>
+              <Text wrap="truncate-end" dimColor>
+                {hint ? `${hint}  ${item.summary}` : `  ${item.summary}`}
+              </Text>
             </Box>
           )
         })
       )}
       <Box height={1} />
-      <Text dimColor>Type to filter · ↑/↓ to move · Enter to insert · Esc to close</Text>
+      <Text dimColor>Type to filter · ↑/↓ to move · Enter to select · Esc to close</Text>
     </Box>
   )
 }
 
-function filterCommands(registry: CommandRegistry, query: string): SlashCommandSpec[] {
-  const specs = registry.allSpecs()
+function filterCommands(registry: CommandRegistry, query: string, views = false): SlashCommandSpec[] {
+  const specs = [...registry.allSpecs()]
+  if (views) {
+    specs.sort((a, b) => Number(['model', 'theme'].includes(b.name)) - Number(['model', 'theme'].includes(a.name)))
+    specs.unshift(...Object.entries(viewCommands).map(([name, summary]) => ({ name, summary, aliases: [] })))
+  }
   if (query.length === 0) return specs.slice(0, MAX_ITEMS)
 
   const scored: { spec: SlashCommandSpec; score: number }[] = []
   for (const spec of specs) {
-    const result = fuzzyScore(query, spec.name)
+    const result = fuzzyScore(query, spec.name) ?? (views ? fuzzyScore(query, spec.summary) : null)
     if (result) scored.push({ spec, score: result.score })
   }
   scored.sort((a, b) => b.score - a.score || a.spec.name.localeCompare(b.spec.name))

@@ -17,13 +17,14 @@ export interface KVListProps {
 }
 
 export function KVList(props: KVListProps): React.ReactElement {
-  const width = props.keyWidth ?? Math.max(...props.rows.map((r) => r.key.length))
+  const width = props.keyWidth ?? Math.max(...props.rows.map((r) => Bun.stringWidth(r.key)))
   return (
     <Box flexDirection="column">
       {props.rows.map((row) => (
         <Box key={row.key} flexDirection="row">
-          <Text dimColor>{row.key.padEnd(width)}</Text>
-          <Text>{'  '}</Text>
+          <Box width={width + 2} maxWidth="40%" paddingRight={2} flexShrink={0}>
+            <Text dimColor>{row.key}</Text>
+          </Box>
           <Text color={row.valueColor} bold={row.bold}>
             {row.value}
           </Text>

@@ -1,8 +1,11 @@
 import React from 'react'
 import { Box, Text } from 'ink'
+import { useColumns, wrapWords } from '../columns'
 import { THEME } from '../theme'
 
 export interface CollapsibleBlockProps {
+  readonly width?: number
+  readonly error?: boolean
   readonly lines: readonly string[]
   readonly expanded: boolean
   readonly collapsedTo: number
@@ -21,6 +24,7 @@ const DEFAULT_EXPAND_HINT = '(ctrl+o to expand)'
 const DEFAULT_COLLAPSE_HINT = '(ctrl+o to collapse)'
 
 export function CollapsibleBlock(props: CollapsibleBlockProps): React.ReactElement {
+  const width = useColumns(props.width)
   const { lines, expanded, collapsedTo } = props
   const expandHint = props.expandHint ?? DEFAULT_EXPAND_HINT
   const collapseHint = props.collapseHint ?? DEFAULT_COLLAPSE_HINT
@@ -32,11 +36,15 @@ export function CollapsibleBlock(props: CollapsibleBlockProps): React.ReactEleme
   const isTruncatable = callerOverride !== undefined ? callerOverride > 0 : lines.length > collapsedTo
 
   return (
-    <Box flexDirection="column">
+    <Box width={width} flexDirection="column">
       {visible.map((line, i) => (
         <Box key={i} flexDirection="row">
           <Text color={THEME.muted}>{i === 0 ? '  ⎿  ' : '     '}</Text>
-          <Text dimColor>{line}</Text>
+          <Box width={width - 5}>
+            <Text dimColor={!props.error} color={props.error ? THEME.warn : undefined}>
+              {wrapWords(line, width - 5)}
+            </Text>
+          </Box>
         </Box>
       ))}
       {!expanded && hidden > 0 ? (
