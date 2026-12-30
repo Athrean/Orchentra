@@ -179,5 +179,7 @@ export interface SessionControl {
   resumeAutonomousRun?(): Promise<{ readonly ok: boolean; readonly reason: import('./events').DoneReason } | null>
   /** Clone the active session file and switch future writes to the cloned session. */
   forkSession?(): Promise<SessionForkResult>
+  /** Compact idle history without starting a turn. Null means no eligible history. */
+  compactNow?(): Promise<import('./events').CompactedEvent | null>
   forceCompact(): void
 }

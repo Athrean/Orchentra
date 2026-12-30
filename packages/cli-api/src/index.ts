@@ -32,6 +32,7 @@ export {
   type CodexLoginResult,
   type CodexClaims,
 } from './openai/codex-oauth'
+export type { SubscriptionUsage, QuotaWindow } from './openai/codex-usage'
 export { CodexBackendProvider, CODEX_BACKEND_URL, type CodexBackendConfig } from './openai/codex-backend'
 export {
   GeminiCodeAssistProvider,

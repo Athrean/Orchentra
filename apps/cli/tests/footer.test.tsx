@@ -1,5 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import React from 'react'
+import { EventEmitter } from 'node:events'
+import { render as inkRender } from 'ink'
 import { render } from 'ink-testing-library'
 import type { SessionTaskSummary } from '@orchentra/cli-core'
 import { Footer } from '../src/tui/status/Footer'
@@ -25,8 +27,53 @@ function makeRunning(over: Partial<Extract<TurnStatus, { state: 'running' }>> = 
 }
 
 function strip(frame: string): string {
-  // eslint-disable-next-line no-control-regex
-  return frame.replace(/\x1b\[[0-9;]*m/g, '')
+  const [first, ...rest] = frame.split('\x1b')
+  return first + rest.map((part) => part.replace(/^\[[0-9;]*m/, '')).join('')
+}
+
+class SizedStdout extends EventEmitter {
+  constructor(readonly width: number) {
+    super()
+  }
+  get columns(): number {
+    return this.width
+  }
+  get rows(): number {
+    return 24
+  }
+  isTTY = true
+  frame = ''
+  write = (chunk: string | Uint8Array): boolean => {
+    this.frame = typeof chunk === 'string' ? chunk : Buffer.from(chunk).toString('utf8')
+    return true
+  }
+}
+
+class SizedStdin extends EventEmitter {
+  isTTY = true
+  setEncoding(): void {}
+  setRawMode(): void {}
+  resume(): void {}
+  pause(): void {}
+  ref(): void {}
+  unref(): void {}
+  read(): null {
+    return null
+  }
+}
+
+function renderAtColumns(tree: React.ReactElement, columns: number): { read: () => string; unmount: () => void } {
+  const stdout = new SizedStdout(columns)
+  const stderr = new SizedStdout(columns)
+  const instance = inkRender(tree, {
+    stdout: stdout as unknown as NodeJS.WriteStream,
+    stderr: stderr as unknown as NodeJS.WriteStream,
+    stdin: new SizedStdin() as unknown as NodeJS.ReadStream,
+    debug: true,
+    exitOnCtrlC: false,
+    patchConsole: false,
+  })
+  return { read: () => stdout.frame, unmount: () => instance.unmount() }
 }
 
 describe('Footer — running', () => {
@@ -280,5 +327,75 @@ describe('Footer — background tasks', () => {
       />,
     )
     expect(strip(absent.lastFrame() ?? '')).not.toContain('⚙')
+  })
+})
+
+describe('subscription status', () => {
+  const props = {
+    model: 'gpt-5.5',
+    mode: 'workspace-write',
+    terseMode: 'off',
+    cwd: '/tmp',
+    exitHintActive: false,
+    turn: { state: 'idle', tokens: { inputTokens: 100000, outputTokens: 123 } },
+  } as const
+  test('shows remaining quota and reset instead of estimated spend, then expires while idle', async () => {
+    const reset = Date.now() + 150
+    const { lastFrame, unmount } = render(
+      <Footer
+        {...props}
+        statusline={{ useThemeColors: true, fields: ['five-hour-limit', 'weekly-limit', 'session-cost'] }}
+        subscription={{ fiveHour: { remainingPercent: 73, resetsAtMs: reset, expiresAtMs: reset } }}
+      />,
+    )
+    expect(strip(lastFrame() ?? '')).toMatch(/5h 73% left ↻ \d\d:\d\d.*week unknown/)
+    expect(lastFrame()).not.toContain('$')
+    await Bun.sleep(250)
+    expect(lastFrame()).toContain('5h unknown')
+    unmount()
+  })
+  test('defaults to unknown on subscriptions and only shows cost when enabled on metered routes', () => {
+    expect(render(<Footer {...props} subscription={{}} />).lastFrame()).toContain('5h unknown')
+    const frame = render(<Footer {...props} />).lastFrame()
+    expect(frame).not.toContain('$')
+    expect(frame).not.toContain('unknown')
+    expect(
+      render(<Footer {...props} statusline={{ useThemeColors: true, fields: ['session-cost'] }} />).lastFrame(),
+    ).toContain('$')
+  })
+  test('keeps both quota percentages and resets visible at 80 columns with a long cwd/branch', async () => {
+    const now = Date.now()
+    const fiveReset = now + 2 * 60 * 60 * 1000
+    const weekReset = now + 46 * 60 * 60 * 1000
+    const expires = now + 7 * 24 * 60 * 60 * 1000
+    const formatReset = (ms: number, weekday: boolean): string =>
+      new Date(ms).toLocaleString('en-GB', {
+        weekday: weekday ? 'short' : undefined,
+        hour: '2-digit',
+        minute: '2-digit',
+      })
+    const { read, unmount } = renderAtColumns(
+      <Footer
+        {...props}
+        cwd="/tmp/a-very-long-project-directory-name-for-quota-testing"
+        branch="feature/an-extremely-long-branch-name-for-exhaustive-quota-testing"
+        subscription={{
+          fiveHour: { remainingPercent: 73, resetsAtMs: fiveReset, expiresAtMs: expires },
+          weekly: { remainingPercent: 91, resetsAtMs: weekReset, expiresAtMs: expires },
+        }}
+      />,
+      80,
+    )
+    await Bun.sleep(20)
+    const out = strip(read())
+    unmount()
+    expect(out).toContain('73% left')
+    expect(out).toContain('91% left')
+    expect(out).toContain(formatReset(fiveReset, false))
+    expect(out).toContain(formatReset(weekReset, true))
+    expect(out.match(/↻/g)).toHaveLength(2)
+    const lines = out.split('\n').filter((line) => line.trim().length > 0)
+    expect(lines.some((line) => line.includes('5h') && line.includes('week'))).toBe(true)
+    for (const line of lines) expect(Bun.stringWidth(line.trimEnd())).toBeLessThanOrEqual(80)
   })
 })

@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
-import { formatUsd, pricingForModel } from '@orchentra/cli-core'
+import { formatUsd, pricingForModel, profileFor } from '@orchentra/cli-core'
 import type { CommandHandler, CommandContext, SlashCommandSpec } from '../registry'
 import type { UiCardSection } from '../ui-output'
 import { CLI_NAME, CLI_VERSION } from '../../version'
@@ -20,7 +20,8 @@ export class StatusCommand implements CommandHandler {
   async execute(args: string[], ctx: CommandContext): Promise<boolean> {
     const initial = pickTab(args[0])
     const initialIdx = TABS.indexOf(initial)
-    const sectionsByTab = TABS.map((tab) => sectionsFor(tab, ctx))
+    const quota = ctx.session.getSubscriptionUsage?.()
+    const sectionsByTab = TABS.map((tab) => sectionsFor(tab, ctx, quota))
 
     if (ctx.ui) {
       ctx.ui({
@@ -52,7 +53,11 @@ function pickTab(arg?: string): TabName {
   return 'Status'
 }
 
-function sectionsFor(tab: TabName, ctx: CommandContext): UiCardSection[] {
+function sectionsFor(
+  tab: TabName,
+  ctx: CommandContext,
+  quota?: import('@orchentra/cli-api').SubscriptionUsage,
+): UiCardSection[] {
   const session = ctx.session
   switch (tab) {
     case 'Status':
@@ -63,7 +68,7 @@ function sectionsFor(tab: TabName, ctx: CommandContext): UiCardSection[] {
             { key: 'Session ID', value: session.getSessionId() },
             { key: 'cwd', value: prettyCwd(ctx.cwd) },
             { key: 'Model', value: session.getModel() },
-            { key: 'Provider', value: detectProvider() },
+            { key: 'Provider', value: session.getProviderName?.() ?? profileFor(session.getModel()).provider },
             { key: 'Permission mode', value: session.getPermissionMode() },
             { key: 'Terse mode', value: session.getTerseMode?.() ?? 'off' },
             { key: 'Setting sources', value: detectSettingSources(ctx.cwd) },
@@ -96,6 +101,20 @@ function sectionsFor(tab: TabName, ctx: CommandContext): UiCardSection[] {
           ],
         },
       ]
+      if (quota) {
+        const value = (w?: import('@orchentra/cli-api').QuotaWindow): string => {
+          if (!w || w.expiresAtMs <= Date.now()) return 'unknown'
+          const reset = w.resetsAtMs ? ' · resets ' + new Date(w.resetsAtMs).toLocaleString() : ''
+          return Math.round(w.remainingPercent) + '% left' + reset
+        }
+        sections.unshift({
+          title: 'Subscription',
+          rows: [
+            { key: '5h', value: value(quota.fiveHour) },
+            { key: 'Weekly', value: value(quota.weekly) },
+          ],
+        })
+      }
       const terse = terseSection(session)
       if (terse) sections.push(terse)
       const savings = savingsSection(session)
@@ -116,7 +135,7 @@ function sectionsFor(tab: TabName, ctx: CommandContext): UiCardSection[] {
           title: 'Session',
           rows: [
             { key: 'Turns', value: String(session.getTurns()) },
-            { key: 'Estimated cost', value: cost },
+            ...(quota ? [] : [{ key: 'Estimated cost', value: cost }]),
           ],
         },
       ]
@@ -156,14 +175,6 @@ function savingsSection(session: CommandContext['session']): UiCardSection | und
       },
     ],
   }
-}
-
-function detectProvider(): string {
-  if (process.env.ANTHROPIC_API_KEY || process.env.ANTHROPIC_AUTH_TOKEN) return 'anthropic'
-  if (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY) return 'gemini'
-  if (process.env.OPENAI_API_KEY) return 'openai'
-  if (process.env.XAI_API_KEY) return 'xai'
-  return 'anthropic'
 }
 
 function detectSettingSources(cwd: string): string {

@@ -93,6 +93,8 @@ export interface ToolContext {
    * calls (e.g. `agent`) should default to this when no override is supplied.
    */
   model?: string
+  /** Inherited only by subagents using the same model. */
+  contextWindowTokens?: number
   /**
    * Active permission mode for the session. Tools that gate behavior on the
    * mode (e.g. bash sandbox bypass on danger-full-access) read it from here.
@@ -229,6 +231,8 @@ export interface ToolDefinition {
 
 export interface ToolRegistry {
   list(): ProviderToolSchema[]
+  /** Schemas advertised this step. The full registry remains available for policy and role filtering. */
+  listForProvider?(): ProviderToolSchema[]
   requirements?(): Readonly<Record<string, import('./permissions').PermissionMode>>
   /** Normalized scheduling facts. Optional so injected legacy registries fail safe. */
   scheduling?(name: string): ToolSchedulingMetadata

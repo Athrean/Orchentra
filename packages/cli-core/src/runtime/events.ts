@@ -183,6 +183,8 @@ export interface ContextAccessEvent {
 
 export interface CompactedEvent {
   kind: 'compacted'
+  /** Session-only checkpoint; preserves pair-safe boundaries and in-place trims. */
+  retainedMessages?: import('./provider').ChatMessage[]
   droppedMessageCount: number
   tokensSaved: number
   summary: string

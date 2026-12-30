@@ -1,3 +1,4 @@
+import { StatusCommand } from './status'
 import { formatUsd, pricingForModel } from '@orchentra/cli-core'
 import type { CommandHandler, CommandContext, SlashCommandSpec } from '../registry'
 
@@ -9,6 +10,7 @@ export class CostCommand implements CommandHandler {
   }
 
   async execute(_args: string[], ctx: CommandContext): Promise<boolean> {
+    if (ctx.session.getSubscriptionUsage?.()) return new StatusCommand().execute(['usage'], ctx)
     const usage = ctx.session.getUsage()
     const model = ctx.session.getModel()
     const pricing = pricingForModel(model)

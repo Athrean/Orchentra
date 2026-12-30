@@ -220,6 +220,7 @@ export function mergeCatalog(fallback: readonly ModelOption[], cache: ModelCache
         id: m.id,
         label: m.label,
         provider: m.provider,
+        ...(m.contextWindowTokens ? { contextWindowTokens: m.contextWindowTokens } : {}),
         ...((m.hint ?? fb?.hint) ? { hint: m.hint ?? fb?.hint } : {}),
         ...((m.tag ?? fb?.tag) ? { tag: m.tag ?? fb?.tag } : {}),
       })
@@ -258,11 +259,15 @@ export async function refreshModelCatalog(
   const ttlMs = options.ttlMs ?? DEFAULT_CACHE_TTL_MS
 
   if (process.env['ORCHENTRA_OFFLINE'] === '1') {
-    return { catalog: mergeCatalog(MODEL_CATALOG, existing), results: [], fromCache: true }
+    const catalog = mergeCatalog(MODEL_CATALOG, existing)
+    registerDynamicModelLabels(catalog)
+    return { catalog, results: [], fromCache: true }
   }
 
   if (!options.force && !options.providers && !isModelCacheStale(existing, ttlMs)) {
-    return { catalog: mergeCatalog(MODEL_CATALOG, existing), results: [], fromCache: true }
+    const catalog = mergeCatalog(MODEL_CATALOG, existing)
+    registerDynamicModelLabels(catalog)
+    return { catalog, results: [], fromCache: true }
   }
 
   // Strictly increasing, so two refreshes started in the same millisecond still have an order.

@@ -1,6 +1,7 @@
 import { mkdir, readdir, readFile, stat, rename, unlink } from 'node:fs/promises'
 import { createWriteStream, existsSync, writeFileSync, type WriteStream } from 'node:fs'
 import { join, dirname } from 'node:path'
+import { once } from 'node:events'
 import { randomUUID } from 'node:crypto'
 import type { RuntimeEvent } from './events'
 
@@ -54,6 +55,7 @@ export class SessionWriter {
     const path = join(root, `${id}.jsonl`)
     const writer = new SessionWriter(meta, path)
     writer.stream = createWriteStream(path, { flags: 'a' })
+    await once(writer.stream, 'open')
     return writer
   }
 
@@ -179,8 +181,20 @@ export function migrateRecord(record: unknown): SessionRecord | null {
 }
 
 export async function replaySession(path: string): Promise<SessionRecord[]> {
-  const raw = await readFile(path, 'utf8')
-  const lines = raw.split('\n').filter((l) => l.length > 0)
+  // Rotation may leave the active file empty or split a turn across files.
+  const chunks: string[] = []
+  for (let n = MAX_ROTATED_FILES; n > 0; n--) {
+    try {
+      chunks.push(await readFile(`${path}.${n}`, 'utf8'))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+  }
+  chunks.push(await readFile(path, 'utf8'))
+  const lines = chunks
+    .join('\n')
+    .split('\n')
+    .filter((l) => l.length > 0)
   return lines.flatMap((line) => {
     const record = migrateRecord(JSON.parse(line))
     return record ? [record] : []

@@ -35,3 +35,19 @@ export async function appendCompactionNote(path: string, note: string): Promise<
   await mkdir(dirname(path), { recursive: true })
   await appendFile(path, note, 'utf8')
 }
+
+/** Idle and in-turn compactions share the same durable note and event. */
+export async function recordCompaction(
+  session: { cwd: string; sessionId: string },
+  result: CompactionNoteInput,
+  timestamp: string,
+  persist = appendCompactionNote,
+): Promise<import('./events').CompactedEvent> {
+  await persist(compactionNotesPath(session.cwd, session.sessionId), renderCompactionNote(timestamp, result))
+  return {
+    kind: 'compacted',
+    droppedMessageCount: result.droppedCount,
+    tokensSaved: result.tokensSaved,
+    summary: result.summary,
+  }
+}

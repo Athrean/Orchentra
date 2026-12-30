@@ -63,7 +63,12 @@ export function createActiveTrace(
 ): ActiveTrace {
   return {
     optimization: new OptimizationTracker(
-      versionHash(JSON.stringify({ tools: advertisedTools ?? tools.list(), static: systemPrompt.static })),
+      versionHash(
+        JSON.stringify({
+          tools: advertisedTools ?? tools.listForProvider?.() ?? tools.list(),
+          static: systemPrompt.static,
+        }),
+      ),
     ),
     sink: host.deps.traceSink ?? new FileTraceSink(host.config.cwd, traceId),
     traceId,
@@ -75,7 +80,7 @@ export function createActiveTrace(
       trustedDynamic: versionHash(systemPrompt.dynamic),
       untrustedReference: versionHash(systemPrompt.untrustedReference),
     },
-    toolDefinitionsHash: versionHash(JSON.stringify(advertisedTools ?? tools.list())),
+    toolDefinitionsHash: versionHash(JSON.stringify(advertisedTools ?? tools.listForProvider?.() ?? tools.list())),
     eventCounts: {},
     contextSizeCurve: [],
     modelCallStarts: new Map(),

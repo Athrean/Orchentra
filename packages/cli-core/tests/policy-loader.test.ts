@@ -101,6 +101,24 @@ describe('loadPolicy — initial load', () => {
 })
 
 describe('loadPolicy — hot reload', () => {
+  test('picks up the first policy in a fresh checkout without startup warnings', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'policy-fresh-'))
+    dirs.push(cwd)
+    const warnings: string[] = []
+    const handle = loadPolicy(cwd, { watch: true, onWarn: (message) => warnings.push(message) })
+    try {
+      mkdirSync(join(cwd, '.orchentra'))
+      const path = join(cwd, '.orchentra', 'permissions.json')
+      const rules = [{ tool: 'bash', pattern: 'x', decision: 'deny' }]
+      writeFileSync(path, JSON.stringify({ version: 1, rules }))
+      for (let i = 0; i < 50 && !handle.ruleset.rules.length; i++) await wait(20)
+      expect(handle.ruleset.rules).toEqual(rules)
+      expect(warnings).toEqual([])
+    } finally {
+      handle.close()
+    }
+  })
+
   test('writing the file emits a "change" event with the new ruleset', async () => {
     const cwd = workspace()
     const path = join(cwd, '.orchentra', 'permissions.json')

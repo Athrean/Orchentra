@@ -123,3 +123,18 @@ describe('StatusCommand', () => {
     expect(JSON.stringify(section)).toContain('70,000 chars trimmed')
   })
 })
+
+test('subscription status reports the active provider and measured limits without estimated charges', async () => {
+  const { ctx, events } = makeCtx()
+  ctx.session.getProviderName = () => 'openai'
+  ctx.session.getSubscriptionUsage = () => ({ fiveHour: { remainingPercent: 42, expiresAtMs: Date.now() + 60000 } })
+  await new StatusCommand().execute(['usage'], ctx)
+  const card = events[0]
+  if (card.kind !== 'card') throw Error('missing status card')
+  expect(card.sections[0].rows).toEqual([
+    { key: '5h', value: '42% left' },
+    { key: 'Weekly', value: 'unknown' },
+  ])
+  expect(JSON.stringify(card.sectionsByTab)).not.toContain('Estimated cost')
+  expect(JSON.stringify(card.sectionsByTab)).toContain('openai')
+})

@@ -93,3 +93,31 @@ describe('permission mode precedence', () => {
     expect(await modeFor([], 'read-only', 'danger-full-access')).toBe('read-only')
   })
 })
+
+test('direct requests append discovered tools without changing permissions or cached schemas', async () => {
+  const registry = buildToolRegistry({}, {}, 'direct')
+  const all = registry.list()
+  const before = registry.listForProvider()
+  const requirements = registry.requirements()
+  expect(before.some((t) => t.name === 'browser_navigate')).toBe(false)
+  expect(before.some((t) => t.name === 'tool_search')).toBe(true)
+  expect(JSON.stringify(before).length).toBeLessThan(JSON.stringify(all).length * 0.8)
+  const ctx = { sessionId: 'search', cwd: process.cwd() }
+  const search = (query: string): ReturnType<typeof registry.execute> => registry.execute('tool_search', { query }, ctx)
+  await search('browser')
+  const second = registry.listForProvider()
+  expect(second.slice(0, before.length)).toEqual(before)
+  expect(second.some((t) => t.name === 'browser_navigate')).toBe(true)
+  await search('git_diff')
+  await search('git_diff')
+  expect(registry.listForProvider().map((t) => t.name)).toEqual([...second.map((t) => t.name), 'git_diff'])
+  for (const { name } of all) await search(name)
+  expect(
+    registry
+      .listForProvider()
+      .map((t) => t.name)
+      .sort(),
+  ).toEqual(all.map((t) => t.name).sort())
+  expect(registry.requirements()).toEqual(requirements)
+  expect(buildToolRegistry({}, {}, 'rlm').has('tool_search')).toBe(false)
+})

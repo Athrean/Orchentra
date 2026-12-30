@@ -1,3 +1,4 @@
+import { contextWindowForModel } from '../model-catalog'
 import { ConversationRuntime, buildSystemPrompt, type DoneReason, type ToolRegistry } from '@orchentra/cli-core'
 import { createProvider, resolveModelAlias, type CreatedProvider } from '../provider-factory'
 import type { LlmCaller } from './scan'
@@ -23,7 +24,7 @@ export function buildOneShotLlmCaller(model: string, make: ProviderFactory = cre
       {
         model: resolved,
         maxOutputTokens: 2048,
-        contextWindowTokens: 200_000,
+        contextWindowTokens: contextWindowForModel(resolved),
         compactionThreshold: 0.8,
         keepRecentOnCompact: 6,
         // No tools are advertised, so the turn ends after one provider call;

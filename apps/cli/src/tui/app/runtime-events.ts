@@ -123,7 +123,13 @@ export function handleRuntimeEvent(event: RuntimeEvent, dispatch: Dispatch<TuiAc
       if (event.phase === 'running') {
         dispatch({
           type: 'transcript/push',
-          row: { kind: 'system', id: event.id, tone: 'info', text: `⚙ hook ${phaseLabel} · ${event.command} …` },
+          row: {
+            kind: 'system',
+            id: event.id,
+            pending: true,
+            tone: 'info',
+            text: `⚙ hook ${phaseLabel} · ${event.command} …`,
+          },
         })
       } else {
         dispatch({

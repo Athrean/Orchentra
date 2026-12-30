@@ -1,8 +1,10 @@
+import { contextWindowForModel } from './model-catalog'
 import { skillPolicy } from './commands/skill-policy'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, resolve } from 'node:path'
 import type {
   PermissionRuleConfig,
+  CompactedEvent,
   ConversationConfig,
   ConversationDeps,
   DoneReason,
@@ -28,6 +30,8 @@ import type {
 } from '@orchentra/cli-core'
 import {
   UsageTracker,
+  compact,
+  recordCompaction,
   emptyUsage,
   addUsage,
   buildSystemPrompt,
@@ -132,6 +136,7 @@ export class LiveCli extends LiveCliSession implements SessionControl {
   /** One budget per invocation: dollar spend accumulates across turns and sub-agent calls. */
   private runBudget: RuntimeBudget | null = null
   private forceCompactFlag = false
+  private changingSession = false
   private readonly enforcer = createEnforcer()
   /** The current turn's rules and hooks, for reviewer replays that run outside the main runtime. */
   private childPermissions: PermissionDeps = {}
@@ -159,6 +164,8 @@ export class LiveCli extends LiveCliSession implements SessionControl {
   }
 
   clearHistory(): void {
+    this.assertIdle()
+    this.forceCompactFlag = false
     this.messages = []
     this.runState = null
     this.fileUndo.clear()
@@ -197,37 +204,49 @@ export class LiveCli extends LiveCliSession implements SessionControl {
   }
 
   async resumeSession(path: string): Promise<SessionResumeResult> {
-    const targetPath = resolve(path)
-    const current = this.session
-    if (current?.path === targetPath) {
-      await current.close()
+    this.assertIdle()
+    this.changingSession = true
+    try {
+      return await this.restoreSession(resolve(path))
+    } finally {
+      this.changingSession = false
     }
+  }
 
+  private assertIdle(): void {
+    if (this.isRunning() || this.changingSession)
+      throw new Error('Wait for the active turn or session operation to finish.')
+  }
+
+  private async restoreSession(targetPath: string): Promise<SessionResumeResult> {
     const records = await replaySession(targetPath)
     const hydrated = hydrateSessionRecords(records, this.terseMode)
-    const firstMeta = records[0]?.meta
-    const nextCwd = firstMeta?.cwd ?? this.cwd
-    const nextModel = firstMeta?.model ?? this.model
+    const runState = restoreLatestRunState(records)
+    if (!hydrated.messages.length && !runState) throw new Error('Session has no recoverable history.')
+    const meta = records[records.length - 1]?.meta
+    const nextCwd = meta?.cwd ?? this.cwd
+    const resolved = this.resolveModel(meta?.model ?? this.model)
     const nextId = basename(targetPath, '.jsonl')
-
-    if (current && current.path !== targetPath) {
-      await current.close()
-    }
-
+    // Keep the current writer and context usable until the target is ready.
+    const next = await SessionWriter.open({
+      rootDir: dirname(targetPath),
+      id: nextId,
+      meta: { cwd: nextCwd, model: resolved.model },
+    })
+    await this.session?.close()
+    this.session = next
     this.cwd = nextCwd
-    this.setModel(nextModel)
+    this.applyModel(resolved)
     this.sessionId = nextId
     this.messages = hydrated.messages
-    this.runState = restoreLatestRunState(records)
+    this.runState = runState
     this.tracker = hydrated.tracker
     this.runtime = null
     this.fileUndo.clear()
-
-    this.session = await SessionWriter.open({
-      rootDir: dirname(targetPath),
-      id: nextId,
-      meta: { cwd: this.cwd, model: this.model },
-    })
+    this.forceCompactFlag = false
+    this.goal = null
+    this.sharedState.todos = []
+    this.sharedState.agentCounter = 0
 
     return {
       sessionId: nextId,
@@ -250,6 +269,7 @@ export class LiveCli extends LiveCliSession implements SessionControl {
   }
 
   async forkSession(): Promise<SessionForkResult> {
+    this.assertIdle()
     const current = this.session
     if (!current) {
       throw new Error('No active session to fork.')
@@ -270,6 +290,47 @@ export class LiveCli extends LiveCliSession implements SessionControl {
       path: next.path,
       sourceSessionId,
       sourcePath,
+    }
+  }
+
+  async compactNow(): Promise<CompactedEvent | null> {
+    this.assertIdle()
+    const result = compact({
+      messages: this.messages,
+      contextWindowTokens: this.getContextStats().contextWindowTokens,
+      thresholdRatio: this.compactionThreshold,
+      keepRecent: this.keepRecentOnCompact,
+    })
+    if (
+      !result.compacted ||
+      (result.droppedCount === 1 && this.messages[0]?.content.startsWith('[context-compacted]'))
+    ) {
+      return null
+    }
+    this.changingSession = true
+    try {
+      const event = await recordCompaction(
+        { cwd: this.cwd, sessionId: this.sessionId },
+        result,
+        new Date().toISOString(),
+      )
+      await this.session?.append({ ...event, retainedMessages: result.messages })
+      this.messages = result.messages
+      this.runtime = null
+      this.forceCompactFlag = false
+      this.tracker.recordCompaction(event.tokensSaved)
+      this.notifyCompaction(event)
+      this.eventSink?.(event)
+      this.eventSink?.({
+        kind: 'context_invalidated',
+        reason: 'forced_compaction',
+        region: 'messages',
+        messagesAffected: result.droppedCount,
+        stablePrefixChanged: false,
+      })
+      return event
+    } finally {
+      this.changingSession = false
     }
   }
 
@@ -298,6 +359,7 @@ export class LiveCli extends LiveCliSession implements SessionControl {
   }
 
   async rewindTurns(turns: number): Promise<RewindResult> {
+    this.assertIdle()
     const boundary = rewindBoundary(this.messages, turns)
     const messagesDropped = this.messages.length - boundary
     if (messagesDropped === 0) return { kind: 'empty' }
@@ -346,6 +408,17 @@ export class LiveCli extends LiveCliSession implements SessionControl {
   }
 
   async runTurn(input: string, options: TurnRunOptions = {}): Promise<TurnRunResult> {
+    this.assertIdle()
+    this.currentAbort = new AbortController()
+    try {
+      return await this.executeTurn(input, options, this.currentAbort.signal)
+    } finally {
+      this.fileUndo.endTurn()
+      this.currentAbort = null
+    }
+  }
+
+  private async executeTurn(input: string, options: TurnRunOptions, signal: AbortSignal): Promise<TurnRunResult> {
     const sink = this.eventSink
     const forceCompaction = this.forceCompactFlag
     this.forceCompactFlag = false
@@ -397,7 +470,7 @@ export class LiveCli extends LiveCliSession implements SessionControl {
     const config: ConversationConfig = {
       model: this.model,
       maxOutputTokens: this.maxOutputTokens,
-      contextWindowTokens: 200_000,
+      contextWindowTokens: contextWindowForModel(this.model),
       compactionThreshold: this.compactionThreshold,
       keepRecentOnCompact: this.keepRecentOnCompact,
       toolOutputBudgetChars: this.toolOutputBudgetChars,
@@ -443,10 +516,6 @@ export class LiveCli extends LiveCliSession implements SessionControl {
       untrustedReferenceParts,
     })
 
-    this.currentAbort = new AbortController()
-    if (this.session) {
-      await this.session.append({ kind: 'user_message', content: input })
-    }
     const { askUser, ...promptCallbacks } = this.interaction.turnCallbacks(sink !== null)
     const permissions: PermissionDeps = {
       ...promptCallbacks,
@@ -466,7 +535,7 @@ export class LiveCli extends LiveCliSession implements SessionControl {
       askUser,
       ...permissions,
       permissionMode: this.permissionMode,
-      signal: this.currentAbort.signal,
+      signal,
       spinePrompt: spinePrompt({ terseMode: this.terseMode, budget: this.getBudgetControls(), taskFocus: 'sub-agent' }),
       compactionSummarizer: this.buildCompactionSummarizer(),
       workspaceRoots,
@@ -484,6 +553,7 @@ export class LiveCli extends LiveCliSession implements SessionControl {
 
     try {
       const completionPolicy = options.completionPolicy ?? (options.verify ? this.createCompletionPolicy() : undefined)
+      let promptPending = true
       for await (const event of this.runtime.run({
         userMessage: input,
         priorMessages: this.messages,
@@ -493,6 +563,11 @@ export class LiveCli extends LiveCliSession implements SessionControl {
         runState: options.resume ? (this.runState ?? undefined) : undefined,
         resume: options.resume,
       })) {
+        // Forced compaction precedes the prompt; threshold compaction follows it.
+        if (promptPending && event.kind === 'run_state') {
+          await this.session?.append({ kind: 'user_message', content: input })
+          promptPending = false
+        }
         await this.handleEvent(event)
         if (event.kind === 'text') {
           assistantText += event.delta
@@ -536,9 +611,6 @@ export class LiveCli extends LiveCliSession implements SessionControl {
         this.interaction.spinner.stop()
         process.stdout.write(renderErrorLine(message) + '\n')
       }
-    } finally {
-      this.fileUndo.endTurn()
-      this.currentAbort = null
     }
     return { ok: doneReason === 'stop', reason: doneReason ?? 'error' }
   }
@@ -569,13 +641,7 @@ export class LiveCli extends LiveCliSession implements SessionControl {
         this.fireLifecycle('SubagentStop', { toolCallId: event.result.id, isError: event.result.isError })
       }
     }
-    if (event.kind === 'compacted') {
-      // The runtime compacts atomically, then emits this. Fire PreCompact then
-      // PostCompact as ordered notifications around that boundary.
-      const stats = { droppedMessageCount: event.droppedMessageCount, tokensSaved: event.tokensSaved }
-      this.fireLifecycle('PreCompact', stats)
-      this.fireLifecycle('PostCompact', stats)
-    }
+    if (event.kind === 'compacted') this.notifyCompaction(event)
 
     if (this.eventSink) {
       this.eventSink(event)
@@ -584,8 +650,16 @@ export class LiveCli extends LiveCliSession implements SessionControl {
     }
 
     if (this.session) {
-      await this.session.append(event)
+      await this.session.append(
+        event.kind === 'compacted' ? { ...event, retainedMessages: this.runtime?.getFinalMessages() } : event,
+      )
     }
+  }
+
+  private notifyCompaction(event: CompactedEvent): void {
+    const stats = { droppedMessageCount: event.droppedMessageCount, tokensSaved: event.tokensSaved }
+    this.fireLifecycle('PreCompact', stats)
+    this.fireLifecycle('PostCompact', stats)
   }
 
   /** k=3 reviewers run in the existing bounded pool, without write capability. */
@@ -614,7 +688,7 @@ export class LiveCli extends LiveCliSession implements SessionControl {
       {
         model: this.model,
         maxOutputTokens: 2048,
-        contextWindowTokens: 200_000,
+        contextWindowTokens: contextWindowForModel(this.model),
         compactionThreshold: this.compactionThreshold,
         keepRecentOnCompact: this.keepRecentOnCompact,
         toolOutputBudgetChars: this.toolOutputBudgetChars,

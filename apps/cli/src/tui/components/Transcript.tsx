@@ -6,12 +6,14 @@ import { useColumns } from '../columns'
 import { PANEL_WIDTH } from './Factory'
 import { THEME } from '../theme'
 import { TranscriptRowView } from '../transcript/TranscriptRowView'
+import { isOldTool, transcriptWindow } from '../transcript/window'
 
 export { splitPreviewLines, summarizeToolArgs, TranscriptRowView } from '../transcript/TranscriptRowView'
 
-export const TOOL_ROW_DIM_AFTER_MS = 5_000
+export { TOOL_ROW_DIM_AFTER_MS } from '../transcript/window'
 
 export interface TranscriptProps {
+  readonly theme?: typeof THEME
   readonly left?: React.ReactNode
   readonly right?: React.ReactNode
   readonly rows: readonly TranscriptRow[]
@@ -30,7 +32,7 @@ export interface TranscriptProps {
 
 // Only commit a contiguous immutable prefix. Committing a later result before
 // its call dims would shift Ink's Static cursor and duplicate the result.
-export function Transcript(props: TranscriptProps): React.ReactElement {
+export const Transcript = React.memo(function Transcript(props: TranscriptProps): React.ReactElement {
   const { rows, left, right, banner, generation } = props
   const cols = useColumns()
   const stacked = cols < 110
@@ -38,32 +40,9 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
   const width = cols - inset - (!stacked && right ? PANEL_WIDTH : 0)
   const now = Date.now()
   const [, repaint] = React.useReducer((n) => n + 1, 0)
-  let expires = Infinity
-  let end = rows.length
-  let collapsible = false
-  let response = false
   const cursor = React.useRef({ generation, end: 0 })
   const start = generation === cursor.current.generation ? cursor.current.end : 0
-  for (let i = rows.length - 1; i >= start; i--) {
-    const row = rows[i]
-    if (!response && row.kind === 'assistant') {
-      end = i
-      response = true
-    }
-    if (row.kind === 'user' || row.kind === 'tool_call') response = true
-    if (row.id === props.streamingRowId || (row.kind === 'reasoning' && row.endedAt === null)) end = i
-    if (row.kind === 'tool_call') {
-      if (row.streaming) end = i
-      else if (row.completedAt && !isOldTool(row, now)) {
-        end = i
-        expires = Math.min(expires, row.completedAt + TOOL_ROW_DIM_AFTER_MS + 1)
-      }
-    }
-    if (!collapsible && (row.kind === 'tool_result' || row.kind === 'reasoning')) {
-      end = i
-      collapsible = true
-    }
-  }
+  const { end, expires } = transcriptWindow(rows, start, props.streamingRowId, now)
   React.useLayoutEffect(() => {
     cursor.current = { generation, end }
   }, [generation, end])
@@ -112,7 +91,7 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
                 width={width}
                 streaming={row.id === props.streamingRowId}
                 dim={isOldTool(row, now)}
-                theme={THEME}
+                theme={props.theme ?? THEME}
                 generation={generation}
               />
             </Box>
@@ -122,11 +101,4 @@ export function Transcript(props: TranscriptProps): React.ReactElement {
       </Box>
     </>
   )
-}
-
-function isOldTool(row: TranscriptRow, now: number): boolean {
-  if (row.kind !== 'tool_call') return false
-  if (row.streaming) return false
-  if (!row.completedAt) return false
-  return now - row.completedAt > TOOL_ROW_DIM_AFTER_MS
-}
+})

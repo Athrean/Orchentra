@@ -45,7 +45,7 @@ export type TranscriptRow =
       completedAt?: number
     }
   | { kind: 'tool_result'; id: string; name?: string; preview: string; isError: boolean; expanded: boolean }
-  | { kind: 'system'; id: string; text: string; tone?: 'info' | 'warn' }
+  | { kind: 'system'; id: string; text: string; pending?: boolean; tone?: 'info' | 'warn' }
   | { kind: 'stream'; id: string; text: string; label?: string }
   | { kind: 'error'; id: string; message: string }
   | { kind: 'done'; id: string; steps: number; usage: UsageTotals; model: string }

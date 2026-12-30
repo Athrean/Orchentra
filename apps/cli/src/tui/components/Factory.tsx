@@ -90,7 +90,16 @@ export function useFactory(
   cwd: string,
   cols: number,
   workers?: Record<string, string[]>,
-) {
+  showCost = false,
+): {
+  session: string
+  stats: ReturnType<NonNullable<LiveCli['getContextStats']>> | undefined
+  tasks: ReturnType<NonNullable<LiveCli['listTaskSummaries']>>
+  toggle: (command: ViewCommand) => void
+  swarm: React.ReactElement | null
+  left: React.ReactElement | null
+  right: React.ReactElement | null
+} {
   const [view, setView] = useState({ zen: undefined as boolean | undefined, left: true, right: true, swarm: false })
   const zen = view.zen ?? cols < 110
   const left = !zen && view.left
@@ -117,7 +126,7 @@ export function useFactory(
   const session = cli.getSessionId()
   const stats = useMemo(
     () => cli.getContextStats?.(),
-    [cli, session, state.turn.state, state.turn.tokens, state.screenGeneration],
+    [cli, session, state.model, state.turn.state, state.turn.tokens, state.screenGeneration, state.transcript.length],
   )
   const [tick, refresh] = useState(0)
   const tasks = useMemo(
@@ -141,8 +150,8 @@ export function useFactory(
   const percent = stats?.contextWindowTokens ? Math.round((100 * stats.estimatedTokens) / stats.contextWindowTokens) : 0
   const filled = Math.min(10, Math.max(0, Math.round(percent / 10)))
   const cost = useMemo(
-    () => (right ? estimatedCostUsd(state.turn.tokens, state.model) : undefined),
-    [right, state.turn.tokens, state.model],
+    () => (right && showCost ? estimatedCostUsd(state.turn.tokens, state.model) : undefined),
+    [right, showCost, state.turn.tokens, state.model],
   )
   const agents = useMemo(
     () => <Agents tasks={tasks} swarm={view.swarm} workers={Object.values(workers ?? {}).flat()} />,
@@ -170,7 +179,7 @@ export function useFactory(
           <Text dimColor>{'─'.repeat(10 - filled)}</Text> ctx {percent}%
         </Text>
         {state.turn.startedAt !== null && <Rate turn={state.turn} />}
-        <Text>Cost {cost === undefined ? '—' : formatUsd(cost)}</Text>
+        {cost !== undefined && <Text>Cost {formatUsd(cost)}</Text>}
       </Box>
     ) : null,
   }

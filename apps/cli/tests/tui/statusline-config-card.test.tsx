@@ -5,16 +5,16 @@ import { DEFAULT_STATUSLINE_CONFIG, type StatuslineConfig } from '../../src/stat
 import { StatuslineConfigCard } from '../../src/tui/components/StatuslineConfigCard'
 
 describe('StatuslineConfigCard', () => {
-  test('renders supported and unavailable Codex-style options', () => {
+  test('renders supported quota options', () => {
     const { lastFrame } = render(
       <StatuslineConfigCard current={DEFAULT_STATUSLINE_CONFIG} onSave={() => {}} onCancel={() => {}} />,
     )
     const out = lastFrame() ?? ''
     expect(out).toContain('Configure Status Line')
-    expect(out).toContain('Current: model-with-reasoning, current-dir, git-branch, context-used +4 more')
+    expect(out).toContain('Current: model-with-reasoning, current-dir, git-branch, context-used +5 more')
     expect(out).toContain('model-with-reasoning')
     expect(out).toContain('five-hour-limit')
-    expect(out).toContain('(unavailable)')
+    expect(out).not.toMatch(/five-hour-limit.*\(unavailable\)/)
     expect(out).toContain('enter to apply now')
   })
 

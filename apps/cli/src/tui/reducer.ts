@@ -161,13 +161,13 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
     case 'transcript/system-update': {
       const next = state.transcript.map((row) => {
         if (row.id !== action.id || row.kind !== 'system') return row
-        return { ...row, text: action.text, tone: action.tone ?? row.tone }
+        return { ...row, pending: false, text: action.text, tone: action.tone ?? row.tone }
       })
       return { ...state, transcript: next }
     }
 
     case 'transcript/clear':
-      return { ...state, transcript: [] }
+      return { ...state, transcript: [], streamingRowId: null, screenGeneration: state.screenGeneration + 1 }
 
     case 'session/clear-visible': {
       const transcript: TranscriptRow[] = action.note
@@ -198,13 +198,8 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
       return { ...state, transcript: [...state.transcript, row], streamingRowId: action.rowId }
     }
 
-    case 'transcript/stream-append': {
-      const next = state.transcript.map((row) => {
-        if (row.id !== action.rowId || row.kind !== 'assistant') return row
-        return { ...row, text: row.text + action.delta }
-      })
-      return { ...state, transcript: next }
-    }
+    case 'transcript/stream-append':
+      return appendDelta(state, 'assistant', action.rowId, action.delta)
 
     case 'transcript/stream-end':
       return { ...state, streamingRowId: null }
@@ -214,13 +209,8 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
       return { ...state, transcript: [...state.transcript, row], streamingRowId: action.rowId }
     }
 
-    case 'transcript/system-stream-append': {
-      const next = state.transcript.map((row) => {
-        if (row.id !== action.rowId || row.kind !== 'stream') return row
-        return { ...row, text: row.text + action.delta }
-      })
-      return { ...state, transcript: next }
-    }
+    case 'transcript/system-stream-append':
+      return appendDelta(state, 'stream', action.rowId, action.delta)
 
     case 'transcript/system-stream-end':
       return { ...state, streamingRowId: null }
@@ -237,13 +227,8 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
       return { ...state, transcript: [...state.transcript, row], streamingRowId: action.rowId }
     }
 
-    case 'transcript/reasoning-append': {
-      const next = state.transcript.map((row) => {
-        if (row.id !== action.rowId || row.kind !== 'reasoning') return row
-        return { ...row, text: row.text + action.delta }
-      })
-      return { ...state, transcript: next }
-    }
+    case 'transcript/reasoning-append':
+      return appendDelta(state, 'reasoning', action.rowId, action.delta)
 
     case 'transcript/reasoning-end': {
       const next = state.transcript.map((row) => {
@@ -266,10 +251,10 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
         }
         return { ...state, transcript: [...state.transcript, row] }
       }
-      const next = state.transcript.map((row, i) => {
-        if (i !== existingIdx || row.kind !== 'tool_call') return row
-        return { ...row, input: row.input + action.delta, streaming: true }
-      })
+      const row = state.transcript[existingIdx]
+      if (row.kind !== 'tool_call') return state
+      const next = state.transcript.slice()
+      next[existingIdx] = { ...row, input: row.input + action.delta, streaming: true }
       return { ...state, transcript: next }
     }
 
@@ -382,8 +367,11 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
       return { ...state, turn: { ...state.turn, state: 'cancelling' } }
 
     case 'turn/end':
+      // A hook or tool call interrupted by an abort never reports back; a row
+      // left pending or streaming would hold itself and everything after it out of scrollback forever.
       return {
         ...state,
+        transcript: settlePendingRows(state.transcript),
         streamingRowId: null,
         turn: { state: 'idle', startedAt: null, tokens: state.turn.tokens, verb: null },
       }
@@ -455,10 +443,35 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
   }
 }
 
+function settlePendingRows(rows: readonly TranscriptRow[]): readonly TranscriptRow[] {
+  if (!rows.some(isUnsettled)) return rows
+  return rows.map((row) => {
+    if (!isUnsettled(row)) return row
+    return row.kind === 'system' ? { ...row, pending: false } : { ...row, streaming: false }
+  })
+}
+
+function isUnsettled(row: TranscriptRow): row is Extract<TranscriptRow, { kind: 'system' | 'tool_call' }> {
+  return (row.kind === 'system' && row.pending === true) || (row.kind === 'tool_call' && row.streaming === true)
+}
+
 function clampCursor(cursor: number, buffer: string): number {
   if (cursor < 0) return 0
   if (cursor > buffer.length) return buffer.length
   return cursor
+}
+
+// Deltas usually target the last row, but tool events may interleave.
+// Copy the array once without invoking a callback for every historical row.
+function appendDelta(state: TuiState, kind: 'assistant' | 'stream' | 'reasoning', id: string, delta: string): TuiState {
+  for (let i = state.transcript.length - 1; i >= 0; i--) {
+    const row = state.transcript[i]
+    if (row.id !== id || row.kind !== kind) continue
+    const transcript = state.transcript.slice()
+    transcript[i] = { ...row, text: row.text + delta }
+    return { ...state, transcript }
+  }
+  return state
 }
 
 // Locate the streaming `tool_call` row that matches the Anthropic `tool_use_id`

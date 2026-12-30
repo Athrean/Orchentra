@@ -146,12 +146,12 @@ describe('session-config: activeRepo', () => {
     setActiveRepo('acme/api')
     setStatuslineConfig({
       useThemeColors: false,
-      fields: ['model', 'weekly-limit', 'context-used', 'model'],
+      fields: ['model', 'weekly-limit', 'pull-request-number', 'context-used', 'model'],
     })
 
     expect(getStatuslineConfig()).toEqual({
       useThemeColors: false,
-      fields: ['model', 'context-used'],
+      fields: ['model', 'weekly-limit', 'context-used'],
     })
     expect(getActiveRepo()).toBe('acme/api')
   })
