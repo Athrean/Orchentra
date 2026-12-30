@@ -34,6 +34,7 @@ async function collect(iter: AsyncIterable<ProviderStreamEvent>): Promise<Provid
 
 describe('CodexBackendProvider', () => {
   const originalFetch = globalThis.fetch
+  const originalCodexHome = process.env['CODEX_HOME']
   const originalConfigHome = process.env['XDG_CONFIG_HOME']
   const originalOpenAiKey = process.env['OPENAI_API_KEY']
   let configHome: string
@@ -41,6 +42,7 @@ describe('CodexBackendProvider', () => {
   beforeEach(() => {
     configHome = mkdtempSync(join(tmpdir(), 'codex-backend-test-'))
     process.env['XDG_CONFIG_HOME'] = configHome
+    delete process.env['CODEX_HOME']
     delete process.env['OPENAI_API_KEY']
     // A ChatGPT-backend login: access token, no api key, source marker.
     saveCredential('openai', {
@@ -53,6 +55,8 @@ describe('CodexBackendProvider', () => {
   afterEach(() => {
     globalThis.fetch = originalFetch
     rmSync(configHome, { recursive: true, force: true })
+    if (originalCodexHome === undefined) delete process.env['CODEX_HOME']
+    else process.env['CODEX_HOME'] = originalCodexHome
     if (originalConfigHome === undefined) delete process.env['XDG_CONFIG_HOME']
     else process.env['XDG_CONFIG_HOME'] = originalConfigHome
     if (originalOpenAiKey === undefined) delete process.env['OPENAI_API_KEY']

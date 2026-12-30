@@ -8,6 +8,7 @@ import { saveCredential } from '../src/credential-store'
 import { CODEX_CHATGPT_SOURCE } from '../src/openai/codex-oauth'
 
 const ENV_KEYS = [
+  'CODEX_HOME',
   'XDG_CONFIG_HOME',
   'ANTHROPIC_API_KEY',
   'ANTHROPIC_AUTH_TOKEN',
