@@ -19,14 +19,11 @@ const PURE_READ = new Set([
   'cat',
   'head',
   'tail',
-  'less',
-  'more',
   'wc',
   'ls',
   'find',
   'grep',
   'rg',
-  'awk',
   'sed',
   'echo',
   'printf',
@@ -51,7 +48,6 @@ const PURE_READ = new Set([
   'tr',
   'cut',
   'paste',
-  'tee',
   'test',
   'true',
   'false',
@@ -63,13 +59,11 @@ const PURE_READ = new Set([
   'sha256sum',
   'md5sum',
   'b3sum',
-  'xxd',
   'hexdump',
   'od',
   'strings',
   'tree',
   'jq',
-  'yq',
 ])
 
 const GIT_READ_SUBCOMMANDS = new Set([
@@ -80,7 +74,6 @@ const GIT_READ_SUBCOMMANDS = new Set([
   'branch',
   'tag',
   'remote',
-  'fetch',
   'ls-files',
   'ls-tree',
   'cat-file',
@@ -88,7 +81,6 @@ const GIT_READ_SUBCOMMANDS = new Set([
   'describe',
   'shortlog',
   'blame',
-  'reflog',
   'config',
 ])
 
@@ -112,32 +104,193 @@ export function isBashReadOnly(command: string): boolean {
     !!scan &&
     !scan.outputRedirect &&
     scan.commands.length > 0 &&
-    isReadOnlyCommand(command) &&
     scan.commands.every(isReadOnlyCommand)
   )
 }
 
+const MUTATING_FIND_ACTIONS = new Set([
+  '-delete',
+  '-exec',
+  '-execdir',
+  '-ok',
+  '-okdir',
+  '-fprint',
+  '-fprint0',
+  '-fprintf',
+  '-fls',
+])
+
+const GIT_BRANCH_MUTATING_LONG = new Set([
+  '--delete',
+  '--move',
+  '--copy',
+  '--set-upstream-to',
+  '--unset-upstream',
+  '--set-upstream',
+  '--edit-description',
+  '--force',
+])
+
+const GIT_BRANCH_READ_VALUE_LONG = new Set([
+  '--contains',
+  '--no-contains',
+  '--merged',
+  '--no-merged',
+  '--points-at',
+  '--list',
+  '--format',
+  '--sort',
+])
+
+const GIT_BRANCH_READ_FLAG_LONG = new Set([
+  '--all',
+  '--remotes',
+  '--show-current',
+  '--color',
+  '--no-color',
+  '--column',
+  '--no-column',
+  '--ignore-case',
+  '--omit-empty',
+  '--abbrev',
+  '--no-abbrev',
+  '--verbose',
+  '--quiet',
+  '--help',
+])
+
 function isReadOnlyCommand(command: string): boolean {
-  if (hasUnsafeFragment(command)) return false
   const tokens = commandTokens(command)
   const head = tokens[0]
   if (!head) return false
-  if (head === 'git') {
-    const sub = tokens[1] ?? ''
-    return GIT_READ_SUBCOMMANDS.has(sub)
+  const args = tokens.slice(1)
+  // Expansion can manufacture options that were absent during tokenization.
+  if (['find', 'env', 'sort', 'sed', 'git', 'gh', 'rg'].includes(head) && /[{$`]/.test(command)) return false
+  if (head === 'git') return isReadOnlyGit(args)
+  if (head === 'gh') return isReadOnlyGh(args)
+  if (!PURE_READ.has(head)) return false
+  switch (head) {
+    case 'uniq':
+      return args.length === 0
+    case 'rg':
+      return !args.some((arg) => arg.startsWith('--pre') || arg.startsWith('--host'))
+    case 'find':
+      return !args.some((arg) => MUTATING_FIND_ACTIONS.has(arg))
+    case 'env':
+      return isReadOnlyEnv(args)
+    case 'sort':
+      return isReadOnlySort(args)
+    case 'sed':
+      return isReadOnlySed(args)
+    default:
+      return true
   }
-  if (head === 'gh') {
-    const sub = tokens[1] ?? ''
-    if (!GH_READ_SUBCOMMANDS.has(sub)) return false
-    const allowedVerbs = GH_READ_VERBS_FOR_SUBCOMMAND[sub]
-    if (!allowedVerbs) return false
-    const verb = tokens[2] ?? ''
-    return allowedVerbs.has(verb)
-  }
-  return PURE_READ.has(head)
 }
 
-function hasUnsafeFragment(command: string): boolean {
-  if (command.includes('-i ') || command.includes('--in-place')) return true
-  return false
+function isReadOnlyGit(args: readonly string[]): boolean {
+  const sub = args[0] ?? ''
+  if (!GIT_READ_SUBCOMMANDS.has(sub)) return false
+  const rest = args.slice(1)
+  if (rest.some((arg) => arg.startsWith('--out') || arg.startsWith('--ext-diff') || arg.startsWith('--textconv'))) return false
+  if (sub === 'tag') return rest.every((arg) => ['-l', '--list'].includes(arg))
+  if (sub === 'remote') return rest.every((arg) => ['-v', '--verbose'].includes(arg))
+  if (sub === 'config') {
+    return (rest.length === 1 && ['-l', '--list'].includes(rest[0]!)) ||
+      (rest.length === 2 && ['--get', '--get-all'].includes(rest[0]!) && !rest[1]!.startsWith('-'))
+  }
+  if (sub === 'branch') return isReadOnlyGitBranch(args.slice(1))
+  return true
+}
+
+function isReadOnlyGitBranch(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!
+    if (arg === '--') return i === args.length - 1
+    if (arg.startsWith('--')) {
+      const name = arg.split('=', 1)[0] ?? ''
+      if (GIT_BRANCH_MUTATING_LONG.has(name)) return false
+      if (GIT_BRANCH_READ_VALUE_LONG.has(name)) {
+        if (!arg.includes('=') && i + 1 < args.length && !args[i + 1]!.startsWith('-')) i += 1
+        continue
+      }
+      if (GIT_BRANCH_READ_FLAG_LONG.has(name)) continue
+      return false
+    }
+    if (arg.startsWith('-') && arg.length > 1) {
+      const flags = arg.slice(1)
+      if (Array.from(flags).some((flag) => 'dDmMcCfu'.includes(flag))) return false
+      if (Array.from(flags).some((flag) => !'arvli'.includes(flag))) return false
+      if (flags.includes('l') && i + 1 < args.length && !args[i + 1]!.startsWith('-')) i += 1
+      continue
+    }
+    return false
+  }
+  return true
+}
+
+function isReadOnlyGh(args: readonly string[]): boolean {
+  const sub = args[0] ?? ''
+  if (!GH_READ_SUBCOMMANDS.has(sub)) return false
+  const allowedVerbs = GH_READ_VERBS_FOR_SUBCOMMAND[sub]
+  if (!allowedVerbs) return false
+  const verb = args[1] ?? ''
+  return allowedVerbs.has(verb)
+}
+
+function isReadOnlyEnv(args: readonly string[]): boolean {
+  for (let i = 0; i < args.length; i += 1) {
+    const arg = args[i]!
+    if (arg === '--') return i === args.length - 1
+    if (arg === '-') continue
+    if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(arg)) continue
+    if (arg.startsWith('--')) {
+      const name = arg.split('=', 1)[0] ?? ''
+      if (name === '--unset' || name === '--chdir') {
+        if (arg.includes('=')) continue
+        if (i + 1 >= args.length) return false
+        i += 1
+        continue
+      }
+      if (name === '--ignore-environment' || name === '--null' || name === '--debug') {
+        if (arg.includes('=')) return false
+        continue
+      }
+      if (arg === '--help' || arg === '--version') continue
+      return false
+    }
+    if (arg.startsWith('-') && arg.length > 1) {
+      for (let j = 1; j < arg.length; j += 1) {
+        const flag = arg[j]!
+        if (flag === 'i' || flag === '0' || flag === 'v') continue
+        if (flag === 'u' || flag === 'C') {
+          if (j === arg.length - 1) {
+            if (i + 1 >= args.length) return false
+            i += 1
+          }
+          break
+        }
+        return false
+      }
+      continue
+    }
+    return false
+  }
+  return true
+}
+
+function isReadOnlySort(args: readonly string[]): boolean {
+  for (const arg of args) {
+    if (arg.startsWith('--o') || arg.startsWith('--co')) return false
+    if (arg.startsWith('-') && !arg.startsWith('--') && arg.slice(1).includes('o')) return false
+  }
+  return true
+}
+
+function isReadOnlySed(args: readonly string[]): boolean {
+  const index = args[0] === '-n' ? 1 : 0
+  const script = args[index] ?? ''
+  // Only simple print ranges and substitutions. Additional options can supply
+  // another script, and arbitrary sed programs can write files or run commands.
+  if (args.slice(index + 1).some((arg) => arg.startsWith('-'))) return false
+  return /^\d+(?:,\d+)?p$/.test(script) || /^s\/[^/\\\r\n]*\/[^/\\\r\n]*\/[gpI0-9]*$/.test(script)
 }

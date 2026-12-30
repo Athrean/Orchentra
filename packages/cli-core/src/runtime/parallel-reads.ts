@@ -1,3 +1,9 @@
+import {
+  canEffectsRunConcurrently,
+  inferToolEffects,
+  isEffectParallelCommutative,
+  type CapabilityEffect,
+} from '../permissions/effects'
 import type { RuntimeBudget } from './budget'
 import type { ToolCall } from './events'
 import { ProgramOperationScheduler } from './program-scheduler'
@@ -30,8 +36,13 @@ export async function startParallelReads(
   budget: RuntimeBudget,
 ): Promise<ParallelBatch | undefined> {
   const batch: ToolCall[] = []
+  let previousEffects: ReadonlySet<CapabilityEffect> | undefined
   for (const call of calls) {
-    if (!canOverlap(host, call.name) || !(await allowedWithoutPrompt(host, call, budget))) break
+    const nextEffects = parallelEffects(host, call)
+    if (!nextEffects) break
+    if (previousEffects && !canEffectsRunConcurrently(previousEffects, nextEffects)) break
+    if (!(await allowedWithoutPrompt(host, call, budget))) break
+    previousEffects = nextEffects
     batch.push(call)
   }
   if (batch.length < 2) return undefined
@@ -64,10 +75,14 @@ export async function startParallelReads(
   }
 }
 
-function canOverlap(host: ToolDispatchHost, name: string): boolean {
-  const scheduling = normalizeToolScheduling(host.deps.tools.scheduling?.(name))
+function parallelEffects(host: ToolDispatchHost, call: ToolCall): ReadonlySet<CapabilityEffect> | undefined {
+  const scheduling = normalizeToolScheduling(host.deps.tools.scheduling?.(call.name))
   // Context reads are in-memory, and they append trace events while they run.
-  if (!isParallelSafe(scheduling) || scheduling.resourceClass === 'context') return false
+  if (!isParallelSafe(scheduling) || scheduling.resourceClass === 'context') return undefined
+  // Registry facts cannot override a built-in barrier or a mutating command.
+  const effects = inferToolEffects(call, scheduling)
+  if (!isEffectParallelCommutative(effects)) return undefined
   // Hooks are arbitrary commands that may rely on running one call at a time.
-  return host.deps.hookRunner?.allowsSpeculativeTool(name) !== false
+  if (host.deps.hookRunner?.allowsSpeculativeTool(call.name) === false) return undefined
+  return effects
 }

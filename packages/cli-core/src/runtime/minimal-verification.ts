@@ -1,3 +1,4 @@
+import { inferToolEffects } from '../permissions/effects'
 import type { ToolResultPayload } from './events'
 import type { ExecutionProfile } from './execution-profile'
 import { resultMutatesWorkspace } from './run-state'
@@ -58,14 +59,18 @@ export class MinimalVerificationTracker {
   private readonly pendingPty = new Map<string, PendingKind>()
 
   record(toolName: string, result: ToolResultPayload, input?: unknown): void {
-    const isShell = toolName === 'bash' || toolName === 'pty'
+    const effects = inferToolEffects({ name: toolName, input })
+    const isPty = effects.has('pty:session')
+    const isShell = toolName === 'bash' || isPty
     const { action, session = 'main' } = (input ?? {}) as { action?: string; session?: string }
     const data = result.data as ShellData | null | undefined
     const running = data?.state === 'running'
-    // Mutation comes first: a shell command that writes files is an edit, not a check.
-    if (resultMutatesWorkspace(result)) {
+    // A successful file edit counts even without artifacts. Shell capabilities are
+    // only an upper bound: test runners can require write access without editing.
+    const fileEdit = effects.has('fs:write') && !effects.has('proc:exec') && !result.isError
+    if (fileEdit || resultMutatesWorkspace(result)) {
       this.recordMutation(isShell && shellFailed(result))
-      if (toolName === 'pty') {
+      if (isPty) {
         if (running) this.pendingPty.set(session, 'mutate')
         else this.pendingPty.delete(session)
       }
@@ -73,7 +78,7 @@ export class MinimalVerificationTracker {
     }
     // A refused or blocked command returns an error with no data: it never ran.
     if (!isShell || !data) return
-    if (toolName === 'pty') {
+    if (isPty) {
       // Opening or closing a session checks nothing and drops its running command.
       // A dropped mutation may have changed files until now, as if it had just finished.
       if (action !== 'write' && action !== 'read') {
