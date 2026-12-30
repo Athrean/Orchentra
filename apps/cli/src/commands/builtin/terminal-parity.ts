@@ -107,7 +107,7 @@ export class AddDirCommand implements CommandHandler {
     if (!statSync(next).isDirectory()) return note(ctx, `Not a directory: ${target}`, 'warn')
 
     const before = new Set(roots.map((root) => resolve(root)))
-    addRoot(next)
+    addRoot.call(ctx.session, next)
     return note(
       ctx,
       before.has(resolve(next)) ? `Read root already added: ${prettyCwd(next)}` : `Added read root: ${prettyCwd(next)}`,
@@ -206,7 +206,7 @@ export class RewindCommand implements CommandHandler {
     if (!confirmed) {
       const preview = ctx.session.previewRewindTurns
       if (!preview) return note(ctx, 'This runtime does not support /rewind.', 'warn')
-      const result = await preview(turns)
+      const result = await preview.call(ctx.session, turns)
       if (result.kind === 'empty') return note(ctx, 'Nothing to rewind.', 'warn')
       return renderRewindPreview(ctx, turns, result)
     }
@@ -214,7 +214,7 @@ export class RewindCommand implements CommandHandler {
     const rewind = ctx.session.rewindTurns
     if (!rewind) return note(ctx, 'This runtime does not support /rewind.', 'warn')
 
-    const result = await rewind(turns)
+    const result = await rewind.call(ctx.session, turns)
     if (result.kind === 'empty') return note(ctx, 'Nothing to rewind.', 'warn')
 
     const parts = [`Rewound ${result.turnsDropped} turn${result.turnsDropped === 1 ? '' : 's'} from context`]
@@ -286,7 +286,7 @@ export class ForkCommand implements CommandHandler {
     if (!branch.ok) return note(ctx, branch.message, 'warn')
 
     try {
-      const session = await forkSession()
+      const session = await forkSession.call(ctx.session)
       return note(ctx, `Switched from ${branch.from} to ${branch.to}. Forked session: ${session.sessionId}.`)
     } catch (error) {
       if (branch.from !== 'detached') {

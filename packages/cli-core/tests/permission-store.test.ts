@@ -121,3 +121,34 @@ describe('PermissionStore — workspace persistence', () => {
     })
   })
 })
+
+test('saving appends only the new rule to the latest policy, preserving ask and manual edits', () => {
+  withTempDir((cwd) => {
+    mkdirSync(join(cwd, '.orchentra'))
+    const path = join(cwd, '.orchentra', 'permissions.json')
+    const ask = { tool: 'bash', pattern: 'git push', decision: 'ask' }
+    const manual = { tool: 'bash', pattern: 'rm *', decision: 'deny', note: 'manual' }
+    writeFileSync(path, JSON.stringify({ version: 1, rules: [ask, { ...manual, pattern: 'old' }] }))
+    const store = createPermissionStore({ cwd, now: () => 'today' })
+    writeFileSync(path, JSON.stringify({ version: 1, rules: [ask, manual] }))
+    store.remember({ tool: 'bash', pattern: 'ls', decision: 'allow' })
+    expect(JSON.parse(readFileSync(path, 'utf8')).rules).toEqual([
+      ask,
+      manual,
+      { tool: 'bash', pattern: 'ls', decision: 'allow', addedAt: 'today' },
+    ])
+  })
+})
+
+test('saving warns without overwriting a malformed mid-session edit', () => {
+  withTempDir((cwd) => {
+    const warnings: string[] = []
+    const store = createPermissionStore({ cwd, onWarn: (message) => warnings.push(message) })
+    mkdirSync(join(cwd, '.orchentra'))
+    const path = join(cwd, '.orchentra', 'permissions.json')
+    writeFileSync(path, '{unfinished')
+    store.remember({ tool: 'bash', pattern: 'ls', decision: 'allow' })
+    expect(readFileSync(path, 'utf8')).toBe('{unfinished')
+    expect(warnings[0]).toMatch(/malformed JSON/)
+  })
+})

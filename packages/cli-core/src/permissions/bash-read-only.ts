@@ -115,6 +115,7 @@ export function isBashReadOnly(command: string): boolean {
   if (comparison) return isBashReadOnly(comparison[1]!) && isBashReadOnly(comparison[2]!)
   const syntax = command.replace(/'[^']*'|"(?:[^"\\$`]|\\.)*"|\\./g, 'x').trim()
   if (/['"\\$`{}()*?[#>]/.test(syntax)) return false
+  if (/<\s*\/dev\/(tcp|udp)\//.test(command)) return false
   if (syntax.includes('<') && !/^<\s*[\w./-]+[ \t]+[^<]+$/.test(syntax)) return false
   if (
     syntax
@@ -186,12 +187,14 @@ function isReadOnlyCommand(command: string): boolean {
   // arbitrary executable with the same basename or environment overrides.
   const simple = command
     .replace(/^<\s*[\w./-]+[ \t]+/, '')
-    .replace(/^(?:(?:LANG|LC_ALL|TZ|NO_COLOR|FOO)=[\w./-]+[ \t]+)+/, '')
+    .replace(/^(?:(?:LANG|LC_ALL|TZ|NO_COLOR)=[\w./-]+[ \t]+)+/, '')
   if (simple.split(/[ \t]/, 1)[0] !== head) return false
   if (head === 'git') return isReadOnlyGit(args)
   if (head === 'gh') return isReadOnlyGh(args)
   if (!PURE_READ.has(head)) return false
   switch (head) {
+    case 'file':
+      return !args.some((arg) => /^-[^-]*C/.test(arg) || arg.startsWith('--co'))
     case 'awk': {
       // No general awk programs, external scripts, pipes or redirections.
       const index = /^-F[^\s]$/.test(args[0] ?? '') ? 1 : 0
@@ -436,6 +439,7 @@ function isReadOnlyGitBranch(args: readonly string[]): boolean {
 
 function isReadOnlyGh(args: readonly string[]): boolean {
   const sub = args[0] ?? ''
+  if (sub === 'auth' && args.some((arg) => arg.startsWith('--show-token') || /^-[^-]*t/.test(arg))) return false
   if (!GH_READ_SUBCOMMANDS.has(sub)) return false
   const allowedVerbs = GH_READ_VERBS_FOR_SUBCOMMAND[sub]
   if (!allowedVerbs) return false

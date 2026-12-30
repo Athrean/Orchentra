@@ -121,3 +121,22 @@ test('turn end settles an interrupted streaming tool call so scrollback advances
   expect(state.transcript[0]).toMatchObject({ kind: 'tool_call', streaming: false, input: '{"pa' })
   expect(transcriptWindow(state.transcript, 0, state.streamingRowId, 0).end).toBe(2)
 })
+
+test('turn end settles an aborted reasoning row so it never holds back scrollback', () => {
+  let state = initialState({ model: 'test', mode: 'prompt' })
+  state = reducer(state, { type: 'turn/start' })
+  state = reducer(state, { type: 'transcript/reasoning-begin', rowId: 'r', startedAt: 1 })
+  state = reducer(state, { type: 'transcript/reasoning-append', rowId: 'r', delta: 'half a thought' })
+  // Enough later rows to push the reasoning row out of the collapsible window.
+  for (const row of notes(LIVE_HISTORY_ROWS)) state = reducer(state, { type: 'transcript/push', row })
+  expect(transcriptWindow(state.transcript, 0, null, 0).end).toBe(0)
+
+  const before = Date.now()
+  state = reducer(state, { type: 'turn/end' })
+  const row = state.transcript[0]
+  if (row.kind !== 'reasoning') throw new Error('expected a reasoning row')
+  expect(row.endedAt).toBeGreaterThanOrEqual(before)
+  expect(row.endedAt).toBeLessThanOrEqual(Date.now())
+  expect(row.text).toBe('half a thought')
+  expect(transcriptWindow(state.transcript, 0, state.streamingRowId, 0).end).toBe(state.transcript.length)
+})

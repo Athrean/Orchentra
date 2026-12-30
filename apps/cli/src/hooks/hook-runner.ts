@@ -141,7 +141,7 @@ export function createHookRunner(options: HookRunnerOptions): HookRunner {
       for (const hook of hooks) {
         const ctx: HookExecutionContext = { event: 'pre_tool_use', tool: toolName, args }
         const done = report('pre_tool_use', toolName, hook.command)
-        const result = await runHook(hook, ctx, { signal })
+        const result = await runHook(hook, ctx, { cwd: options.cwd, signal })
         done(result.exitCode === 0)
         if (result.exitCode !== 0) {
           const reason = result.stderr.trim() || `${hook.command} exited with code ${result.exitCode}`
@@ -173,7 +173,7 @@ export function createHookRunner(options: HookRunnerOptions): HookRunner {
       const annotations: string[] = []
       for (const hook of hooks) {
         const done = report('post_tool_use', toolName, hook.command)
-        const result = await runHook(hook, ctx, { signal })
+        const result = await runHook(hook, ctx, { cwd: options.cwd, signal })
         done(result.exitCode === 0)
         const stdout = result.stdout.trim()
         if (stdout.length > 0) annotations.push(stdout)
@@ -190,7 +190,7 @@ export function createHookRunner(options: HookRunnerOptions): HookRunner {
 
       const annotations: string[] = []
       for (const hook of hooks) {
-        const result = await runHook(hook, { event, ...payload })
+        const result = await runHook(hook, { event, ...payload }, { cwd: options.cwd })
         const stdout = result.stdout.trim()
         if (stdout.length > 0) annotations.push(stdout)
       }

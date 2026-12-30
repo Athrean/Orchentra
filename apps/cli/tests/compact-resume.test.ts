@@ -98,7 +98,11 @@ test('empty, busy and failed commands leave the active session usable and do not
     const empty = join(dir, 'empty.jsonl')
     writeFileSync(empty, '')
     await expect(cli.resumeSession(empty)).rejects.toThrow('no recoverable history')
-    writeFileSync(join(dir, '.orchentra', 'sessions'), 'not a directory')
+    const origAppend = writer.append.bind(writer)
+    writer.append = async (): Promise<void> => {
+      writer.append = origAppend
+      throw new Error('disk full')
+    }
     await command.execute([], ctx)
     expect(events[2]).toMatchObject({ tone: 'warn' })
     expect(cli.getContextStats()).toEqual(before)

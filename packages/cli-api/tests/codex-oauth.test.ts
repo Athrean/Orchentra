@@ -308,6 +308,266 @@ describe('codex oauth', () => {
     expect(await resolveCodexBackendAuth()).toBeNull()
   })
 
+  test('dedupes concurrent refreshes of the stored credential and cleans up after', async () => {
+    saveCredential('openai', {
+      accessToken: 'stale-access',
+      refreshToken: 'stored-initial',
+      expiresAt: Date.now() - 1000,
+      extra: { source: CODEX_CHATGPT_SOURCE, account_id: 'acc_123' },
+    })
+    const requests: Array<string | null> = []
+    let releaseRefresh: (response: Response) => void = () => {}
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      requests.push(new URLSearchParams(String(init?.body)).get('refresh_token'))
+      if (requests.length === 1) {
+        return new Promise<Response>((resolve) => {
+          releaseRefresh = resolve
+        })
+      }
+      return jsonResponse({ access_token: 'second-access', refresh_token: 'second-rotated', id_token: ID_TOKEN })
+    }) as typeof globalThis.fetch
+
+    const first = resolveCodexBackendAuth()
+    const second = resolveCodexBackendAuth({ forceRefresh: true })
+    // Both calls are in flight before the first refresh settles: only one
+    // OAuth request may be issued for the stored credential.
+    expect(requests).toEqual(['stored-initial'])
+    releaseRefresh(jsonResponse({ access_token: 'fresh-access', refresh_token: 'stored-rotated', id_token: ID_TOKEN }))
+    const expected = { accessToken: 'fresh-access', accountId: 'acc_123' }
+    expect(await Promise.all([first, second])).toEqual([expected, expected])
+    expect(getCredential('openai')?.accessToken).toBe('fresh-access')
+    expect(getCredential('openai')?.refreshToken).toBe('stored-rotated')
+
+    // The settled entry is cleaned up: a later forced refresh issues a fresh
+    // request carrying the rotated refresh token instead of reusing it.
+    expect(await resolveCodexBackendAuth({ forceRefresh: true })).toEqual({
+      accessToken: 'second-access',
+      accountId: 'acc_123',
+    })
+    expect(requests).toEqual(['stored-initial', 'stored-rotated'])
+  })
+
+  test('does not share an in-flight refresh across different CLI logins', async () => {
+    const expiring = (
+      accountId: string,
+      refreshToken: string,
+    ): { access_token: string; refresh_token: string; account_id: string } => ({
+      access_token: fakeJwt({ exp: Math.floor(Date.now() / 1000) + 30 }),
+      refresh_token: refreshToken,
+      account_id: accountId,
+    })
+    const firstHome = writeLogin('first', { tokens: expiring('first', 'first-initial') })
+    const secondHome = writeLogin('second', { tokens: expiring('second', 'second-initial') })
+    const requests: string[] = []
+    const releases = new Map<string, (response: Response) => void>()
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      const token = new URLSearchParams(String(init?.body)).get('refresh_token') ?? ''
+      requests.push(token)
+      return new Promise<Response>((resolve) => {
+        releases.set(token, resolve)
+      })
+    }) as typeof globalThis.fetch
+
+    process.env.CODEX_HOME = firstHome
+    const first = resolveCodexBackendAuth()
+    process.env.CODEX_HOME = secondHome
+    const second = resolveCodexBackendAuth()
+    expect(requests).toEqual(['first-initial', 'second-initial'])
+
+    releases.get('second-initial')?.(jsonResponse({ access_token: 'second-fresh', refresh_token: 'second-rotated' }))
+    expect(await second).toEqual({ accessToken: 'second-fresh', accountId: 'second' })
+    releases.get('first-initial')?.(jsonResponse({ access_token: 'first-fresh', refresh_token: 'first-rotated' }))
+    expect(await first).toEqual({ accessToken: 'first-fresh', accountId: 'first' })
+
+    // Each login kept its own rotated tokens; switching back needs no request.
+    process.env.CODEX_HOME = firstHome
+    expect((await resolveCodexBackendAuth())?.accessToken).toBe('first-fresh')
+    expect(requests).toHaveLength(2)
+  })
+
+  test('does not share an in-flight refresh across different credential stores', async () => {
+    const storeA = mkdtempSync(join(tmpdir(), 'codex-store-a-'))
+    const storeB = mkdtempSync(join(tmpdir(), 'codex-store-b-'))
+    const credential = {
+      accessToken: 'stale-access',
+      refreshToken: 'shared-initial',
+      expiresAt: Date.now() - 1000,
+      extra: { source: CODEX_CHATGPT_SOURCE, account_id: 'acc_123' },
+    }
+    try {
+      process.env.XDG_CONFIG_HOME = storeA
+      saveCredential('openai', credential)
+      process.env.XDG_CONFIG_HOME = storeB
+      saveCredential('openai', credential)
+
+      const requests: Array<string | null> = []
+      const releases: Array<(response: Response) => void> = []
+      globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+        requests.push(new URLSearchParams(String(init?.body)).get('refresh_token'))
+        return new Promise<Response>((resolve) => {
+          releases.push(resolve)
+        })
+      }) as typeof globalThis.fetch
+
+      process.env.XDG_CONFIG_HOME = storeA
+      const first = resolveCodexBackendAuth()
+      process.env.XDG_CONFIG_HOME = storeB
+      const second = resolveCodexBackendAuth()
+      // Identical tokens in different stores must not share a refresh.
+      expect(requests).toEqual(['shared-initial', 'shared-initial'])
+      expect(releases).toHaveLength(2)
+
+      // Settle each refresh under its own store so each persists to its own
+      // store (a refresh settling under the other store would be guarded out).
+      process.env.XDG_CONFIG_HOME = storeA
+      releases[0]?.(
+        jsonResponse({ access_token: 'fresh-a', refresh_token: 'rotated-a', id_token: ID_TOKEN }),
+      )
+      expect(await first).toEqual({ accessToken: 'fresh-a', accountId: 'acc_123' })
+      process.env.XDG_CONFIG_HOME = storeB
+      releases[1]?.(
+        jsonResponse({ access_token: 'fresh-b', refresh_token: 'rotated-b', id_token: ID_TOKEN }),
+      )
+      expect(await second).toEqual({ accessToken: 'fresh-b', accountId: 'acc_123' })
+
+      process.env.XDG_CONFIG_HOME = storeA
+      expect(getCredential('openai')?.accessToken).toBe('fresh-a')
+      expect(getCredential('openai')?.refreshToken).toBe('rotated-a')
+      process.env.XDG_CONFIG_HOME = storeB
+      expect(getCredential('openai')?.accessToken).toBe('fresh-b')
+      expect(getCredential('openai')?.refreshToken).toBe('rotated-b')
+    } finally {
+      rmSync(storeA, { recursive: true, force: true })
+      rmSync(storeB, { recursive: true, force: true })
+    }
+  })
+
+  test('does not persist a refresh after switching credential stores mid-refresh', async () => {
+    const storeA = mkdtempSync(join(tmpdir(), 'codex-store-a-'))
+    const storeB = mkdtempSync(join(tmpdir(), 'codex-store-b-'))
+    try {
+      process.env.XDG_CONFIG_HOME = storeA
+      saveCredential('openai', {
+        accessToken: 'stale-a',
+        refreshToken: 'a-initial',
+        expiresAt: Date.now() - 1000,
+        extra: { source: CODEX_CHATGPT_SOURCE, account_id: 'acc_123' },
+      })
+      process.env.XDG_CONFIG_HOME = storeB
+      saveCredential('openai', {
+        accessToken: 'b-access',
+        refreshToken: 'b-initial',
+        extra: { source: CODEX_CHATGPT_SOURCE, account_id: 'acc_b' },
+      })
+
+      let releaseRefresh: (response: Response) => void = () => {}
+      globalThis.fetch = (async () =>
+        new Promise<Response>((resolve) => {
+          releaseRefresh = resolve
+        })) as typeof globalThis.fetch
+
+      process.env.XDG_CONFIG_HOME = storeA
+      const pending = resolveCodexBackendAuth()
+      process.env.XDG_CONFIG_HOME = storeB
+      releaseRefresh(
+        jsonResponse({ access_token: 'fresh-a', refresh_token: 'rotated-a', id_token: ID_TOKEN }),
+      )
+      await pending
+
+      // The new store keeps its own login; the switched-away store is not
+      // written to either, because the active store no longer matches.
+      expect(getCredential('openai')).toMatchObject({ accessToken: 'b-access', refreshToken: 'b-initial' })
+      process.env.XDG_CONFIG_HOME = storeA
+      expect(getCredential('openai')).toMatchObject({ accessToken: 'stale-a', refreshToken: 'a-initial' })
+    } finally {
+      rmSync(storeA, { recursive: true, force: true })
+      rmSync(storeB, { recursive: true, force: true })
+    }
+  })
+
+  test('does not persist a refresh after signing out mid-refresh', async () => {
+    saveCredential('openai', {
+      accessToken: 'stale-access',
+      refreshToken: 'stored-initial',
+      expiresAt: Date.now() - 1000,
+      extra: { source: CODEX_CHATGPT_SOURCE, account_id: 'acc_123' },
+    })
+    let releaseRefresh: (response: Response) => void = () => {}
+    globalThis.fetch = (async () =>
+      new Promise<Response>((resolve) => {
+        releaseRefresh = resolve
+      })) as typeof globalThis.fetch
+
+    const pending = resolveCodexBackendAuth()
+    expect(logoutCodex()).toBe(true)
+    expect(getCredential('openai')).toBeNull()
+    releaseRefresh(
+      jsonResponse({ access_token: 'fresh-access', refresh_token: 'stored-rotated', id_token: ID_TOKEN }),
+    )
+    await pending
+    expect(getCredential('openai')).toBeNull()
+  })
+
+  test('does not persist a refresh after the account is replaced mid-refresh', async () => {
+    saveCredential('openai', {
+      accessToken: 'stale-access',
+      refreshToken: 'stored-initial',
+      expiresAt: Date.now() - 1000,
+      extra: { source: CODEX_CHATGPT_SOURCE, account_id: 'acc_123' },
+    })
+    let releaseRefresh: (response: Response) => void = () => {}
+    globalThis.fetch = (async () =>
+      new Promise<Response>((resolve) => {
+        releaseRefresh = resolve
+      })) as typeof globalThis.fetch
+
+    const pending = resolveCodexBackendAuth()
+    saveCredential('openai', {
+      accessToken: 'replacement-access',
+      refreshToken: 'replacement-refresh',
+      extra: { source: CODEX_CHATGPT_SOURCE, account_id: 'acc_other' },
+    })
+    releaseRefresh(
+      jsonResponse({ access_token: 'fresh-access', refresh_token: 'stored-rotated', id_token: ID_TOKEN }),
+    )
+    await pending
+    expect(getCredential('openai')).toMatchObject({
+      accessToken: 'replacement-access',
+      refreshToken: 'replacement-refresh',
+    })
+    expect(getCredential('openai')?.extra?.['account_id']).toBe('acc_other')
+  })
+
+  test('issues a fresh request on a same-token sequential retry after the first refresh settles', async () => {
+    saveCredential('openai', {
+      accessToken: 'stale-access',
+      refreshToken: 'same-token',
+      expiresAt: Date.now() - 1000,
+      extra: { source: CODEX_CHATGPT_SOURCE, account_id: 'acc_123' },
+    })
+    const requests: Array<string | null> = []
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      requests.push(new URLSearchParams(String(init?.body)).get('refresh_token'))
+      const n = requests.length
+      // The server does not rotate: the refresh token stays the same, so the
+      // dedupe key is unchanged and only finally-cleanup can free the next try.
+      return jsonResponse({
+        access_token: `fresh-${n}`,
+        refresh_token: 'same-token',
+        id_token: ID_TOKEN,
+      })
+    }) as typeof globalThis.fetch
+
+    expect(await resolveCodexBackendAuth()).toEqual({ accessToken: 'fresh-1', accountId: 'acc_123' })
+    expect(await resolveCodexBackendAuth({ forceRefresh: true })).toEqual({
+      accessToken: 'fresh-2',
+      accountId: 'acc_123',
+    })
+    expect(requests).toEqual(['same-token', 'same-token'])
+    expect(getCredential('openai')?.accessToken).toBe('fresh-2')
+    expect(getCredential('openai')?.refreshToken).toBe('same-token')
+  })
+
   test('imports an existing Codex CLI login from auth.json', () => {
     const codexHomeDir = mkdtempSync(join(tmpdir(), 'codex-home-'))
     process.env['CODEX_HOME'] = codexHomeDir

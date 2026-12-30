@@ -154,8 +154,20 @@ export async function createCliContext(options: CliContextOptions): Promise<CliC
   // The hook adapter is built before the LiveCli it reports into, so route its
   // progress through a mutable holder that we point at the cli once it exists.
   const hookProgress = { emit: (_u: HookProgressUpdate) => {} }
-  const hookRunner = new CliCoreHookAdapter(options.cwd, (u) => hookProgress.emit(u))
-  hookRunner.setExtensionHooks(extensionCatalog.hooks)
+  const createHooks = (cwd: string): CliCoreHookAdapter => {
+    const adapter = new CliCoreHookAdapter(cwd, (u) => hookProgress.emit(u))
+    adapter.setExtensionHooks(extensionCatalog.hooks)
+    return adapter
+  }
+  let activeHooks = createHooks(options.cwd)
+  // LiveCli holds a single runner for its lifetime. Bind each invocation to
+  // the current adapter so an in-flight hook keeps its original workspace.
+  const hookRunner = new Proxy(activeHooks, {
+    get(_target, key) {
+      const value = Reflect.get(activeHooks, key)
+      return typeof value === 'function' ? value.bind(activeHooks) : value
+    },
+  })
 
   const cli = new LiveCli({
     model: initial.model,
@@ -173,6 +185,9 @@ export async function createCliContext(options: CliContextOptions): Promise<CliC
     memoryConfig: config.featureConfig.memory,
     budgetConfig: config.featureConfig.budget,
     hookRunner,
+    onWorkspaceChange(cwd) {
+      activeHooks = createHooks(cwd)
+    },
     executionProfile,
     speculativeToolCalls: config.featureConfig.rlm.speculativeToolCalls,
     maxOutputTokens: options.maxOutputTokens ?? config.featureConfig.maxOutputTokens,
@@ -219,10 +234,11 @@ export async function createCliContext(options: CliContextOptions): Promise<CliC
           ),
         )
       }
-      hookRunner.setExtensionHooks(extensionCatalog.hooks)
+      activeHooks.setExtensionHooks(extensionCatalog.hooks)
       return { skills: extensionCatalog.skills, errors: extensionCatalog.errors }
     },
     async close(): Promise<void> {
+      cli.closePolicyWatcher()
       // Tear down the browser (no zombie Chromium) and any background dev
       // servers and pty shells before the session ends — no zombies.
       await sharedState.browser?.shutdown()

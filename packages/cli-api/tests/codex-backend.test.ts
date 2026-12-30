@@ -26,6 +26,15 @@ function sse(events: Array<Record<string, unknown>>): string {
   return events.map((e) => `data: ${JSON.stringify(e)}\n\n`).join('')
 }
 
+// Eviction is only observable through the provider's per-model maps, so the
+// eviction tests inspect them directly instead of inferring growth indirectly.
+function providerQuotaMaps(provider: CodexBackendProvider): {
+  snapshots: Map<string, unknown>
+  generations: Map<string, number>
+} {
+  return provider as unknown as { snapshots: Map<string, unknown>; generations: Map<string, number> }
+}
+
 async function collect(iter: AsyncIterable<ProviderStreamEvent>): Promise<ProviderStreamEvent[]> {
   const out: ProviderStreamEvent[] = []
   for await (const e of iter) out.push(e)
@@ -213,6 +222,66 @@ describe('CodexBackendProvider', () => {
     saveCredential('openai', { accessToken: 'mock', extra: { source: 'codex-chatgpt', account_id: 'other' } })
     expect(provider.getSubscriptionUsage(modelA)).toEqual({})
     expect(provider.getSubscriptionUsage(modelB)).toEqual({})
+  })
+
+  test('evicts expired quota snapshots and generations when read', async () => {
+    const provider = new CodexBackendProvider()
+    globalThis.fetch = (async (_url: string, init?: RequestInit) => {
+      const model = JSON.parse(init?.body as string).model as string
+      const bucket = model === 'gpt-5-codex' ? 'primary' : 'secondary'
+      const minutes = model === 'gpt-5-codex' ? '300' : '10080'
+      return new Response(sse([{ type: 'response.completed' }]), {
+        headers: {
+          [`x-codex-${bucket}-used-percent`]: '40',
+          [`x-codex-${bucket}-window-minutes`]: minutes,
+          [`x-codex-${bucket}-reset-after-seconds`]: '3600',
+        },
+      })
+    }) as typeof fetch
+    await collect(provider.stream(baseRequest({ model: 'gpt-5-codex' })))
+    await collect(provider.stream(baseRequest({ model: 'gpt-5.5' })))
+    const maps = providerQuotaMaps(provider)
+    expect(maps.snapshots.size).toBe(2)
+    expect(maps.generations.size).toBe(2)
+
+    // Quota windows expire 15 minutes after they are observed (see
+    // readCodexUsage), well before their reset time.
+    const realNow = Date.now
+    Date.now = () => realNow() + 16 * 60_000
+    try {
+      expect(provider.getSubscriptionUsage('gpt-5-codex')).toEqual({})
+      expect(maps.snapshots.size).toBe(0)
+      expect(maps.generations.size).toBe(0)
+    } finally {
+      Date.now = realNow
+    }
+  })
+
+  test('evicts expired quota entries when recording a new observation', async () => {
+    const provider = new CodexBackendProvider()
+    globalThis.fetch = (async () =>
+      new Response(sse([{ type: 'response.completed' }]), {
+        headers: {
+          'x-codex-primary-used-percent': '40',
+          'x-codex-primary-window-minutes': '300',
+          'x-codex-primary-reset-after-seconds': '3600',
+        },
+      })) as typeof fetch
+    await collect(provider.stream(baseRequest({ model: 'gpt-5-codex' })))
+    await collect(provider.stream(baseRequest({ model: 'gpt-5.5' })))
+    const maps = providerQuotaMaps(provider)
+    expect(maps.snapshots.size).toBe(2)
+
+    const realNow = Date.now
+    Date.now = () => realNow() + 16 * 60_000
+    try {
+      await collect(provider.stream(baseRequest({ model: 'gpt-5.6' })))
+      expect([...maps.snapshots.keys()]).toEqual(['gpt-5.6'])
+      expect([...maps.generations.keys()]).toEqual(['gpt-5.6'])
+      expect(provider.getSubscriptionUsage('gpt-5.6').fiveHour?.remainingPercent).toBe(60)
+    } finally {
+      Date.now = realNow
+    }
   })
 
   test('records quota for an in-flight request while another model interleaves', async () => {

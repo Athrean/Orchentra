@@ -5,6 +5,7 @@ import type { HookExecutionContext, HookMatch, HookResult, LifecycleHookContext 
 export const DEFAULT_HOOK_TIMEOUT_MS = 120_000
 
 export interface RunHookOptions {
+  readonly cwd?: string
   readonly signal?: AbortSignal
   readonly timeoutMs?: number
 }
@@ -31,7 +32,7 @@ function killHook(child: ChildProcess): void {
 export function runHook(
   hook: HookMatch,
   context: HookExecutionContext | LifecycleHookContext,
-  { signal, timeoutMs = DEFAULT_HOOK_TIMEOUT_MS }: RunHookOptions = {},
+  { cwd, signal, timeoutMs = DEFAULT_HOOK_TIMEOUT_MS }: RunHookOptions = {},
 ): Promise<HookResult> {
   if (signal?.aborted) {
     return Promise.resolve({ exitCode: -1, stdout: '', stderr: `hook aborted: ${hook.command}`, durationMs: 0 })
@@ -74,7 +75,7 @@ export function runHook(
     if (ownGroup) process.on('SIGINT', onSigint)
 
     try {
-      child = spawn(hook.command, { shell: true, detached: ownGroup })
+      child = spawn(hook.command, { cwd, shell: true, detached: ownGroup })
     } catch (err) {
       finish(-1, err instanceof Error ? err.message : String(err))
       return

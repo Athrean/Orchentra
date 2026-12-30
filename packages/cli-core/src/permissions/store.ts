@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { commandTail } from './classifier'
 import { permissionMatcher } from './pattern'
@@ -37,12 +37,16 @@ export function createPermissionStore(opts: CreatePermissionStoreOptions = {}): 
   const now = opts.now ?? ((): string => new Date().toISOString())
   const onWarn = opts.onWarn ?? ((m: string): void => console.warn(m))
   const filePath = opts.cwd ? join(opts.cwd, ...FILE_REL_PATH) : null
-  const rules: StoredPermissionRule[] = filePath ? loadRules(filePath, onWarn) : []
+  const rules: StoredPermissionRule[] = filePath ? loadRules(readPolicy(filePath, onWarn)?.rules ?? []) : []
 
-  function persist(): void {
+  function persist(rule: StoredPermissionRule): void {
     if (!filePath) return
+    // The session view omits ask rules and may predate manual edits.
+    const policy = readPolicy(filePath, onWarn)
+    if (!policy) return
+    policy.rules.push(rule)
     mkdirSync(dirname(filePath), { recursive: true })
-    writeFileSync(filePath, JSON.stringify({ version: SCHEMA_VERSION, rules }, null, 2) + '\n', 'utf8')
+    writeFileSync(filePath, JSON.stringify(policy, null, 2) + '\n', 'utf8')
   }
 
   return {
@@ -68,8 +72,9 @@ export function createPermissionStore(opts: CreatePermissionStoreOptions = {}): 
     remember(rule) {
       const dup = rules.find((r) => r.tool === rule.tool && r.pattern === rule.pattern && r.decision === rule.decision)
       if (dup) return
-      rules.push({ ...rule, addedAt: rule.addedAt ?? now() })
-      persist()
+      const added = { ...rule, addedAt: rule.addedAt ?? now() }
+      rules.push(added)
+      persist(added)
     },
     list() {
       return rules.slice()
@@ -77,35 +82,42 @@ export function createPermissionStore(opts: CreatePermissionStoreOptions = {}): 
   }
 }
 
-function loadRules(path: string, onWarn: (m: string) => void): StoredPermissionRule[] {
-  if (!existsSync(path)) return []
+function readPolicy(path: string, onWarn: (m: string) => void): { version: number; rules: unknown[] } | null {
   let raw: string
   try {
     raw = readFileSync(path, 'utf8')
   } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return { version: SCHEMA_VERSION, rules: [] }
     onWarn(`permission store: cannot read ${path}: ${(err as Error).message}`)
-    return []
+    return null
   }
   let parsed: unknown
   try {
     parsed = JSON.parse(raw)
   } catch (err) {
     onWarn(`permission store: malformed JSON in ${path}: ${(err as Error).message}`)
-    return []
+    return null
   }
   if (!isRecord(parsed)) {
     onWarn(`permission store: expected object in ${path}`)
-    return []
+    return null
   }
   if (parsed.version !== SCHEMA_VERSION) {
     onWarn(
       `permission store: unsupported schema version ${String(parsed.version)} in ${path} (expected ${SCHEMA_VERSION})`,
     )
-    return []
+    return null
   }
-  if (!Array.isArray(parsed.rules)) return []
+  if (!Array.isArray(parsed.rules)) {
+    onWarn(`permission store: expected rules array in ${path}`)
+    return null
+  }
+  return { ...parsed, version: parsed.version, rules: parsed.rules }
+}
+
+function loadRules(items: readonly unknown[]): StoredPermissionRule[] {
   const out: StoredPermissionRule[] = []
-  for (const item of parsed.rules) {
+  for (const item of items) {
     if (!isRecord(item)) continue
     const tool = item.tool
     const pattern = item.pattern

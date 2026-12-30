@@ -1,3 +1,4 @@
+import { recordCompaction } from '../src/runtime/compaction-notes'
 import { describe, expect, test } from 'bun:test'
 import { mkdtempSync, rmSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -166,4 +167,71 @@ describe('resolveSessionPath', () => {
       rmSync(dir, { recursive: true, force: true })
     }
   })
+})
+
+test('fork includes rotated events in chronological order', async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'fork-'))
+  try {
+    const writer = await SessionWriter.open({ rootDir, meta: { cwd: rootDir, model: 'test' } })
+    const events = ['first', 'second', 'last'].map((delta) => ({ kind: 'text' as const, delta }))
+    for (const n of [2, 1]) {
+      writeFileSync(`${writer.path}.${n}`, JSON.stringify({ meta: writer.meta, at: 'now', event: events[2 - n] }))
+    }
+    await writer.append(events[2]!)
+    const child = await writer.fork()
+    await child.close()
+    await writer.close()
+    expect((await replaySession(child.path)).map((r) => r.event)).toEqual(events)
+  } finally {
+    rmSync(rootDir, { recursive: true, force: true })
+  }
+})
+
+for (const tail of ['', '\n{"event":', '\nbroken\n']) {
+  test(`reopen and append after JSONL tail ${JSON.stringify(tail)}`, async () => {
+    const rootDir = mkdtempSync(join(tmpdir(), 'recover-'))
+    try {
+      const meta = { cwd: rootDir, model: 'test' }
+      const path = join(rootDir, 'old.jsonl')
+      const event = { kind: 'text' as const, delta: 'before' }
+      writeFileSync(path, JSON.stringify({ meta, event, at: 'now' }) + tail)
+      expect(await replaySession(path)).toHaveLength(1)
+      const writer = await SessionWriter.open({ rootDir, id: 'old', meta })
+      const next = { kind: 'text' as const, delta: 'after' }
+      await writer.append(next)
+      await writer.close()
+      expect((await replaySession(path)).map((r) => r.event)).toEqual([event, next])
+    } finally {
+      rmSync(rootDir, { recursive: true, force: true })
+    }
+  })
+}
+
+test('compaction still emits the summary if NOTES.md cannot be written', async () => {
+  const event = await recordCompaction(
+    { cwd: '/tmp', sessionId: 'test' },
+    { droppedCount: 2, tokensSaved: 10, summary: 'keep this' },
+    'now',
+    async () => {
+      throw new Error('disk full')
+    },
+  )
+  expect(event).toEqual({ kind: 'compacted', droppedMessageCount: 2, tokensSaved: 10, summary: 'keep this' })
+})
+
+test('a failed fork leaves the parent writable', async () => {
+  const rootDir = mkdtempSync(join(tmpdir(), 'failed-fork-'))
+  const writer = await SessionWriter.open({ rootDir, meta: { cwd: rootDir, model: 'test' } })
+  try {
+    await writer.append({ kind: 'text', delta: 'before' })
+    await expect(writer.fork('missing/child')).rejects.toThrow('ENOENT')
+    await writer.append({ kind: 'text', delta: 'after' })
+    expect((await replaySession(writer.path)).map((record) => record.event)).toEqual([
+      { kind: 'text', delta: 'before' },
+      { kind: 'text', delta: 'after' },
+    ])
+  } finally {
+    await writer.close()
+    rmSync(rootDir, { recursive: true, force: true })
+  }
 })

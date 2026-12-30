@@ -1,4 +1,4 @@
-import { mkdir, readdir, readFile, stat, rename, unlink } from 'node:fs/promises'
+import { mkdir, readdir, readFile, stat, rename, unlink, truncate } from 'node:fs/promises'
 import { createWriteStream, existsSync, writeFileSync, type WriteStream } from 'node:fs'
 import { join, dirname } from 'node:path'
 import { once } from 'node:events'
@@ -35,6 +35,7 @@ export class SessionWriter {
   readonly path: string
   private stream: WriteStream | null = null
   private opening: Promise<void> | null = null
+  private needsNewline = false
   private appendCount = 0
 
   private constructor(meta: SessionMeta, path: string) {
@@ -54,6 +55,21 @@ export class SessionWriter {
     }
     const path = join(root, `${id}.jsonl`)
     const writer = new SessionWriter(meta, path)
+    if (options.id && existsSync(path)) {
+      const raw = await readFile(path, 'utf8')
+      const end = raw.trimEnd()
+      const start = end.lastIndexOf('\n') + 1
+      writer.needsNewline = raw.length > 0 && !raw.endsWith('\n')
+      if (end) {
+        try {
+          JSON.parse(end.slice(start))
+        } catch {
+          // Don't turn an incomplete final record into interior corruption on append.
+          await truncate(path, Buffer.byteLength(end.slice(0, start)))
+          writer.needsNewline = false
+        }
+      }
+    }
     writer.stream = createWriteStream(path, { flags: 'a' })
     await once(writer.stream, 'open')
     return writer
@@ -66,7 +82,9 @@ export class SessionWriter {
       event,
       at: new Date().toISOString(),
     }
-    await this.write(`${JSON.stringify(line)}\n`)
+    const prefix = this.needsNewline ? '\n' : ''
+    this.needsNewline = false
+    await this.write(`${prefix}${JSON.stringify(line)}\n`)
     this.appendCount++
     if (this.appendCount % ROTATION_CHECK_INTERVAL === 0) {
       await this.rotateIfNeeded()
@@ -75,28 +93,25 @@ export class SessionWriter {
 
   async fork(newId?: string): Promise<SessionWriter> {
     await this.close()
-    const raw = await readFile(this.path, 'utf8')
-    const id = newId ?? randomUUID()
-    const meta: SessionMeta = {
-      id,
-      createdAt: new Date().toISOString(),
-      cwd: this.meta.cwd,
-      model: this.meta.model,
-    }
-    const lines = raw.split('\n').filter((l) => l.length > 0)
-    const newLines = lines.flatMap((line) => {
-      const record = migrateRecord(JSON.parse(line))
-      if (!record) return []
-      return JSON.stringify({ ...record, meta, at: new Date().toISOString() })
-    })
-    const newPath = join(dirname(this.path), `${id}.jsonl`)
-    writeFileSync(newPath, newLines.join('\n') + '\n')
+    try {
+      const records = await replaySession(this.path)
+      const id = newId ?? randomUUID()
+      const meta: SessionMeta = {
+        id,
+        createdAt: new Date().toISOString(),
+        cwd: this.meta.cwd,
+        model: this.meta.model,
+      }
+      const newLines = records.map((record) => JSON.stringify({ ...record, meta, at: new Date().toISOString() }))
+      const newPath = join(dirname(this.path), `${id}.jsonl`)
+      writeFileSync(newPath, newLines.join('\n') + '\n')
 
-    const writer = new SessionWriter(meta, newPath)
-    writer.stream = createWriteStream(newPath, { flags: 'a' })
-    // Reopen this writer too
-    this.stream = createWriteStream(this.path, { flags: 'a' })
-    return writer
+      const writer = new SessionWriter(meta, newPath)
+      writer.stream = createWriteStream(newPath, { flags: 'a' })
+      return writer
+    } finally {
+      this.stream = createWriteStream(this.path, { flags: 'a' })
+    }
   }
 
   async close(): Promise<void> {
@@ -194,10 +209,15 @@ export async function replaySession(path: string): Promise<SessionRecord[]> {
   const lines = chunks
     .join('\n')
     .split('\n')
-    .filter((l) => l.length > 0)
-  return lines.flatMap((line) => {
-    const record = migrateRecord(JSON.parse(line))
-    return record ? [record] : []
+    .filter((l) => l.trim().length > 0)
+  return lines.flatMap((line, index) => {
+    try {
+      const record = migrateRecord(JSON.parse(line))
+      return record ? [record] : []
+    } catch (error) {
+      if (index === lines.length - 1 && error instanceof SyntaxError) return []
+      throw error
+    }
   })
 }
 
