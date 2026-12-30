@@ -35,7 +35,7 @@ function fakeKeychain(): KeychainShim & { entries: Map<string, string> } {
   }
 }
 
-const stripAnsi = (s: string): string => s.replace(/\x1b\[[0-9;]*m/g, '')
+const stripAnsi = (s: string): string => Bun.stripANSI(s)
 
 function frameText(lastFrame: () => string | undefined): string {
   return stripAnsi(lastFrame() ?? '')
