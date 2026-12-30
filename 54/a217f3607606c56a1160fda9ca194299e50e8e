@@ -1,0 +1,124 @@
+apps/cli/src/commands/builtin/compact.ts
+  h_0e3d6b6eb02b89 11-27
+apps/cli/src/commands/builtin/cost.ts
+  h_0e3d6b6eb02b89 1,13
+apps/cli/src/commands/builtin/resume.ts
+  h_0e3d6b6eb02b89 24,26-33,38,43-46,49-58,60-72,165-181
+apps/cli/src/commands/builtin/session.ts
+  h_0e3d6b6eb02b89 8,77-78,82-84,86-87,97
+apps/cli/src/commands/builtin/status.ts
+  h_0e3d6b6eb02b89 4,23-24,56-60,71,104-117,138
+apps/cli/src/commands/builtin/terminal-parity.ts
+  h_0e3d6b6eb02b89 1,400
+apps/cli/src/commands/registry.ts
+  h_0e3d6b6eb02b89 1,14-17,20-21
+apps/cli/src/composites/llm-caller.ts
+  h_0e3d6b6eb02b89 1,27
+apps/cli/src/live-cli-factory.ts
+  h_0e3d6b6eb02b89 1,113-114,245,250-251
+apps/cli/src/live-cli-history.ts
+  h_0e3d6b6eb02b89 165-167,169-177,188,195-222
+apps/cli/src/live-cli-session.ts
+  h_0e3d6b6eb02b89 1-2,80,125-128,134-137,285-296,306,318
+apps/cli/src/live-cli.ts
+  h_0e3d6b6eb02b89 1,7,33-34,139,167-168,207-212,214-219,221,224-228,230-237,239,242,246-249,272,296-336,362,411-421,473,538,556,566-570,644,653-655,659-664,691
+apps/cli/src/model-catalog-cache.ts
+  h_0e3d6b6eb02b89 223,262-264,268-270
+apps/cli/src/model-catalog.ts
+  h_0e3d6b6eb02b89 4,184-190,194,197-198
+apps/cli/src/statusline.ts
+  h_0e3d6b6eb02b89 63-68,73,109,164-165
+apps/cli/src/tui/Tui.tsx
+  h_0e3d6b6eb02b89 28,303-307,419-430,436,490
+apps/cli/src/tui/app/runtime-events.ts
+  h_0e3d6b6eb02b89 126-132
+apps/cli/src/tui/app/slash-command-executor.ts
+  h_0e3d6b6eb02b89 47-58,69,71,80
+apps/cli/src/tui/components/Factory.tsx
+  h_0e3d6b6eb02b89 93-102,129,153-154,182
+apps/cli/src/tui/components/Transcript.tsx
+  h_0e3d6b6eb02b89 9,13,16,35,45,94,104
+apps/cli/src/tui/reducer.ts
+  h_0e3d6b6eb02b89 164,170,201-202,212-213,230-231,254-257,370-371,374,446-457,464-476
+apps/cli/src/tui/status/Footer.tsx
+  h_0e3d6b6eb02b89 1,15,36,45,48-63,65-94,98-115,142-146,185-196,290-325
+apps/cli/src/tui/transcript/window.ts
+  h_0e3d6b6eb02b89 1-49
+apps/cli/src/tui/types.ts
+  h_0e3d6b6eb02b89 48
+apps/cli/tests/compact-resume.test.ts
+  h_0e3d6b6eb02b89 1-166
+apps/cli/tests/footer.test.tsx
+  h_0e3d6b6eb02b89 3-4,30-76,332-401
+apps/cli/tests/live-cli-factory.test.ts
+  h_0e3d6b6eb02b89 96-123
+apps/cli/tests/model-catalog-dynamic.test.ts
+  h_0e3d6b6eb02b89 18,73-95
+apps/cli/tests/session-config.test.ts
+  h_0e3d6b6eb02b89 149,154
+apps/cli/tests/sessions/resume-workspace-scope.test.ts
+  h_0e3d6b6eb02b89 233-289
+apps/cli/tests/status-command.test.ts
+  h_0e3d6b6eb02b89 126-140
+apps/cli/tests/tui/statusline-config-card.test.tsx
+  h_0e3d6b6eb02b89 8,14,17
+apps/cli/tests/tui/submit-turn.test.tsx
+  h_0e3d6b6eb02b89 1-54
+apps/cli/tests/tui/transcript-window.test.tsx
+  h_0e3d6b6eb02b89 1-123
+packages/cli-api/src/index.ts
+  h_0e3d6b6eb02b89 35
+packages/cli-api/src/models/discover.ts
+  h_0e3d6b6eb02b89 21,30-37,165,211,222,249,316,326,362,387,428,463,493,525,557,584
+packages/cli-api/src/openai/codex-backend.ts
+  h_0e3d6b6eb02b89 7-8,41-62,64-70,83,88,93-115,126,155,172,175-177,329,338,341
+packages/cli-api/src/openai/codex-oauth.ts
+  h_0e3d6b6eb02b89 333-336
+packages/cli-api/src/openai/codex-usage.ts
+  h_0e3d6b6eb02b89 1-40
+packages/cli-api/tests/codex-backend.test.ts
+  h_0e3d6b6eb02b89 35-40,72-311
+packages/cli-api/tests/model-discovery.test.ts
+  h_0e3d6b6eb02b89 109-115,129
+packages/cli-core/src/permissions/bash-read-only.ts
+  h_0e3d6b6eb02b89 15,27-29,89,102-123,125-127,185-190,195-209,211-221,223-239,253-389,397-398,400,402-408,443,451-454
+packages/cli-core/src/permissions/policy-loader.ts
+  h_0e3d6b6eb02b89 33-43,45-46,49-64,77
+packages/cli-core/src/runtime/compaction-notes.ts
+  h_0e3d6b6eb02b89 38-53
+packages/cli-core/src/runtime/conversation.ts
+  h_0e3d6b6eb02b89 18,139,141,210,212,239
+packages/cli-core/src/runtime/events.ts
+  h_0e3d6b6eb02b89 186-187
+packages/cli-core/src/runtime/index.ts
+  h_0e3d6b6eb02b89 363
+packages/cli-core/src/runtime/run-trace.ts
+  h_0e3d6b6eb02b89 66-71,83
+packages/cli-core/src/runtime/session-control.ts
+  h_0e3d6b6eb02b89 182-183
+packages/cli-core/src/runtime/session.ts
+  h_0e3d6b6eb02b89 4,58,184-197
+packages/cli-core/src/runtime/tool-dispatch.ts
+  h_0e3d6b6eb02b89 53
+packages/cli-core/src/runtime/tools.ts
+  h_0e3d6b6eb02b89 96-97,234-235
+packages/cli-core/tests/bash-read-only.test.ts
+  h_0e3d6b6eb02b89 79,149-234
+packages/cli-core/tests/policy-loader.test.ts
+  h_0e3d6b6eb02b89 104-121
+packages/cli-tools/src/tool-registry.ts
+  h_0e3d6b6eb02b89 68-118
+packages/cli-tools/src/tools/subagent-run.ts
+  h_0e3d6b6eb02b89 97
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "54a217f3607606c56a1160fda9ca194299e50e8e",
+  "prompts": {},
+  "humans": {
+    "h_0e3d6b6eb02b89": {
+      "author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
