@@ -1,5 +1,6 @@
 import React, { useEffect, useState } from 'react'
 import { Box, Text } from 'ink'
+import { MINI_LOGO_GLYPH } from '../../render/logo'
 import { THEME } from '../theme'
 import type { ReasoningRow } from '../types'
 import { CollapsibleBlock } from './CollapsibleBlock'
@@ -9,11 +10,6 @@ import { pickShimmer, useShimmer } from '../hooks/use-shimmer'
 export interface ReasoningBlockProps {
   readonly row: ReasoningRow
 }
-
-// Two-stop palette for the shimmer cycle while streaming. Reads the existing
-// theme tokens — `theme.ts` already exports both. The cycle goes brand →
-// brandDim → brand → … on a fixed interval, giving a soft "breathing" pulse.
-const SHIMMER_PALETTE = [THEME.brand, THEME.brandDim] as const
 
 // Once the underlying stream has been quiet for this long, surface an
 // elapsed counter so the user can see how long they have been waiting.
@@ -47,11 +43,13 @@ export function ReasoningBlock(props: ReasoningBlockProps): React.ReactElement {
   const showIdleElapsed = streaming && idleMs > IDLE_REVEAL_MS
 
   if (!row.expanded) {
+    // Built during render so a theme switch recolors the shimmer.
+    const SHIMMER_PALETTE = [THEME.brandDim, THEME.brand, THEME.headingAlt, THEME.brand, THEME.brandDim]
     const verbColor = streaming ? pickShimmer(SHIMMER_PALETTE, tick) : THEME.brand
     const verbText = streaming ? `${verb}…` : `${verb} for ${elapsed}`
     return (
       <Box paddingX={1} flexDirection="row">
-        <Text color={THEME.brand}>* </Text>
+        <Text color={THEME.brand}>{`${MINI_LOGO_GLYPH} `}</Text>
         <Text color={verbColor} dimColor italic>
           {verbText}
         </Text>
@@ -74,7 +72,7 @@ export function ReasoningBlock(props: ReasoningBlockProps): React.ReactElement {
   return (
     <Box paddingX={1} flexDirection="column">
       <Box flexDirection="row">
-        <Text color={THEME.brand}>* </Text>
+        <Text color={THEME.brand}>{`${MINI_LOGO_GLYPH} `}</Text>
         <Text color={THEME.brand} bold italic>
           {`${verb} for ${elapsed}`}
         </Text>

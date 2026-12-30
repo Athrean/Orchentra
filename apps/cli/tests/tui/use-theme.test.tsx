@@ -12,9 +12,9 @@ function ShowBrand(): React.ReactElement {
 }
 
 describe('useTheme', () => {
-  test('returns the dark theme by default when no provider is mounted', () => {
+  test('returns the claude theme by default when no provider is mounted', () => {
     const { lastFrame } = render(<ShowBrand />)
-    expect(lastFrame() ?? '').toContain(`brand=${THEMES.dark.brand}`)
+    expect(lastFrame() ?? '').toContain(`brand=${THEMES.claude.brand}`)
   })
 
   test('returns the provider value when wrapped', () => {

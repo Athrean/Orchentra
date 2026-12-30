@@ -17,16 +17,22 @@ let loadedSkills: ParsedSkill[] = []
 let loadErrors: SkillLoadError[] = []
 let reloadCallback: SkillsCommandDeps['reload'] | undefined
 
+const INTEROP_SKILL_PATH = /(?:^|[/\\])\.(?:claude|codex|agents)[/\\]skills[/\\]/
+
 export function registerSkillCommands(
   registry: CommandRegistry,
   skills: ParsedSkill[],
   deps: SkillAdapterDeps,
 ): string[] {
   loadedSkills = skills.slice()
-  return registry.replaceGroup(
-    'skills',
-    skills.filter(userInvocable).map((skill) => buildSkillHandler(skill, deps)),
-  )
+  // Remove the previous generation first so reloaded skills don't shadow themselves.
+  registry.replaceGroup('skills', [])
+  const reserved = new Set(registry.allSpecs().flatMap(({ name, aliases }) => [name, ...aliases]))
+  const handlers = skills
+    .filter(userInvocable)
+    .filter((skill) => !reserved.has(skill.name) || !INTEROP_SKILL_PATH.test(skill.source))
+    .map((skill) => buildSkillHandler(skill, deps))
+  return registry.replaceGroup('skills', handlers)
 }
 
 export function recordLoadErrors(errors: SkillLoadError[]): void {

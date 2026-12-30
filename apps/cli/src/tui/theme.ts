@@ -1,5 +1,5 @@
 import type { PermissionMode } from '@orchentra/cli-core'
-import { THEMES, type Theme, type ThemeName } from './theme-registry'
+import { DEFAULT_THEME, THEMES, type Theme, type ThemeName } from './theme-registry'
 
 /**
  * Single source of truth for TUI styling. Every component should import
@@ -7,10 +7,10 @@ import { THEMES, type Theme, type ThemeName } from './theme-registry'
  *
  * `THEME` is a live binding: consumers read `THEME.*` at render time, so
  * `setActiveTheme` restyles the whole tree on the next render without any
- * per-call-site change. It defaults to `dark` and is pointed at the
+ * per-call-site change. It defaults to `DEFAULT_THEME` and is pointed at the
  * persisted theme at launch (see `runTui`) and on each `/theme` apply.
  */
-export let THEME: Theme = THEMES.dark
+export let THEME: Theme = THEMES[DEFAULT_THEME]
 
 /**
  * Swap the active theme for every `THEME.*` consumer. Idempotent; safe to

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { ParsedSkill } from '@orchentra/cli-core'
 import { CommandRegistry } from '../src/commands/registry'
-import { registerSkillCommands } from '../src/commands/builtin/skills-adapter'
+import { getLoadedSkills, registerSkillCommands } from '../src/commands/builtin/skills-adapter'
 import type { CommandContext } from '../src/commands/registry'
 
 const fakeSession = {} as CommandContext['session']
@@ -20,6 +20,46 @@ function fixtureSkill(overrides: Partial<ParsedSkill> = {}): ParsedSkill {
 }
 
 describe('registerSkillCommands', () => {
+  test('keeps shadowed interop skills discoverable without replacing commands or aliases', () => {
+    const registry = new CommandRegistry()
+    const skills = [
+      fixtureSkill({ name: 'doctor', source: '/home/me/.claude/skills/doctor/SKILL.md' }),
+      fixtureSkill({ name: 'plugins', source: 'C:\\repo\\.codex\\skills\\plugins\\SKILL.md' }),
+      fixtureSkill({ name: 'review', source: '.agents/skills/review/SKILL.md' }),
+      fixtureSkill({ name: 'health', source: '/repo/.claude/skills/health/SKILL.md' }),
+    ]
+    for (const name of ['doctor', 'plugins', 'review']) {
+      registry.register({
+        spec: { name, aliases: name === 'doctor' ? ['health'] : [], summary: 'built-in' },
+        execute: async () => true,
+      })
+    }
+    const before = registry.allSpecs()
+    expect(registerSkillCommands(registry, skills, { runTurn: async () => {} })).toEqual([])
+    expect(registry.allSpecs()).toEqual(before)
+    expect(getLoadedSkills()).toEqual(skills)
+  })
+
+  test('reports collisions from native skill directories', () => {
+    const registry = new CommandRegistry()
+    registry.register({ spec: { name: 'doctor', aliases: [], summary: 'built-in' }, execute: async () => true })
+    for (const root of ['.orchentra', '/home/me/.config/orchentra']) {
+      const skill = fixtureSkill({ name: 'doctor', source: `${root}/skills/doctor/SKILL.md` })
+      expect(registerSkillCommands(registry, [skill], { runTurn: async () => {} })).toEqual([
+        '/doctor conflicts with existing command /doctor',
+      ])
+    }
+  })
+
+  test('replaces an interop command on reload without colliding with its previous handler', () => {
+    const registry = new CommandRegistry()
+    const skill = fixtureSkill({ source: '/repo/.agents/skills/hello/SKILL.md' })
+    const deps = { runTurn: async () => {} }
+    expect(registerSkillCommands(registry, [skill], deps)).toEqual([])
+    expect(registerSkillCommands(registry, [{ ...skill, description: 'updated' }], deps)).toEqual([])
+    expect(registry.allSpecs()).toEqual([{ name: 'hello', aliases: [], summary: 'updated' }])
+  })
+
   test('registers each skill as a slash command in the registry', () => {
     const registry = new CommandRegistry()
     registerSkillCommands(

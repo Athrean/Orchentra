@@ -1,14 +1,15 @@
 import React, { memo } from 'react'
 import { Box, Text } from 'ink'
 import { formatUsd, pricingForModel, type UsageTotals } from '@orchentra/cli-core'
-import { BRAND_GREEN, type TranscriptRow } from '../types'
+import { isIdeTerminal } from '../../render/banner'
+import type { TranscriptRow } from '../types'
 import { THEME } from '../theme'
-import type { Theme } from '../theme-registry'
+import { THEMES, type Theme } from '../theme-registry'
 import { FIGURES } from '../figures'
 import { completionVerbForId } from '../components/loading-verbs'
 import { CardSections } from '../components/CardSections'
 import { CollapsibleBlock } from '../components/CollapsibleBlock'
-import { DiffView, looksLikeDiff } from '../components/DiffView'
+import { classifyDiffLine, DiffView, looksLikeDiff } from '../components/DiffView'
 import { MarkdownView } from '../components/MarkdownView'
 import { ReasoningBlock } from '../components/ReasoningBlock'
 import { previewToolResult } from '../components/tool-preview'
@@ -35,8 +36,8 @@ export const TranscriptRowView = memo(function TranscriptRowView(props: RowProps
     case 'user':
       return (
         <Box paddingX={1} flexDirection="row">
-          <Text color={BRAND_GREEN} bold>
-            {'> '}
+          <Text color={THEME.brand} bold>
+            {`${THEME === THEMES.dark && isIdeTerminal() ? '>' : THEME.prompt} `}
           </Text>
           <Text>{row.text}</Text>
         </Box>
@@ -52,25 +53,27 @@ export const TranscriptRowView = memo(function TranscriptRowView(props: RowProps
           </Box>
         </Box>
       )
-    case 'tool_call':
+    case 'tool_call': {
+      const marker = THEME === THEMES.dark && row.completedAt !== undefined ? FIGURES.toolCall : THEME.dot
       return (
         <Box paddingX={1} flexDirection="row">
           <Text color={dim ? THEME.muted : THEME.brand} bold={!dim}>
-            {`${FIGURES.toolCall} `}
+            {`${marker} `}
           </Text>
-          <Text color={dim ? THEME.muted : undefined} bold={!dim}>
+          <Text color={dim ? THEME.muted : undefined} bold>
             {row.name}
           </Text>
           <Text dimColor>{`(${summarizeToolArgs(row.input)}${row.streaming ? '…' : ''})`}</Text>
         </Box>
       )
+    }
     case 'tool_result': {
       if (!row.isError && looksLikeDiff(row.preview)) {
         return (
           <Box paddingX={1} flexDirection="column">
             <Box flexDirection="row">
               <Text color={THEME.muted}>{'  ⎿  '}</Text>
-              <Text dimColor>diff</Text>
+              <Text dimColor>{diffSummary(row.preview)}</Text>
             </Box>
             <Box marginLeft={5}>
               <DiffView text={row.preview} maxLines={row.expanded ? 1000 : 40} />
@@ -165,10 +168,10 @@ export const TranscriptRowView = memo(function TranscriptRowView(props: RowProps
     case 'done':
       return (
         <Box paddingX={1} flexDirection="row">
-          <Text color={BRAND_GREEN} bold>
+          <Text color={THEME.brand} bold>
             {THEME.check}
           </Text>
-          <Text color={BRAND_GREEN}> {completionVerbForId(row.id)}</Text>
+          <Text color={THEME.brand}> {completionVerbForId(row.id)}</Text>
           <Text dimColor>
             {' '}
             ({row.steps} step{row.steps === 1 ? '' : 's'}) · {row.usage.inputTokens}↓ {row.usage.outputTokens}↑
@@ -178,6 +181,17 @@ export const TranscriptRowView = memo(function TranscriptRowView(props: RowProps
       )
   }
 })
+
+function diffSummary(preview: string): string {
+  let added = 0
+  let removed = 0
+  for (const line of preview.split('\n')) {
+    const { kind } = classifyDiffLine(line)
+    if (kind === 'add') added++
+    if (kind === 'del') removed++
+  }
+  return `diff (+${added}, -${removed})`
+}
 
 function truncate(text: string, max: number): string {
   if (text.length <= max) return text

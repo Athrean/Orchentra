@@ -32,7 +32,7 @@ describe('WelcomeBanner', () => {
 
     expect(lines).toHaveLength(3)
     expect(lines[0]).toContain('▄██▄')
-    expect(lines[0]).toContain('Orchentra v0.1.0')
+    expect(lines[0]).toContain('✻ Orchentra v0.1.0')
     expect(lines[1]).toContain('Sonnet 4')
     expect(lines[2]).toContain('/tmp/example')
   })
@@ -56,6 +56,11 @@ describe('WelcomeBanner', () => {
     expect(out).toContain('Sonnet 4.6')
     expect(out).not.toContain('claude-sonnet-4-6')
     expect(out).toContain('anthropic')
+  })
+
+  test('appends the effort tier to the meta line when set', () => {
+    const out = runWith({ NO_COLOR: '1', TERM_PROGRAM: 'vscode' }, () => renderFrame({ ...baseOpts, effort: 'high' }))
+    expect(out).toContain('Sonnet 4.6 · anthropic · high')
   })
 
   test('falls back to the raw id when the model is unknown', () => {

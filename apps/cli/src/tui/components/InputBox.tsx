@@ -1,6 +1,6 @@
 import React from 'react'
 import { Box, Text } from 'ink'
-import { BRAND_GREEN, type PasteChip } from '../types'
+import type { PasteChip } from '../types'
 import { THEME } from '../theme'
 
 export interface InputBoxProps {
@@ -14,11 +14,8 @@ export interface InputBoxProps {
 const CHIP_RE = /\[Pasted #([a-z0-9]+) — (\d+) lines]/g
 
 /**
- * Claude-Code-style input region: a dim horizontal rule above and below
- * a bare prompt line. The `›` glyph and inverse-character cursor are
- * brand-green; the rules are muted so they sit quietly without competing
- * with content. Buffer text uses our paste-chip renderer so pasted blobs
- * collapse to a single token.
+ * Muted rules frame the prompt. Pasted blobs collapse to a single chip
+ * in the same brand colour as the prompt.
  */
 export function InputBox(props: InputBoxProps): React.ReactElement {
   const { buffer, cursor, placeholder, disabled } = props
@@ -28,7 +25,7 @@ export function InputBox(props: InputBoxProps): React.ReactElement {
   // only when the user has produced a newline keeps idle frames quiet.
   const showMultilineHint = !disabled && buffer.includes('\n')
 
-  const promptColor = disabled ? THEME.muted : BRAND_GREEN
+  const promptColor = disabled ? THEME.muted : THEME.brand
 
   return (
     <Box flexDirection="column">
@@ -99,7 +96,7 @@ function renderWithChips(text: string): React.ReactNode[] {
     if (match.index > lastIndex) out.push(text.slice(lastIndex, match.index))
     const lines = match[2]
     out.push(
-      <Text key={`${match.index}-${match[1]}`} color={BRAND_GREEN} bold>
+      <Text key={`${match.index}-${match[1]}`} color={THEME.brand} bold>
         {`[paste · ${lines} lines]`}
       </Text>,
     )

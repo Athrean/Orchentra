@@ -15,6 +15,7 @@ import {
 const BUILTIN_NAMES = [
   'dark',
   'light',
+  'claude',
   'dark-ansi',
   'solarized-dark',
   'solarized-light',
@@ -133,9 +134,9 @@ describe('theme registry', () => {
     expect(loadActiveTheme()).toBe('high-contrast')
   })
 
-  test('loadActiveTheme returns dark when no config exists', () => {
+  test('loadActiveTheme returns claude when no config exists', () => {
     const loaded = loadActiveTheme()
-    expect(loaded).toBe('dark')
+    expect(loaded).toBe('claude')
   })
 
   test('saveActiveTheme then loadActiveTheme round-trips', () => {
@@ -156,18 +157,18 @@ describe('theme registry', () => {
     expect(raw['activeTheme']).toBe('light')
   })
 
-  test('loadActiveTheme defaults to dark on malformed json', () => {
+  test('loadActiveTheme defaults to claude on malformed json', () => {
     const path = join(tempHome, 'orchentra', 'session.json')
     mkdirSync(join(tempHome, 'orchentra'), { recursive: true })
     writeFileSync(path, '{not json')
-    expect(loadActiveTheme()).toBe('dark')
+    expect(loadActiveTheme()).toBe('claude')
   })
 
-  test('loadActiveTheme defaults to dark when activeTheme is unknown', () => {
+  test('loadActiveTheme defaults to claude when activeTheme is unknown', () => {
     const path = join(tempHome, 'orchentra', 'session.json')
     mkdirSync(join(tempHome, 'orchentra'), { recursive: true })
     writeFileSync(path, JSON.stringify({ version: 1, activeTheme: 'nonsense' }))
-    expect(loadActiveTheme()).toBe('dark')
+    expect(loadActiveTheme()).toBe('claude')
   })
 })
 
