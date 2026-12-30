@@ -1,8 +1,27 @@
 // Workspace diagnostics: parse a type/lint command's output into structured,
-// deduped, capped findings. Substance behind the `diagnostics` tool (H2) — the
-// tool is a thin runner that pipes command output through diagnosticsReport.
-// Keeping only errors+warnings (file:line) closes the write-less loop: the agent
-// sees what an edit broke without re-reading raw compiler noise.
+// deduped, capped findings. The diagnostics tool pipes command output through
+// diagnosticsReport to show errors and warnings without compiler noise.
+
+import { existsSync, readdirSync } from 'node:fs'
+import { join } from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
+
+function hasBloodSource(dir: string): boolean {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).some((entry) => entry.isFile() && entry.name.endsWith('.blood'))
+  } catch {
+    return false
+  }
+}
+
+export function detectDefaultDiagnosticsCommand(cwd: string): string {
+  if (existsSync(join(cwd, 'Blood.toml'))) return 'blood check'
+  if (existsSync(join(cwd, 'tsconfig.json'))) return 'tsc --noEmit'
+  if (existsSync(join(cwd, 'Cargo.toml'))) return 'cargo check --message-format=short'
+  if (existsSync(join(cwd, 'go.mod'))) return 'go vet ./...'
+  if (hasBloodSource(cwd) || hasBloodSource(join(cwd, 'src'))) return 'blood check'
+  return 'tsc --noEmit'
+}
 
 export type Severity = 'error' | 'warning'
 
@@ -19,10 +38,32 @@ const TSC_RE = /^(.+?)\((\d+),(\d+)\):\s+(error|warning)\s+(.+)$/
 // generic:  src/b.ts:7:3: error: message   (gcc/clang/eslint-unix style)
 const COLON_RE = /^(.+?):(\d+):(\d+):\s+(error|warning):\s+(.+)$/
 
+const HEADER_RE = /^(error|warning)(?:\[[^\]]+\])?:\s+(.+)$/
+const LOCATION_RE = /^-->\s+(.+):(\d+):(\d+)$/
+const CARGO_SHORT_RE = /^(.+?):(\d+):(\d+):\s+(error|warning)\[[^\]]+\]:\s+(.+)$/
+const GO_VET_RE = /^(?:vet:\s+)?(.+?\.go):(\d+):(\d+):\s+(.+)$/
+
 export function parseDiagnostics(raw: string): Diagnostic[] {
   const out: Diagnostic[] = []
-  for (const lineText of raw.split('\n')) {
-    const m = TSC_RE.exec(lineText.trim()) ?? COLON_RE.exec(lineText.trim())
+  let pending: Pick<Diagnostic, 'severity' | 'message'> | undefined
+  for (const lineText of stripVTControlCharacters(raw).split('\n')) {
+    const line = lineText.trim()
+    if (!line) {
+      pending = undefined
+      continue
+    }
+    if (pending) {
+      const loc = LOCATION_RE.exec(line)
+      if (loc) out.push({ ...pending, file: loc[1]!, line: Number(loc[2]), col: Number(loc[3]) })
+      pending = undefined
+      if (loc) continue
+    }
+    const header = HEADER_RE.exec(line)
+    if (header) {
+      pending = { severity: header[1] as Severity, message: header[2]! }
+      continue
+    }
+    const m = TSC_RE.exec(line) ?? COLON_RE.exec(line) ?? CARGO_SHORT_RE.exec(line)
     if (m) {
       out.push({
         file: m[1]!,
@@ -31,7 +72,10 @@ export function parseDiagnostics(raw: string): Diagnostic[] {
         severity: m[4] as Severity,
         message: m[5]!,
       })
+      continue
     }
+    const vet = GO_VET_RE.exec(line)
+    if (vet) out.push({ file: vet[1]!, line: Number(vet[2]), col: Number(vet[3]), severity: 'error', message: vet[4]! })
   }
   return out
 }
