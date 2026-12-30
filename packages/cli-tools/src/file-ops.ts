@@ -249,7 +249,7 @@ async function atomicWrite(
   beforeReplace?: () => void,
 ): Promise<FileIdentity> {
   // Resolves the folder even if the file is new, so that `parent` is never a symlink.
-  const target = canonicalizeAllowMissing(absolutePath)
+  const target = fileKey(absolutePath)
   const existing = statSync(target, { throwIfNoEntry: false })
   if (existing?.isDirectory()) throw new Error(`${target} is a directory`)
   const mode = existing ? existing.mode & 0o7777 : newMode
@@ -304,36 +304,16 @@ function isBinaryContent(buffer: Uint8Array): boolean {
   return false
 }
 
-function normalizePath(filePath: string): string {
-  return resolve(filePath)
-}
-
-function normalizePathAllowMissing(filePath: string): string {
-  const candidate = resolve(filePath)
-  try {
-    return Bun.file(candidate).name ? candidate : candidate
-  } catch {
-    const parent = dirname(candidate)
-    const name = basename(candidate)
-    try {
-      const realParent = resolve(parent)
-      return join(realParent, name)
-    } catch {
-      return candidate
-    }
-  }
-}
-
 function workspaceRootList(workspaceRoot: WorkspaceRoots): string[] {
   const roots = Array.isArray(workspaceRoot) ? workspaceRoot : [workspaceRoot]
   if (roots.length === 0) throw new Error('at least one workspace root is required')
   return roots.map((root) => resolve(root))
 }
 
-function resolveWorkspacePath(filePath: string, workspaceRoot: WorkspaceRoots, allowMissing = false): string {
+function resolveWorkspacePath(filePath: string, workspaceRoot: WorkspaceRoots): string {
   const root = workspaceRootList(workspaceRoot)[0]!
   const candidate = filePath.startsWith('/') ? filePath : join(root, filePath)
-  return allowMissing ? normalizePathAllowMissing(candidate) : normalizePath(candidate)
+  return resolve(candidate)
 }
 
 function validateWorkspaceBoundary(resolved: string, workspaceRoot: WorkspaceRoots): void {
@@ -348,14 +328,10 @@ function validateWorkspaceBoundary(resolved: string, workspaceRoot: WorkspaceRoo
   }
 }
 
-function canonicalizeAllowMissing(path: string): string {
-  return resolveWriteTarget(resolve(path))
-}
-
 /** `allowMissing` is for writes, which replace a dangling symlink instead of following it as a read does. */
 function validateFilesystemBoundary(resolved: string, workspaceRoot: WorkspaceRoots, allowMissing = false): void {
-  const canonicalRoots = workspaceRootList(workspaceRoot).map((root) => canonicalizeAllowMissing(root))
-  const target = allowMissing ? canonicalizeAllowMissing(resolved) : followLinks(resolve(resolved))
+  const canonicalRoots = workspaceRootList(workspaceRoot).map(fileKey)
+  const target = allowMissing ? fileKey(resolved) : followLinks(resolve(resolved))
   validateWorkspaceBoundary(target, canonicalRoots)
 }
 
@@ -452,7 +428,7 @@ function makePatch(original: string, updated: string): StructuredPatchHunk[] {
 }
 
 export async function readFile(filePath: string, offset?: number, limit?: number): Promise<ReadFileOutput> {
-  const absolutePath = normalizePath(filePath)
+  const absolutePath = resolve(filePath)
 
   const file = Bun.file(absolutePath)
   const stat = await file.stat()
@@ -490,11 +466,11 @@ export async function writeFile(filePath: string, content: string): Promise<Writ
     throw new Error(`content is too large (${content.length} bytes, max ${MAX_WRITE_SIZE} bytes)`)
   }
 
-  const absolutePath = normalizePathAllowMissing(filePath)
+  const absolutePath = resolve(filePath)
 
   let originalFile: string | undefined
   try {
-    originalFile = await Bun.file(normalizePath(filePath)).text()
+    originalFile = await Bun.file(absolutePath).text()
   } catch {
     // file doesn't exist yet
   }
@@ -688,7 +664,7 @@ export async function editFile(
   if (oldString.replace(/\r\n/g, '\n') === newString.replace(/\r\n/g, '\n')) {
     throw new Error('old_string and new_string must differ')
   }
-  const absolutePath = normalizePath(filePath)
+  const absolutePath = resolve(filePath)
   const result = await writeTextEdit(absolutePath, expectedHash, (original) =>
     applyTextEdit(original, absolutePath, { old_string: oldString, new_string: newString, replace_all: replaceAll }),
   )
@@ -747,10 +723,14 @@ function applyHunks(original: string, parsed: PatchHunk[]): PatchResult {
   let drift = 0
   for (let i = 0; i < hunks.length; i++) {
     const hunk = hunks[i]
-    const at = locateHunk(lines, hunk, hunk.oldStart - 1 + drift, i + 1)
     const oldLines = splitSide(hunk, hunk.oldLines, hunk.oldNoFinalNewline)
+    const at = locateHunk(lines, hunk, oldLines, hunk.oldStart - 1 + drift, i + 1)
     const newLines = splitSide(hunk, hunk.newLines, hunk.newNoFinalNewline)
-    lines = [...lines.slice(0, at), ...newLines, ...lines.slice(at + oldLines.length)]
+    if (oldLines.length === newLines.length) {
+      for (let j = 0; j < newLines.length; j++) lines[at + j] = newLines[j]!
+    } else {
+      lines = [...lines.slice(0, at), ...newLines, ...lines.slice(at + oldLines.length)]
+    }
     drift += newLines.length - oldLines.length + (at - (hunk.oldStart - 1 + drift))
   }
   return { updated: lines.join(crlf ? '\r\n' : '\n'), hunksApplied: hunks.length }
@@ -778,14 +758,13 @@ function lineCount(lines: string[]): number {
   return lines.length - (lines[lines.length - 1] === '' ? 1 : 0)
 }
 
-function locateHunk(lines: string[], hunk: PatchHunk, expectedAt: number, ordinal: number): number {
+function locateHunk(lines: string[], hunk: PatchHunk, wanted: string[], expectedAt: number, ordinal: number): number {
   const label = hunkLabel(ordinal, hunk.oldLines)
   if (hunk.oldLines.length === 0) {
     // Pure insertion with no context: only unambiguous into an empty file.
     if (lines.length === 1 && lines[0] === '') return 0
     throw new Error(`${label} has no context or deletion lines — add context so it anchors uniquely`)
   }
-  const wanted = splitSide(hunk, hunk.oldLines, hunk.oldNoFinalNewline)
   // Only a hunk that states the final newline may match the '' that stands for it.
   const limit = atFileEnd(hunk) ? lines.length : lineCount(lines)
   const matchesAt = (at: number): boolean => {
@@ -795,18 +774,22 @@ function locateHunk(lines: string[], hunk: PatchHunk, expectedAt: number, ordina
   }
 
   if (matchesAt(expectedAt)) return expectedAt
-  const candidates: number[] = []
-  for (let at = 0; at + wanted.length <= limit; at++) {
-    if (matchesAt(at)) candidates.push(at)
+  let count = 0
+  let match = -1
+  const last = limit - wanted.length
+  for (let at = atFileEnd(hunk) ? last : 0; at >= 0 && at <= last; at++) {
+    if (lines[at] !== wanted[0] || !matchesAt(at)) continue
+    match = at
+    count++
   }
-  if (candidates.length === 1) return candidates[0]
-  if (candidates.length === 0) {
+  if (count === 1) return match
+  if (count === 0) {
     const where = atFileEnd(hunk) ? ' at the end of the file with the final newline it states' : ''
     throw new Error(
       `${label} does not apply: its context/deletion lines were not found${where} — re-read the file and regenerate the patch`,
     )
   }
-  throw new Error(`${label} matches ${candidates.length} locations — add surrounding context to disambiguate`)
+  throw new Error(`${label} matches ${count} locations — add surrounding context to disambiguate`)
 }
 
 // ── Multi-file patches: `*** Begin Patch` blocks and multi-file unified diffs ──
@@ -1045,7 +1028,7 @@ function assertNewFile(path: string): void {
 
 /** One key for every name of a file: symlinks, and letter case where the filesystem ignores it. */
 function fileKey(path: string): string {
-  return canonicalizeAllowMissing(path)
+  return resolveWriteTarget(resolve(path))
 }
 
 /** Keys of `hashes` that name the file at `path`, whichever symlinks it was read or written through. */
@@ -1316,7 +1299,7 @@ function expandBraces(pattern: string): string[] {
 
 export async function globSearch(pattern: string, basePath?: string): Promise<GlobSearchOutput> {
   const start = performance.now()
-  const base = basePath ? normalizePath(basePath) : process.cwd()
+  const base = basePath ? resolve(basePath) : process.cwd()
 
   const relativePattern = pattern.startsWith('/') ? pattern.slice(base.length + 1) : pattern
   const expanded = expandBraces(relativePattern)
@@ -1370,7 +1353,7 @@ function walkFiles(dir: string, files: string[] = []): string[] {
 }
 
 export async function grepSearch(input: GrepSearchInput): Promise<GrepSearchOutput> {
-  const basePath = input.path ? normalizePath(input.path) : process.cwd()
+  const basePath = input.path ? resolve(input.path) : process.cwd()
   const outputMode = input.outputMode ?? 'files_with_matches'
 
   const flags: string[] = []
@@ -1416,7 +1399,9 @@ export async function grepSearch(input: GrepSearchInput): Promise<GrepSearchOutp
     if (fileContents === null) continue
 
     if (outputMode === 'count') {
-      const count = Array.from(fileContents.matchAll(regex)).length
+      const matches = fileContents.matchAll(regex)
+      let count = 0
+      while (!matches.next().done) count++
       if (count > 0) {
         filenames.push(filePath)
         totalMatches += count
@@ -1425,27 +1410,19 @@ export async function grepSearch(input: GrepSearchInput): Promise<GrepSearchOutp
     }
 
     const lines = fileContents.split('\n')
-    const matchedLines: number[] = []
-    for (let i = 0; i < lines.length; i++) {
-      if (regex.test(lines[i])) {
-        totalMatches++
-        matchedLines.push(i)
+    let matched = false
+    for (let index = 0; index < lines.length; index++) {
+      if (!regex.test(lines[index]!)) continue
+      matched = true
+      if (outputMode !== 'content') break
+      const start = Math.max(0, index - (input.before ?? context))
+      const end = Math.min(lines.length, index + (input.after ?? context) + 1)
+      for (let current = start; current < end; current++) {
+        const prefix = input.lineNumbers !== false ? `${filePath}:${current + 1}:` : `${filePath}:`
+        contentLines.push(`${prefix}${lines[current]}`)
       }
     }
-
-    if (matchedLines.length === 0) continue
-
-    filenames.push(filePath)
-    if (outputMode === 'content') {
-      for (const index of matchedLines) {
-        const start = Math.max(0, index - (input.before ?? context))
-        const end = Math.min(lines.length, index + (input.after ?? context) + 1)
-        for (let current = start; current < end; current++) {
-          const prefix = input.lineNumbers !== false ? `${filePath}:${current + 1}:` : `${filePath}:`
-          contentLines.push(`${prefix}${lines[current]}`)
-        }
-      }
-    }
+    if (matched) filenames.push(filePath)
   }
 
   const { result: limitedFilenames, appliedLimit, appliedOffset } = applyLimit(filenames, input.headLimit, input.offset)
@@ -1549,7 +1526,7 @@ export async function writeFileInWorkspace(
   workspaceRoot: string,
   readHashes?: Map<string, string>,
 ): Promise<WriteFileOutput> {
-  const absolutePath = resolveWorkspacePath(filePath, workspaceRoot, true)
+  const absolutePath = resolveWorkspacePath(filePath, workspaceRoot)
   validateWorkspaceBoundary(absolutePath, workspaceRoot)
   validateFilesystemBoundary(absolutePath, workspaceRoot, true)
   const result = await writeFile(absolutePath, content)
@@ -1608,7 +1585,7 @@ export async function isSymlinkEscape(filePath: string, workspaceRoot: string): 
     if (!stat.isSymbolicLink()) return false
 
     const resolved = followLinks(filePath)
-    const canonicalRoot = canonicalizeAllowMissing(workspaceRoot)
+    const canonicalRoot = fileKey(workspaceRoot)
     try {
       validateWorkspaceBoundary(resolved, canonicalRoot)
       return false

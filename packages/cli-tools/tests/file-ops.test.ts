@@ -241,6 +241,15 @@ describe('grepSearch', () => {
     expect(result.content).toContain('hello')
   })
 
+  test('lists a file once but returns every matching line and counts every occurrence', async () => {
+    const path = tempPath('grep-repeated.txt')
+    await Bun.write(path, 'hit hit\nmiss\nhit')
+    const query = { path, pattern: 'hit' }
+    expect((await grepSearch(query)).filenames).toEqual([path])
+    expect((await grepSearch({ ...query, outputMode: 'content' })).numLines).toBe(2)
+    expect((await grepSearch({ ...query, outputMode: 'count' })).numMatches).toBe(3)
+  })
+
   test('returns filenames mode', async () => {
     const dir = tempPath('grep-fnames')
     await Bun.write(`${dir}/a.txt`, 'findme')
