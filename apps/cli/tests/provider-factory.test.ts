@@ -56,11 +56,12 @@ describe('provider factory', () => {
   })
 
   describe('OpenAI endpoints', () => {
-    const keys = ['OPENAI_API_KEY', 'OPENAI_BASE_URL', 'XDG_CONFIG_HOME'] as const
+    const keys = ['CODEX_HOME', 'OPENAI_API_KEY', 'OPENAI_BASE_URL', 'XDG_CONFIG_HOME'] as const
     const saved = new Map<string, string | undefined>()
 
     beforeEach(() => {
       for (const key of keys) saved.set(key, process.env[key])
+      delete process.env['CODEX_HOME']
       process.env['XDG_CONFIG_HOME'] = cacheDir
       process.env['OPENAI_API_KEY'] = 'test-key'
       delete process.env['OPENAI_BASE_URL']
