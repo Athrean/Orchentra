@@ -20,7 +20,7 @@ export const DEFAULT_BINDINGS: Readonly<Record<KeyActionId, string>> = {
   'toggle-reasoning': 'ctrl+r',
   'toggle-collapsible': 'ctrl+o',
   'history-search': 'ctrl+f',
-  'command-palette': 'ctrl+k',
+  'command-palette': 'ctrl+p',
   'delete-to-line-start': 'ctrl+u',
   'delete-word-back': 'ctrl+w',
   'cycle-permission-mode': 'shift+tab',
@@ -36,6 +36,7 @@ export const DEFAULT_BINDINGS: Readonly<Record<KeyActionId, string>> = {
  */
 export const FALLBACK_COMBOS: Readonly<Partial<Record<KeyActionId, string>>> = {
   'cycle-permission-mode': 'alt+m',
+  'command-palette': 'ctrl+k',
 }
 
 export const KEY_ACTION_IDS = Object.keys(DEFAULT_BINDINGS) as KeyActionId[]

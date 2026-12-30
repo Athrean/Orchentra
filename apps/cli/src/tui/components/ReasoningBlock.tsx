@@ -3,11 +3,13 @@ import { Box, Text } from 'ink'
 import { MINI_LOGO_GLYPH } from '../../render/logo'
 import { THEME } from '../theme'
 import type { ReasoningRow } from '../types'
+import { useColumns } from '../columns'
 import { CollapsibleBlock } from './CollapsibleBlock'
 import { verbForId } from './loading-verbs'
 import { pickShimmer, useShimmer } from '../hooks/use-shimmer'
 
 export interface ReasoningBlockProps {
+  readonly width?: number
   readonly row: ReasoningRow
 }
 
@@ -16,6 +18,7 @@ export interface ReasoningBlockProps {
 const IDLE_REVEAL_MS = 2000
 
 export function ReasoningBlock(props: ReasoningBlockProps): React.ReactElement {
+  const width = useColumns(props.width)
   const { row } = props
   const streaming = row.endedAt === null
   const verb = verbForId(row.id)
@@ -80,6 +83,7 @@ export function ReasoningBlock(props: ReasoningBlockProps): React.ReactElement {
       </Box>
       <Box marginLeft={2}>
         <CollapsibleBlock
+          width={width - 4}
           lines={lines}
           expanded={true}
           collapsedTo={lines.length}

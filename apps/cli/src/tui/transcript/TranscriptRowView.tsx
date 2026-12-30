@@ -14,7 +14,10 @@ import { MarkdownView } from '../components/MarkdownView'
 import { ReasoningBlock } from '../components/ReasoningBlock'
 import { previewToolResult } from '../components/tool-preview'
 
+import { useColumns } from '../columns'
+
 interface RowProps {
+  readonly width?: number
   readonly row: TranscriptRow
   readonly streaming?: boolean
   /**
@@ -32,51 +35,58 @@ interface RowProps {
 
 export const TranscriptRowView = memo(function TranscriptRowView(props: RowProps): React.ReactElement {
   const { row, dim } = props
+  const width = useColumns(props.width)
   switch (row.kind) {
     case 'user':
       return (
-        <Box paddingX={1} flexDirection="row">
+        <Box width={width} paddingX={1} flexDirection="row">
           <Text color={THEME.brand} bold>
             {`${THEME === THEMES.dark && isIdeTerminal() ? '>' : THEME.prompt} `}
           </Text>
-          <Text>{row.text}</Text>
+          <Box width={width - 4}>
+            <Text>{row.text}</Text>
+          </Box>
         </Box>
       )
     case 'assistant':
       return (
-        <Box paddingX={1} flexDirection="row">
+        <Box width={width} paddingX={1} flexDirection="row">
           <Text color={THEME.brand} bold>
             {`${THEME.dot} `}
           </Text>
-          <Box flexDirection="column" flexGrow={1}>
-            <MarkdownView text={row.text} streaming={props.streaming} />
+          <Box flexDirection="column" width={width - 4}>
+            <MarkdownView width={width - 4} text={row.text} streaming={props.streaming} />
           </Box>
         </Box>
       )
     case 'tool_call': {
       const marker = THEME === THEMES.dark && row.completedAt !== undefined ? FIGURES.toolCall : THEME.dot
       return (
-        <Box paddingX={1} flexDirection="row">
+        <Box width={width} paddingX={1} flexDirection="row">
           <Text color={dim ? THEME.muted : THEME.brand} bold={!dim}>
             {`${marker} `}
           </Text>
-          <Text color={dim ? THEME.muted : undefined} bold>
-            {row.name}
-          </Text>
-          <Text dimColor>{`(${summarizeToolArgs(row.input)}${row.streaming ? '…' : ''})`}</Text>
+          <Box width={width - 4}>
+            <Text>
+              <Text color={dim ? THEME.muted : undefined} bold>
+                {row.name}
+              </Text>
+              <Text dimColor>{`(${summarizeToolArgs(row.input)}${row.streaming ? '…' : ''})`}</Text>
+            </Text>
+          </Box>
         </Box>
       )
     }
     case 'tool_result': {
       if (!row.isError && looksLikeDiff(row.preview)) {
         return (
-          <Box paddingX={1} flexDirection="column">
+          <Box width={width} paddingX={1} flexDirection="column">
             <Box flexDirection="row">
               <Text color={THEME.muted}>{'  ⎿  '}</Text>
               <Text dimColor>{diffSummary(row.preview)}</Text>
             </Box>
             <Box marginLeft={5}>
-              <DiffView text={row.preview} maxLines={row.expanded ? 1000 : 40} />
+              <DiffView width={width - 7} text={row.preview} maxLines={row.expanded ? 1000 : 40} />
             </Box>
           </Box>
         )
@@ -85,30 +95,12 @@ export const TranscriptRowView = memo(function TranscriptRowView(props: RowProps
       const result = row.expanded
         ? previewToolResult(row.preview, { maxLines: 3, maxChars: 240, full: true })
         : collapsedView
-      const hiddenWhenCollapsed = collapsedView.truncated ? collapsedView.hiddenLines : 0
-      if (row.isError) {
-        return (
-          <Box paddingX={1} flexDirection="column">
-            {result.lines.map((line, i) => (
-              <Box key={i} flexDirection="row">
-                <Text color={THEME.muted}>{i === 0 ? '  ⎿  ' : '     '}</Text>
-                <Text color={THEME.warn}>{line}</Text>
-              </Box>
-            ))}
-            {result.truncated ? (
-              <Box flexDirection="row">
-                <Text color={THEME.muted}>{'     '}</Text>
-                <Text
-                  dimColor
-                >{`… +${result.hiddenLines} line${result.hiddenLines === 1 ? '' : 's'} (ctrl+o to expand)`}</Text>
-              </Box>
-            ) : null}
-          </Box>
-        )
-      }
+      const hiddenWhenCollapsed = collapsedView.truncated ? Math.max(1, collapsedView.hiddenLines) : 0
       return (
-        <Box paddingX={1}>
+        <Box width={width} paddingX={1}>
           <CollapsibleBlock
+            width={width - 2}
+            error={row.isError}
             lines={result.lines}
             expanded={row.expanded}
             collapsedTo={result.lines.length}
@@ -119,7 +111,7 @@ export const TranscriptRowView = memo(function TranscriptRowView(props: RowProps
     }
     case 'system':
       return (
-        <Box paddingX={1}>
+        <Box width={width} paddingX={1}>
           <Text color={row.tone === 'warn' ? THEME.warn : THEME.accent} dimColor>
             {row.text}
           </Text>
@@ -127,23 +119,23 @@ export const TranscriptRowView = memo(function TranscriptRowView(props: RowProps
       )
     case 'error':
       return (
-        <Box paddingX={1}>
+        <Box width={width} paddingX={1}>
           <Text color={THEME.warn}>Error: {row.message}</Text>
         </Box>
       )
     case 'compacted':
       return (
-        <Box paddingX={1}>
+        <Box width={width} paddingX={1}>
           <Text dimColor>
             Context compacted: {row.dropped} messages dropped, ~{row.saved} tokens saved
           </Text>
         </Box>
       )
     case 'reasoning':
-      return <ReasoningBlock row={row} />
+      return <ReasoningBlock width={width} row={row} />
     case 'stream':
       return (
-        <Box paddingX={1} flexDirection="column">
+        <Box width={width} paddingX={1} flexDirection="column">
           {row.label ? (
             <Text color={THEME.brand} bold>
               {row.label}
@@ -154,7 +146,7 @@ export const TranscriptRowView = memo(function TranscriptRowView(props: RowProps
       )
     case 'card':
       return (
-        <Box paddingX={1} flexDirection="column">
+        <Box width={width} paddingX={1} flexDirection="column">
           {row.title ? (
             <Text bold color={THEME.brand}>
               {row.title}
@@ -167,7 +159,7 @@ export const TranscriptRowView = memo(function TranscriptRowView(props: RowProps
       )
     case 'done':
       return (
-        <Box paddingX={1} flexDirection="row">
+        <Box width={width} paddingX={1} flexDirection="row">
           <Text color={THEME.brand} bold>
             {THEME.check}
           </Text>

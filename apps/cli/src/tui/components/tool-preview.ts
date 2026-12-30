@@ -53,7 +53,8 @@ export function previewToolResult(text: string, opts: PreviewOptions): PreviewRe
       break
     }
     if (line.length > room) {
-      out.push(line.slice(0, room))
+      const boundary = line.lastIndexOf(' ', room)
+      out.push(line.slice(0, boundary > 0 ? boundary : room))
       truncated = true
       break
     }
