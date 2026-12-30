@@ -74,6 +74,11 @@ describe('MinimalVerificationTracker', () => {
   const cases: Array<[Step[], string | null]> = [
     [[], null],
     [['write_file:edited'], UNVERIFIED],
+    [['apply_patch:noData'], UNVERIFIED],
+    [['edit_file:noData', 'bash:passed', 'write_file:noData'], UNVERIFIED],
+    [['custom:noData'], null],
+    [['write_file:edited', 'custom:passed'], UNVERIFIED],
+    [['custom:mutated'], UNVERIFIED],
     [['edit_file:refused'], null],
     [['write_file:edited', 'bash:passed'], null],
     [['write_file:edited', 'pty:passed'], null],
@@ -205,6 +210,20 @@ describe('MinimalVerificationTracker', () => {
       else expect(nudge).toStartWith(expected)
     })
   }
+
+  test('shell results distinguish an actual edit from a test runner with write capability', () => {
+    const tracker = new MinimalVerificationTracker()
+    tracker.record('bash', RESULTS.mutated, { command: 'echo updated > a.ts' })
+    tracker.record('bash', RESULTS.failed, { command: 'bun test' })
+    tracker.record('bash', RESULTS.passed, { command: 'bun test' })
+    expect(tracker.consumeNudge(finishing)).toBeNull()
+  })
+
+  test('a reported mutation overrides a read-only command profile', () => {
+    const tracker = new MinimalVerificationTracker()
+    tracker.record('bash', RESULTS.mutated, { command: 'cat a.ts' })
+    expect(tracker.consumeNudge(finishing)).toStartWith(UNVERIFIED)
+  })
 
   test('a withheld nudge is not used up, and a sent one is', () => {
     const tracker = track(['write_file:edited'])
