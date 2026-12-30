@@ -192,8 +192,8 @@ function isReadOnlyGit(args: readonly string[]): boolean {
   if (!GIT_READ_SUBCOMMANDS.has(sub)) return false
   const rest = args.slice(1)
   if (rest.some((arg) => arg.startsWith('--out') || arg.startsWith('--ext-diff') || arg.startsWith('--textconv'))) return false
-  if (sub === 'tag') return rest.length === 0 || rest.every((arg) => ['-l', '--list'].includes(arg))
-  if (sub === 'remote') return rest.length === 0 || rest.every((arg) => ['-v', '--verbose'].includes(arg))
+  if (sub === 'tag') return rest.every((arg) => ['-l', '--list'].includes(arg))
+  if (sub === 'remote') return rest.every((arg) => ['-v', '--verbose'].includes(arg))
   if (sub === 'config') {
     return (rest.length === 1 && ['-l', '--list'].includes(rest[0]!)) ||
       (rest.length === 2 && ['--get', '--get-all'].includes(rest[0]!) && !rest[1]!.startsWith('-'))
