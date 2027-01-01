@@ -211,7 +211,16 @@ describe('MinimalVerificationTracker', () => {
     })
   }
 
-  for (const command of ['pwd', 'echo "bun test; ok"', 'ls -la', 'true', 'pwd && /bin/ls; printf ok', '# test']) {
+  for (const command of [
+    'pwd',
+    'echo "bun test; ok"',
+    'ls -la',
+    'true',
+    'pwd && /bin/ls; printf ok',
+    '# test',
+    'echo "$(bun test)"',
+    '/usr/local/bin/true',
+  ]) {
     test(`${command} cannot verify an edit or erase a failed check`, () => {
       const edited = track(['write_file:edited'])
       edited.record('bash', RESULTS.passed, { command })
@@ -222,6 +231,68 @@ describe('MinimalVerificationTracker', () => {
       expect(failed.consumeNudge(finishing)).toStartWith(FAILED)
     })
   }
+
+  for (const command of [
+    'bun test || true',
+    './verify||:',
+    './verify || exit 0',
+    'test -s output || /bin/true',
+    'bun test; echo ok',
+    './verify\nprintf done',
+    'cd src && ./verify || echo failed && pwd',
+    'bun test || exit 0',
+    'bun test; exit 0',
+    'bun test || /usr/local/bin/true',
+    'bun test || command true',
+    'bun test || git diff --check',
+    'bun test; test -n ok',
+    'bun test | tee out.log',
+    'bun test |& tee out.log',
+    'bun test & echo started',
+    'bun test &',
+    '(bun test; echo ok)',
+    'set -e; set +e; bun test; echo ok',
+    'set -e; bun test && echo ok; echo done',
+    'set -e; bun test || true',
+    './verify # echo ok\necho ok',
+    'bun test || false | cat',
+    'bun test || exit 1 | tee out.log',
+    'bun test # $(\necho ok # )',
+    'bun test # `\necho ok # `',
+    'set -- -e; bun test; echo ok',
+    'set -euo pipefail; set +o pipefail; bun test | cat',
+    "bun test '$(' || echo ')'",
+    'bun test # <<true\necho ok\ntrue',
+    'set args -e; bun test; echo ok',
+    'bun test a\\ # || echo ok',
+    'bun test \\( || true',
+    'set -e | cat; bun test; echo ok',
+    '(set -e); test -f missing; echo ok',
+    '(true; set -e); test -f missing; echo ok',
+    'set -e; (set +e; bun test; echo ok)',
+    'bun test || exit 256',
+    'set -e; (test -f missing; echo ok) && echo done',
+    '(set -e; bun test; echo ok)',
+  ]) {
+    test(`${command} cannot establish a pass`, () => {
+      const edited = track(['write_file:edited'])
+      edited.record('bash', RESULTS.passed, { command })
+      expect(edited.consumeNudge(finishing)).toStartWith(UNVERIFIED)
+      const failed = track(['write_file:edited', 'bash:failed'])
+      failed.record('bash', RESULTS.passed, { command })
+      expect(failed.consumeNudge(finishing)).toStartWith(FAILED)
+      const write: Step = ['pty:running', { input: command }]
+      expect(track(['write_file:edited', write, 'pty.read:idle']).consumeNudge(finishing)).toStartWith(UNVERIFIED)
+    })
+  }
+
+  test('masked success leaves a clean run alone and a real retry can still pass', () => {
+    const masked: Step = ['pty:idle', { input: './verify || true' }]
+    expect(track(['write_file:edited', 'bash:passed', masked]).consumeNudge(finishing)).toBeNull()
+    expect(track(['write_file:edited', 'bash:failed', masked]).consumeNudge(finishing)).toStartWith(FAILED)
+    const retry: Step = ['pty:idle', { input: `grep -q '; echo ok' output && echo done` }]
+    expect(track(['write_file:edited', 'bash:failed', masked, retry]).consumeNudge(finishing)).toBeNull()
+  })
 
   test('PTY retains the submitted command classification through reads and further input', () => {
     const listing: Step = ['pty:running', { input: 'ls\ntest -s output', enter: false }]
@@ -237,6 +308,28 @@ describe('MinimalVerificationTracker', () => {
     './cat',
     'bin/date',
     'git diff --check',
+    'bun test && echo ok',
+    'echo setup; ./verify',
+    `grep -q '|| true' output`,
+    'test -n "; echo ok"',
+    './verify # || true',
+    './verify || exit 1',
+    './verify || false',
+    './verify; exit $?',
+    './verify # echo ok\n&& echo ok',
+    'bun test && \\\necho ok',
+    'bun test &&\necho ok',
+    'set -e; bun test; echo ok',
+    'set -e; set +u; bun test; echo ok',
+    'set -e; (set +e); bun test; echo ok',
+    'set -e; test -n ok; (echo done)',
+    'set -e; test -n ok; (echo done; echo bye)',
+    'set -o pipefail; bun test || false | cat',
+    'set -euo pipefail\nbun test | tee out.log\necho ok',
+    './verify 2>&1',
+    '{ ./verify; }',
+    'diff <(sort a | uniq) b',
+    "python3 - <<'EOF'\nassert True\nprint('ok')\nEOF",
   ]) {
     test(`${command} can fail and then pass on retry`, () => {
       const tracker = track(['write_file:edited', 'bash:passed'])
@@ -248,6 +341,12 @@ describe('MinimalVerificationTracker', () => {
       expect(retry.consumeNudge(finishing)).toBeNull()
     })
   }
+
+  test('PTY keeps a failed check through a masked command read later', () => {
+    const masked: Step = ['pty:running', { input: 'bun test | tee out.log' }]
+    const tracker = track(['write_file:edited', 'bash:failed', masked, 'pty.read:idle'])
+    expect(tracker.consumeNudge(finishing)).toStartWith(FAILED)
+  })
 
   test('a failed display command does not invalidate a completed check', () => {
     const tracker = track(['write_file:edited', 'bash:passed'])

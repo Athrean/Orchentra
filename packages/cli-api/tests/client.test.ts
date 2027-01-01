@@ -1,8 +1,10 @@
-import { describe, expect, test, beforeEach, afterEach } from 'bun:test'
+import { describe, expect, test, beforeEach, afterEach, setSystemTime, spyOn, mock } from 'bun:test'
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { AnthropicProvider, toAnthropicMessages } from '../src/anthropic/client'
+import * as credentialStore from '../src/credential-store'
+import { MacKeychain } from '../src/keychain'
 import type { ChatMessage, ProviderRequest, ProviderStreamEvent } from '@orchentra/cli-core'
 
 function buildRequest(overrides?: Partial<ProviderRequest>): ProviderRequest {
@@ -867,5 +869,248 @@ describe('AnthropicProvider OAuth identity block', () => {
     process.env['ANTHROPIC_API_KEY'] = 'sk-ant-api-test'
     await collectEvents(new AnthropicProvider(), buildRequest())
     expect(firstSystemText()).toBe('You are a helpful assistant.')
+  })
+})
+
+describe('AnthropicProvider subscription quota', () => {
+  const originalFetch = globalThis.fetch
+  const originalEnv = { ...process.env }
+  const keys = [
+    'XDG_CONFIG_HOME',
+    'ANTHROPIC_API_KEY',
+    'ANTHROPIC_AUTH_TOKEN',
+    'CLAUDE_CODE_OAUTH_TOKEN',
+    'ORCHENTRA_NO_CLAUDE_CODE_IMPORT',
+    'ORCHENTRA_NO_KEYCHAIN_BANNER',
+  ]
+  let configHome: string
+  let calls = 0
+
+  beforeEach(() => {
+    configHome = mkdtempSync(join(tmpdir(), 'orchentra-quota-'))
+    for (const key of keys) delete process.env[key]
+    process.env['XDG_CONFIG_HOME'] = configHome
+    process.env['ORCHENTRA_NO_CLAUDE_CODE_IMPORT'] = '1'
+    process.env['ANTHROPIC_AUTH_TOKEN'] = 'sk-ant-oat01-a'
+    calls = 0
+  })
+
+  afterEach(() => {
+    setSystemTime()
+    mock.restore()
+    globalThis.fetch = originalFetch
+    for (const key of keys) {
+      if (originalEnv[key] === undefined) delete process.env[key]
+      else process.env[key] = originalEnv[key]
+    }
+    rmSync(configHome, { recursive: true, force: true })
+  })
+
+  const inSeconds = (seconds: number): string => String(Math.floor(Date.now() / 1000) + seconds)
+
+  function quotaHeaders(used = '0.25', reset = inSeconds(3600)): Record<string, string> {
+    return {
+      'anthropic-ratelimit-unified-5h-utilization': used,
+      'anthropic-ratelimit-unified-5h-reset': reset,
+      'anthropic-ratelimit-unified-7d-utilization': '0.5',
+      'anthropic-ratelimit-unified-7d-reset': inSeconds(86400),
+    }
+  }
+
+  async function send(provider: AnthropicProvider, headers: Record<string, string>, status = 200): Promise<void> {
+    globalThis.fetch = (async () => {
+      calls++
+      return new Response('event: message_stop\ndata: {"type":"message_stop"}\n\n', { status, headers })
+    }) as unknown as typeof globalThis.fetch
+    await collectEvents(provider, buildRequest())
+  }
+
+  const provider = (): AnthropicProvider => new AnthropicProvider({ retries: { maxRetries: 0 } })
+
+  test('reads both windows from response headers without extra requests', async () => {
+    const p = provider()
+    expect(p.getSubscriptionUsage()).toEqual({})
+    await send(p, quotaHeaders())
+    expect(p.getSubscriptionUsage()?.fiveHour?.remainingPercent).toBe(75)
+    expect(p.getSubscriptionUsage()?.weekly?.remainingPercent).toBe(50)
+    expect(calls).toBe(1)
+  })
+
+  test('a later response without quota headers clears the snapshot', async () => {
+    const p = provider()
+    await send(p, quotaHeaders())
+    await send(p, {})
+    expect(p.getSubscriptionUsage()).toEqual({})
+  })
+
+  test.each([
+    ['', undefined],
+    ['-0.1', undefined],
+    ['1.5', undefined],
+    ['NaN', undefined],
+    ['0.2', 'soon'],
+    ['0.2', '1'],
+    ['0.2', '99999999999'],
+  ])('rejects utilization %p with reset %p', async (used, reset) => {
+    const p = provider()
+    await send(p, quotaHeaders(used, reset))
+    expect(p.getSubscriptionUsage()?.fiveHour).toBeUndefined()
+    expect(p.getSubscriptionUsage()?.weekly?.remainingPercent).toBe(50)
+  })
+
+  test('expires stale and reset windows', async () => {
+    const p = provider()
+    const start = Date.now()
+    await send(p, quotaHeaders('0.25', inSeconds(60)))
+    setSystemTime(new Date(start + 61_000))
+    expect(p.getSubscriptionUsage()?.fiveHour).toBeUndefined()
+    expect(p.getSubscriptionUsage()?.weekly).toBeDefined()
+    setSystemTime(new Date(start + 16 * 60_000))
+    expect(p.getSubscriptionUsage()).toEqual({})
+  })
+
+  test('records quota from a 429 response', async () => {
+    const p = provider()
+    await expect(send(p, quotaHeaders('1'), 429)).rejects.toThrow()
+    expect(p.getSubscriptionUsage()?.fiveHour?.remainingPercent).toBe(0)
+  })
+
+  test('drops the snapshot when auth changes', async () => {
+    const p = provider()
+    await send(p, quotaHeaders())
+    process.env['ANTHROPIC_AUTH_TOKEN'] = 'sk-ant-oat01-b'
+    expect(p.getSubscriptionUsage()).toEqual({})
+    process.env['ANTHROPIC_AUTH_TOKEN'] = 'sk-ant-oat01-a'
+    expect(p.getSubscriptionUsage()).toEqual({})
+  })
+
+  test('never exposes quota for API keys, other bearers or custom hosts', async () => {
+    const p = provider()
+    await send(p, quotaHeaders())
+    process.env['ANTHROPIC_API_KEY'] = 'sk-ant-api-test'
+    expect(p.getSubscriptionUsage()).toBeUndefined()
+    await send(p, quotaHeaders())
+    delete process.env['ANTHROPIC_API_KEY']
+    expect(p.getSubscriptionUsage()).toEqual({})
+
+    const proxy = new AnthropicProvider({ baseUrl: 'https://proxy.test', retries: { maxRetries: 0 } })
+    await send(proxy, quotaHeaders())
+    expect(proxy.getSubscriptionUsage()).toEqual({})
+    process.env['ANTHROPIC_AUTH_TOKEN'] = 'gateway-token'
+    await send(p, quotaHeaders())
+    expect(p.getSubscriptionUsage()).toEqual({})
+  })
+
+  // Stands in for the Claude Code login; null means logged out.
+  function useKeychain(login: { token: string | null }): void {
+    delete process.env['ANTHROPIC_AUTH_TOKEN']
+    delete process.env['ORCHENTRA_NO_CLAUDE_CODE_IMPORT']
+    process.env['ORCHENTRA_NO_KEYCHAIN_BANNER'] = '1'
+    spyOn(MacKeychain, 'available').mockReturnValue(true)
+    spyOn(MacKeychain.prototype, 'listGenericPasswordServices').mockResolvedValue([])
+    spyOn(MacKeychain.prototype, 'findGenericPassword').mockImplementation(async (service) =>
+      login.token
+        ? { service, account: null, password: JSON.stringify({ claudeAiOauth: { accessToken: login.token } }) }
+        : null,
+    )
+  }
+
+  test('never exposes quota for an unverifiable Keychain login', async () => {
+    const login: { token: string | null } = { token: 'sk-ant-oat01-a' }
+    useKeychain(login)
+    const p = provider()
+    await send(p, quotaHeaders())
+    expect(p.getSubscriptionUsage()).toEqual({})
+    login.token = 'sk-ant-oat01-b'
+    expect(p.getSubscriptionUsage()).toEqual({})
+    login.token = null
+    expect(p.getSubscriptionUsage()).toEqual({})
+  })
+
+  test('drops an environment snapshot when auth falls back to the Keychain', async () => {
+    const p = provider()
+    await send(p, quotaHeaders())
+    useKeychain({ token: 'sk-ant-oat01-b' })
+    expect(p.getSubscriptionUsage()).toEqual({})
+    await send(p, quotaHeaders())
+    expect(p.getSubscriptionUsage()).toEqual({})
+  })
+
+  test('follows stored login changes', async () => {
+    delete process.env['ANTHROPIC_AUTH_TOKEN']
+    const save = (accessToken: string): void => {
+      credentialStore.saveCredential('anthropic', { accessToken, expiresAt: Date.now() + 3_600_000 })
+    }
+    save('sk-ant-oat01-a')
+    const p = provider()
+    await send(p, quotaHeaders())
+    expect(p.getSubscriptionUsage()?.fiveHour?.remainingPercent).toBe(75)
+    save('sk-ant-oat01-b')
+    expect(p.getSubscriptionUsage()).toEqual({})
+    await send(p, quotaHeaders())
+    credentialStore.clearCredential('anthropic')
+    expect(p.getSubscriptionUsage()).toEqual({})
+  })
+
+  // Holds each response until the test releases it, in any order.
+  function deferredServer(): ((headers: Record<string, string>) => void)[] {
+    const pending: ((headers: Record<string, string>) => void)[] = []
+    const done = 'event: message_stop\ndata: {"type":"message_stop"}\n\n'
+    globalThis.fetch = (() =>
+      new Promise<Response>((resolve) => {
+        pending.push((headers) => resolve(new Response(done, { headers })))
+      })) as unknown as typeof globalThis.fetch
+    return pending
+  }
+
+  async function start(p: AnthropicProvider, pending: unknown[]): Promise<{ result: Promise<ProviderStreamEvent[]> }> {
+    const count = pending.length
+    const result = collectEvents(p, buildRequest())
+    while (pending.length === count) await Bun.sleep(0)
+    return { result }
+  }
+
+  test.each([
+    ['older first', [0, 1]],
+    ['newer first', [1, 0]],
+  ])('keeps only the newest overlapping request, responding %s', async (_label, order) => {
+    const pending = deferredServer()
+    const p = provider()
+    const older = await start(p, pending)
+    process.env['ANTHROPIC_AUTH_TOKEN'] = 'sk-ant-oat01-b'
+    const newer = await start(p, pending)
+    const requests = [older, newer]
+    for (const index of order) {
+      pending[index]!(quotaHeaders(index === 0 ? '0.9' : '0.1'))
+      await requests[index]!.result
+    }
+    expect(p.getSubscriptionUsage()?.fiveHour?.remainingPercent).toBe(90)
+  })
+
+  test('rejects a response when auth changed in flight', async () => {
+    const pending = deferredServer()
+    const p = provider()
+    const request = await start(p, pending)
+    process.env['ANTHROPIC_AUTH_TOKEN'] = 'sk-ant-oat01-b'
+    pending[0]!(quotaHeaders())
+    await request.result
+    process.env['ANTHROPIC_AUTH_TOKEN'] = 'sk-ant-oat01-a'
+    expect(p.getSubscriptionUsage()).toEqual({})
+  })
+
+  test('does no quota credential lookup for ineligible requests', async () => {
+    delete process.env['ANTHROPIC_AUTH_TOKEN']
+    const lookup = spyOn(credentialStore, 'getCredential')
+    process.env['ANTHROPIC_API_KEY'] = 'sk-ant-api-test'
+    await send(provider(), quotaHeaders())
+    expect(lookup).not.toHaveBeenCalled()
+    delete process.env['ANTHROPIC_API_KEY']
+
+    useKeychain({ token: 'gateway-token' })
+    const p = provider()
+    await send(p, quotaHeaders())
+    p.getSubscriptionUsage()
+    // The one call is the auth resolver's own.
+    expect(lookup).toHaveBeenCalledTimes(1)
   })
 })

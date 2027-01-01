@@ -181,21 +181,57 @@ LABELS_BY_ID.set('claude-3-5-sonnet-20241022', 'Sonnet 3.5')
 LABELS_BY_ID.set('ollama/gpt-oss:120b', 'gpt-oss-120b')
 LABELS_BY_ID.set('ollama/qwen3.6:35b', 'Qwen3.6 35B')
 
-const contextLimits = new Map<string, number>()
+// Only these routes strip a prefix on the wire. OpenRouter vendor IDs and
+// OpenAI's codex/ namespace are part of the model name.
+const wirePrefixes = new Map([
+  ['opencode Go', 'go/'],
+  ['opencode Zen', 'zen/'],
+  ['Antigravity', 'antigravity/'],
+  ['Local', 'ollama/'],
+])
 
-/** Fall back to the previous compaction budget when the provider omits its limit. */
+// Keep the source row, not just its ID: Go and Zen can report the same bare ID.
+// An undefined entry reserves a conflicting name, even when later rows repeat.
+type ContextIndex = Map<string, ModelOption | undefined>
+const contextModels: ContextIndex = new Map()
+const contextAliases: ContextIndex = new Map()
+
+function indexContext(index: ContextIndex, key: string, model: ModelOption): void {
+  const prior = index.get(key)
+  if (!index.has(key)) {
+    index.set(key, model)
+  } else if (
+    prior?.provider !== model.provider ||
+    prior.id !== model.id ||
+    prior.contextWindowTokens !== model.contextWindowTokens
+  ) {
+    index.set(key, undefined)
+  }
+}
+
+/** Shared by live-cli-session usage, live-cli compaction and composite LLM calls. */
 export function contextWindowForModel(id: string): number {
-  return contextLimits.get(id) ?? 200_000
+  const index = contextModels.has(id) ? contextModels : contextAliases
+  const limit = index.get(id)?.contextWindowTokens
+  return limit !== undefined && Number.isSafeInteger(limit) && limit > 0 ? limit : 200_000
 }
 
 /** Register labels from a live-discovered catalog so status/banner humanize new ids. */
 export function registerDynamicModelLabels(models: readonly ModelOption[]): void {
   DYNAMIC_LABELS_BY_ID.clear()
-  contextLimits.clear()
+  contextModels.clear()
+  contextAliases.clear()
   for (const m of models) {
     DYNAMIC_LABELS_BY_ID.set(m.id, m.label)
-    const limit = m.contextWindowTokens
-    if (limit !== undefined && Number.isSafeInteger(limit) && limit > 0) contextLimits.set(m.id, limit)
+    indexContext(contextModels, m.id, m)
+
+    const prefix = wirePrefixes.get(m.provider)
+    if (!prefix || !m.id) continue
+    // Only add a route. Stripping it would lend the gateway's limit to a
+    // different provider (e.g. bare grok-4.5 runs on xAI, not Go).
+    if (!Array.from(wirePrefixes.values()).some((route) => m.id.startsWith(route))) {
+      indexContext(contextAliases, prefix + m.id, m)
+    }
   }
 }
 

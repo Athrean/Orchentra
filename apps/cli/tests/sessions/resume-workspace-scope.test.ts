@@ -4,7 +4,8 @@ import { AddDirCommand, CdCommand, ForkCommand, RewindCommand } from '../../src/
 import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test'
 import { mkdtempSync, mkdirSync, realpathSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
+import * as fsPromises from 'node:fs/promises'
 import { ResumeCommand } from '../../src/commands/builtin/resume'
 import type { CommandContext } from '../../src/commands/registry'
 import { gitCommandEnv, type SessionControl } from '@orchentra/cli-core'
@@ -294,6 +295,184 @@ describe('ResumeCommand workspace scope', () => {
     expect(notes(events).join(' ')).toContain('Ambiguous')
     await new ResumeCommand().execute(['previous'], ctx)
     expect(events[2]).toMatchObject({ subtitle: expect.stringContaining('previous.jsonl') })
+  })
+})
+
+describe('ResumeCommand search', () => {
+  const cwd = '/workspace/search'
+
+  function seed(id: string, prompt: string, workspace = cwd): void {
+    writeSession(join(sessionsRoot(), fingerprintWorkspace(workspace)), id, [
+      { event: { kind: 'user_message', content: prompt } },
+    ])
+  }
+
+  async function run(...args: string[]): Promise<{ resumed: string[]; output: string }> {
+    const resumed: string[] = []
+    const session: SessionControl = {
+      ...makeSession(),
+      resumeSession: async (path) => {
+        resumed.push(basename(path, '.jsonl'))
+        const counts = { events: 1, messages: 1, toolCalls: 0 }
+        return { ...counts, sessionId: 'x', path, cwd, model: 'test-model', contextComplete: true }
+      },
+    }
+    const { ctx, events } = makeCtxWithSession(cwd, session)
+    await new ResumeCommand().execute(args, ctx)
+    return { resumed, output: notes(events).join('\n') }
+  }
+
+  test('matches every word in any order, and nothing when one is missing', async () => {
+    seed('one11111', 'Refactor the theme picker')
+    seed('two22222', 'Refactor the session store')
+    expect((await run('picker', 'refactor')).resumed).toEqual(['one11111'])
+    expect((await run('cross:', 'session', 'refactor')).resumed).toEqual(['two22222'])
+    for (const args of [['picker', 'session'], ['???'], ['theme', 'é']]) {
+      const result = await run(...args)
+      expect(result.resumed).toEqual([])
+      expect(result.output).toContain('No sessions found')
+    }
+  })
+
+  test('an exact tag beats partial tags and id prefixes; an exact id beats a tag', async () => {
+    seed('aaaa1111', 'fix login')
+    seed('bbbb2222', 'fix login redirect')
+    seed('fix-login-old', 'something else')
+    expect((await run('fix', 'login')).resumed).toEqual(['aaaa1111'])
+    expect((await run('fix-login')).resumed).toEqual(['aaaa1111'])
+    seed('fix-login', 'unrelated')
+    expect((await run('fix-login')).resumed).toEqual(['fix-login'])
+  })
+
+  test('ambiguous tags list prefixes that resolve uniquely and resume nothing', async () => {
+    seed('abcd1111', 'update docs')
+    seed('abcd2222', 'update docs')
+    seed('wxyz', 'update docs for the api SECRET-TAIL-VALUE-beyond-the-tag')
+    for (const args of [['update', 'docs'], ['docs']]) {
+      const result = await run(...args)
+      expect(result.resumed).toEqual([])
+      expect(result.output).toContain('Ambiguous')
+      expect(result.output).not.toContain('secret')
+    }
+    const { output } = await run('docs')
+    const offered = [...output.matchAll(/\/resume (\S+)/g)].map((match) => match[1]!)
+    expect(offered.sort()).toEqual(['abcd1', 'abcd2', 'wxyz'])
+    for (const prefix of offered) expect((await run(prefix)).resumed).toHaveLength(1)
+  })
+
+  test('ambiguous id prefixes are bounded and cross candidates keep the opt-in', async () => {
+    for (let i = 10; i < 22; i++) seed(`many${i}`, `task ${i}`, '/workspace/other')
+    expect((await run('many')).output).toContain('No sessions found')
+    const result = await run('cross:many')
+    expect(result.resumed).toEqual([])
+    expect(result.output.match(/\/resume cross:many\d\d /g)).toHaveLength(10)
+    expect(result.output).toContain('2 more')
+  })
+
+  test('the same id in two workspaces offers no command', async () => {
+    seed('same1234', 'first')
+    seed('same1234', 'second', '/workspace/other')
+    const result = await run('cross:same1234')
+    expect(result.resumed).toEqual([])
+    expect(result.output).toContain('no unique ID')
+    expect(result.output).not.toContain('/resume')
+  })
+
+  test('control characters in filenames and errors never reach the output', async () => {
+    seed('evil\u001b[2J\u202e1', 'paint it')
+    seed('evil2222', 'paint it')
+    const listed = await run('paint')
+    expect(listed.resumed).toEqual([])
+    for (const unsafe of ['\u001b', '\u202e']) expect(listed.output).not.toContain(unsafe)
+    const session: SessionControl = {
+      ...makeSession(),
+      resumeSession: async () => {
+        throw new Error('bad\u001b]0;title\u0007\nline')
+      },
+    }
+    const { ctx, events } = makeCtxWithSession(cwd, session)
+    await new ResumeCommand().execute(['evil2222'], ctx)
+    expect(notes(events)).toEqual(['Could not resume evil2222.jsonl: bad]0;title line'])
+  })
+
+  test('tags come from rotated history, so a rotated twin stays ambiguous', async () => {
+    seed('plain111', 'fix login')
+    const dir = join(sessionsRoot(), fingerprintWorkspace(cwd))
+    const first = JSON.stringify({ event: { kind: 'user_message', content: 'fix login' } })
+    for (const [id, n, active] of [
+      ['turned11', 1, JSON.stringify({ event: { kind: 'user_message', content: 'later prompt' } })],
+      ['turned33', 3, ''],
+    ] as const) {
+      writeFileSync(join(dir, `${id}.jsonl`), active)
+      writeFileSync(join(dir, `${id}.jsonl.${n}`), first)
+      if (!active) writeFileSync(join(dir, `${id}.jsonl.1`), '{}\n')
+    }
+    const result = await run('fix', 'login')
+    expect(result.resumed).toEqual([])
+    expect(result.output).toContain('Ambiguous: 3 sessions')
+    expect((await run('later', 'prompt')).resumed).toEqual([])
+  })
+
+  test('a unique exact id reads no other transcript', async () => {
+    seed('exact111', 'first')
+    seed('other222', 'second', '/workspace/other')
+    const reads = spyOn(fsPromises, 'readFile')
+    try {
+      expect((await run('cross:exact111')).resumed).toEqual(['exact111'])
+      const paths = reads.mock.calls.map(([path]) => String(path))
+      expect(paths.length).toBeGreaterThan(0)
+      expect(paths.filter((path) => !path.includes('exact111'))).toEqual([])
+    } finally {
+      reads.mockRestore()
+    }
+  })
+
+  test('duplicate exact ids are ambiguous without reading unrelated transcripts', async () => {
+    seed('same1234', 'same')
+    seed('same1234', 'second', '/workspace/other')
+    seed('unrelated9', 'same', '/workspace/third')
+    const reads = spyOn(fsPromises, 'readFile')
+    try {
+      const result = await run('cross:same1234')
+      expect(result.resumed).toEqual([])
+      expect(result.output).toContain('Ambiguous: 2 sessions')
+      expect(result.output).not.toContain('/resume')
+      const paths = reads.mock.calls.map(([path]) => String(path))
+      expect(paths.filter((path) => path.endsWith('same1234.jsonl'))).toHaveLength(2)
+      expect(paths.filter((path) => !path.includes('same1234'))).toEqual([])
+    } finally {
+      reads.mockRestore()
+    }
+  })
+
+  test('the restored card strips persisted metadata without changing the real cwd', async () => {
+    seed('meta1234', 'metadata')
+    const restored = '/work/two  spaces\u001b[2J\u202e\nend'
+    const session: SessionControl = {
+      ...makeSession(),
+      resumeSession: async (path) => {
+        const counts = { events: 1, messages: 1, toolCalls: 0 }
+        return { ...counts, sessionId: 'id\u0007\u009b1', path, cwd: restored, model: 'm', contextComplete: true }
+      },
+    }
+    const { ctx, events } = makeCtxWithSession(cwd, session)
+    const switched: string[] = []
+    ctx.setCwd = (next) => switched.push(next)
+    await new ResumeCommand().execute(['meta1234'], ctx)
+    expect(switched).toEqual([restored])
+    if (events[0]?.kind !== 'card') throw new Error('expected card')
+    const rows = new Map(events[0].sections[0]!.rows.map((row) => [row.key, row.value]))
+    expect(rows.get('Session')).toBe('id1')
+    expect(rows.get('Cwd')).toBe('/work/two  spaces[2J end')
+  })
+
+  test('the view-only preview strips control characters but keeps line breaks', async () => {
+    writeSession(join(sessionsRoot(), fingerprintWorkspace(cwd)), 'view1234', [
+      { event: { kind: 'text', delta: 'a\u001b[31m\r\nb' } },
+    ])
+    const { ctx, events } = makeCtx(cwd)
+    await new ResumeCommand().execute(['view1234'], ctx)
+    expect(events[1]).toMatchObject({ kind: 'text', text: 'a[31m\nb' })
   })
 })
 

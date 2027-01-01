@@ -15,6 +15,8 @@ import type { ContentBlock, MessageRequest, StreamEvent, ToolDefinition, Usage }
 import { parseToolArguments } from '../tool-arguments'
 import { assertModelProvenance } from '../model-provenance'
 import { resolveAnthropicAuthToken } from './oauth'
+import { getCredential } from '../credential-store'
+import type { QuotaWindow, SubscriptionUsage } from '../openai/codex-usage'
 
 export interface AnthropicConfig {
   apiKey?: string
@@ -51,6 +53,30 @@ const DEFAULT_USER_AGENT = 'OrchentraCLI/1.0'
  */
 const CLAUDE_CODE_IDENTITY = "You are Claude Code, Anthropic's official CLI for Claude."
 const DEFAULT_MODEL = 'claude-sonnet-4-6'
+const DEFAULT_BASE_URL = 'https://api.anthropic.com'
+const QUOTA_MAX_AGE_MS = 15 * 60_000
+
+function readQuotaWindow(headers: Headers, name: '5h' | '7d', durationMs: number): QuotaWindow | undefined {
+  const prefix = `anthropic-ratelimit-unified-${name}`
+  const utilization = headers.get(`${prefix}-utilization`) ?? ''
+  const reset = headers.get(`${prefix}-reset`) ?? ''
+  if (!/^\d+(\.\d+)?$/.test(utilization) || !/^\d+$/.test(reset)) return undefined
+  const used = Number(utilization)
+  const resetsAtMs = Number(reset) * 1000
+  const now = Date.now()
+  if (used > 1 || resetsAtMs <= now || resetsAtMs > now + durationMs) return undefined
+  return { remainingPercent: (1 - used) * 100, resetsAtMs, expiresAtMs: Math.min(resetsAtMs, now + QUOTA_MAX_AGE_MS) }
+}
+
+// The token from sources that can be re-checked synchronously. The Claude Code
+// Keychain cannot, so its tokens never match and get no quota: showing it could
+// expose a previous account's numbers after a switch or logout.
+function localAuthToken(): string | undefined {
+  const env = process.env['ANTHROPIC_AUTH_TOKEN']?.trim() || process.env['CLAUDE_CODE_OAUTH_TOKEN']?.trim()
+  if (env) return env
+  const stored = getCredential('anthropic')
+  return stored?.extra?.['source'] === 'claude-code-keychain' ? undefined : stored?.accessToken
+}
 
 export class AnthropicProvider implements Provider {
   private readonly baseUrl: string
@@ -59,12 +85,31 @@ export class AnthropicProvider implements Provider {
   private readonly retryConfig: RetryConfig
   private readonly explicitApiKey: string | undefined
 
+  private quota: { token: string; usage: SubscriptionUsage } | undefined
+  // Only the newest request may record, so a slow older response cannot win.
+  private quotaGeneration = 0
+
   constructor(config: AnthropicConfig = {}) {
-    this.baseUrl = (config.baseUrl ?? 'https://api.anthropic.com').replace(/\/$/, '')
+    this.baseUrl = (config.baseUrl ?? DEFAULT_BASE_URL).replace(/\/$/, '')
     this.model = config.model ?? DEFAULT_MODEL
     this.maxTokens = config.maxTokens ?? 64000
     this.retryConfig = resolveRetryConfig(config.retries)
     this.explicitApiKey = config.apiKey
+  }
+
+  /** Undefined means metered API-key billing; empty means quota is unknown. */
+  getSubscriptionUsage(): SubscriptionUsage | undefined {
+    if (this.explicitApiKey ?? process.env['ANTHROPIC_API_KEY']) {
+      this.quota = undefined
+      return undefined
+    }
+    if (this.quota && this.quota.token !== localAuthToken()) this.quota = undefined
+    if (!this.quota) return {}
+    const now = Date.now()
+    const live = (w?: QuotaWindow): QuotaWindow | undefined => (w && w.expiresAtMs > now ? w : undefined)
+    const fiveHour = live(this.quota.usage.fiveHour)
+    const weekly = live(this.quota.usage.weekly)
+    return { ...(fiveHour && { fiveHour }), ...(weekly && { weekly }) }
   }
 
   // API key wins; otherwise fall back to a stored / env / Keychain OAuth
@@ -75,6 +120,24 @@ export class AnthropicProvider implements Provider {
     const token = await resolveAnthropicAuthToken()
     if (token) return { authorization: `Bearer ${token}`, authSource: 'bearer' }
     return { authSource: 'api_key' }
+  }
+
+  // Call before sending; returns the recorder for this request's response.
+  private trackQuota(auth: AuthHeaders): (response: Response) => void {
+    const generation = ++this.quotaGeneration
+    const token = auth.authorization?.replace(/^Bearer /, '')
+    if (this.quota?.token !== token) this.quota = undefined
+    return (response) => {
+      if (generation !== this.quotaGeneration || !(response.ok || response.status === 429)) return
+      this.quota = undefined
+      // Subscription tokens on Anthropic's own host only.
+      if (this.baseUrl !== DEFAULT_BASE_URL || !token?.startsWith('sk-ant-oat')) return
+      // Also rejects a response that raced a login or environment change.
+      if (localAuthToken() !== token) return
+      const fiveHour = readQuotaWindow(response.headers, '5h', 5 * 3_600_000)
+      const weekly = readQuotaWindow(response.headers, '7d', 7 * 86_400_000)
+      this.quota = { token, usage: { fiveHour, weekly } }
+    }
   }
 
   async *stream(request: ProviderRequest): AsyncIterable<ProviderStreamEvent> {
@@ -136,6 +199,7 @@ export class AnthropicProvider implements Provider {
     if (authHeaders['x-api-key']) headers['x-api-key'] = authHeaders['x-api-key']
     if (authHeaders.authorization) headers['authorization'] = authHeaders.authorization
 
+    const observeQuota = this.trackQuota(authHeaders)
     let lastError: AnthropicApiError | null = null
 
     for (let attempt = 0; attempt <= this.retryConfig.maxRetries; attempt++) {
@@ -164,6 +228,8 @@ export class AnthropicProvider implements Provider {
         })
         continue
       }
+
+      observeQuota(response)
 
       if (!response.ok) {
         const responseBody = await response.text()

@@ -1,6 +1,11 @@
 import { isWorkspaceTrusted } from './session-config'
 import { contextWindowForModel } from './model-catalog'
-import { CodexBackendProvider, GeminiCodeAssistProvider, type SubscriptionUsage } from '@orchentra/cli-api'
+import {
+  AnthropicProvider,
+  CodexBackendProvider,
+  GeminiCodeAssistProvider,
+  type SubscriptionUsage,
+} from '@orchentra/cli-api'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import type {
@@ -339,6 +344,7 @@ export abstract class LiveCliSession {
   // Undefined denotes a metered route; an empty subscription has unknown limits.
   getSubscriptionUsage(): SubscriptionUsage | undefined {
     if (this.provider instanceof CodexBackendProvider) return this.provider.getSubscriptionUsage(this.model)
+    if (this.provider instanceof AnthropicProvider) return this.provider.getSubscriptionUsage()
     if (
       this.provider instanceof GeminiCodeAssistProvider ||
       this.providerName === 'zen-go' ||
