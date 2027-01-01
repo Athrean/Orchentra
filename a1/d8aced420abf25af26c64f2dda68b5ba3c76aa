@@ -1,0 +1,43 @@
+apps/cli/src/commands/builtin/resume.ts
+  s_4496d7be0c8f05::t_c8e4d5469fc548 8-67,74,78,80,86-94,107,116,130,138,142,147,164,168,175,199,206,219,243-250,252
+apps/cli/src/live-cli-session.ts
+  s_4496d7be0c8f05::t_74ed8dc594cc14 3-8,347
+apps/cli/src/model-catalog.ts
+  s_4496d7be0c8f05::t_061cd6b42649fa 184-210,212,214-216,222-223,226-234
+apps/cli/src/tui/components/Factory.tsx
+  s_4496d7be0c8f05::t_19d72b27b8c6d5 159-188,195-199,201-204
+apps/cli/tests/model-catalog-dynamic.test.ts
+  s_4496d7be0c8f05::t_de499e7a372836 96-212
+apps/cli/tests/sessions/resume-workspace-scope.test.ts
+  s_4496d7be0c8f05::t_70f7d566836823 7-8,301-478
+apps/cli/tests/tui/factory.test.tsx
+  s_4496d7be0c8f05::t_796aa82ac2ed52 2-4,26-27,29,52,54-57,74,76,80,125,147-234
+packages/cli-api/src/anthropic/client.ts
+  s_4496d7be0c8f05::t_a45a8cced74071 18-19,56-79,88-91,93,100-114,125-142,202,232-233
+packages/cli-api/tests/client.test.ts
+  s_4496d7be0c8f05::t_b1ff162aa78e14 1,6-7,874-1116
+packages/cli-core/src/permissions/policy-loader.ts
+  s_4496d7be0c8f05::t_6086140b7a82d8 7-9,31-32,35,38,42-46,52,57-62,69-70,72-77,89,97-115,117,121-124,129
+packages/cli-core/src/runtime/minimal-verification.ts
+  s_4496d7be0c8f05::t_131c6aa4644fbb 2,48-209,216,250,275,279,281,286,304
+packages/cli-core/tests/minimal-verification.test.ts
+  s_4496d7be0c8f05::t_97bae46b692860 214-223,235-296,311-332,345-350
+packages/cli-core/tests/policy-loader.test.ts
+  s_4496d7be0c8f05::t_ebba0e6049c5ff 1-2,4,7,190-413
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "a1d8aced420abf25af26c64f2dda68b5ba3c76aa",
+  "prompts": {},
+  "sessions": {
+    "s_4496d7be0c8f05": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a2c670-10ca-7c31-bd97-650cef14e937",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
