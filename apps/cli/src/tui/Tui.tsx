@@ -1,11 +1,11 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState } from 'react'
 import { Box, useApp, useInput, usePaste, useStdin, useStdout } from 'ink'
 import { randomUUID } from 'node:crypto'
-import type { AskUserRequest, PermissionMode, RuntimeEvent } from '@orchentra/cli-core'
+import type { AskUserRequest, PermissionMode } from '@orchentra/cli-core'
 import type { LiveCli } from '../live-cli'
 import type { CommandRegistry } from '../commands/builtin'
 import { initialState, reducer } from './reducer'
-import { handleRuntimeEvent } from './app/runtime-events'
+import { createTextSink, handleRuntimeEvent, type TextSink } from './app/runtime-events'
 import { executeSlashCommand } from './app/slash-command-executor'
 import { ActiveFlowHost } from './app/ActiveFlowHost'
 import { pickVerb } from './components/loading-verbs'
@@ -90,8 +90,9 @@ export function Tui(props: TuiProps): React.ReactElement {
   const isMultilineModal = wrappedLines >= MULTILINE_THRESHOLD && !modalCollapsed
 
   const [workers, setWorkers] = useState<Record<string, string[]>>({})
+  const sinkRef = useRef<TextSink | null>(null)
   const wireEvents = useCallback(() => {
-    const sink = (event: RuntimeEvent): void => {
+    const sink = createTextSink((event) => {
       if (event.kind === 'tool_use' && event.call.name === 'agent') {
         const input = event.call.input as { tasks?: unknown; prompt?: string; description?: string } | null
         const labels = Array.isArray(input?.tasks)
@@ -106,9 +107,17 @@ export function Tui(props: TuiProps): React.ReactElement {
         })
       }
       handleRuntimeEvent(event, dispatch, { streamingIdRef, reasoningIdRef, toolCallNamesRef })
+    })
+    sinkRef.current = sink
+    cli.setEventSink(sink.push)
+    return () => {
+      sink.dispose()
+      sinkRef.current = null
+      cli.setEventSink(null)
+      streamingIdRef.current = null
+      reasoningIdRef.current = null
+      toolCallNamesRef.current.clear()
     }
-    cli.setEventSink(sink)
-    return () => cli.setEventSink(null)
   }, [cli])
 
   const streamingIdRef = useRef<string | null>(null)
@@ -255,6 +264,9 @@ export function Tui(props: TuiProps): React.ReactElement {
       const text = expandPastes(rawInput, stateRef.current.pastes)
       if (text.trim().length === 0) return
 
+      const sink = sinkRef.current
+      sink?.flush()
+
       // Push the visible (chip-rendered) form into the transcript so the user
       // sees what they actually typed, not the expanded blob.
       dispatch({
@@ -280,7 +292,11 @@ export function Tui(props: TuiProps): React.ReactElement {
           setCwd,
           clearScreen,
           exit,
-          streamingIdRef,
+          resetStream: () => {
+            if (sink !== sinkRef.current) return
+            sink?.flush()
+            streamingIdRef.current = null
+          },
         })
         if (handled) return
       }
@@ -302,16 +318,21 @@ export function Tui(props: TuiProps): React.ReactElement {
       dispatch({ type: 'turn/start' })
       try {
         await cli.runTurn(text)
+        sink?.flush()
       } catch (err) {
+        if (sink !== sinkRef.current) return
+        sink?.flush()
         dispatch({
           type: 'transcript/push',
           row: { kind: 'error', id: randomUUID(), message: err instanceof Error ? err.message : String(err) },
         })
       } finally {
-        streamingIdRef.current = null
-        dispatch({ type: 'transcript/stream-end' })
-        setWorkers({})
-        dispatch({ type: 'turn/end' })
+        if (sink === sinkRef.current) {
+          streamingIdRef.current = null
+          dispatch({ type: 'transcript/stream-end' })
+          setWorkers({})
+          dispatch({ type: 'turn/end' })
+        }
       }
     },
     [cli, cwd, registry, exit, clearScreen],
@@ -402,7 +423,10 @@ export function Tui(props: TuiProps): React.ReactElement {
         input,
         key,
         state: stateRef.current,
-        dispatch,
+        dispatch: (action) => {
+          if (action.type === 'turn/cancelling') sinkRef.current?.flush()
+          dispatch(action)
+        },
         cli,
         exit,
         chordEditor,

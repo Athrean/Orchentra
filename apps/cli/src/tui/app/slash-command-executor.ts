@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Dispatch, MutableRefObject } from 'react'
+import type { Dispatch } from 'react'
 import type { LiveCli } from '../../live-cli'
 import type { CommandContext, CommandRegistry } from '../../commands/builtin'
 import type { UiOutput } from '../../commands/ui-output'
@@ -18,7 +18,7 @@ export interface SlashCommandExecutorArgs {
   readonly setCwd: (next: string) => void
   readonly clearScreen?: () => void
   readonly exit: () => void
-  readonly streamingIdRef: MutableRefObject<string | null>
+  readonly resetStream: () => void
 }
 
 /**
@@ -45,12 +45,12 @@ export async function executeSlashCommand(args: SlashCommandExecutorArgs): Promi
   }
 
   const withTurnLifecycle = async <T>(fn: () => Promise<T>): Promise<T> => {
-    args.streamingIdRef.current = null
+    args.resetStream()
     args.dispatch({ type: 'turn/start' })
     try {
       return await fn()
     } finally {
-      args.streamingIdRef.current = null
+      args.resetStream()
       args.dispatch({ type: 'transcript/stream-end' })
       args.dispatch({ type: 'turn/end' })
     }
