@@ -182,7 +182,8 @@ export class ConversationRuntime {
     // transcript reconstruction; RunState follows as the durable checkpoint.
     yield* this.emit({ kind: 'run_state', state: runState })
 
-    const verification = new MinimalVerificationTracker()
+    const verification =
+      this.config.executionProfile === 'minimal' && !completionPolicy ? new MinimalVerificationTracker() : null
 
     while (true) {
       if (this.deps.signal?.aborted) {
@@ -365,7 +366,7 @@ export class ConversationRuntime {
             return
           }
         }
-        const nudge = verification.consumeNudge({
+        const nudge = verification?.consumeNudge({
           executionProfile: this.config.executionProfile,
           hasCompletionPolicy: completionPolicy !== undefined,
           stopReason: turn.stopReason,
@@ -442,7 +443,7 @@ export class ConversationRuntime {
             runState,
           })
           runState = step.runState
-          verification.record(call.name, step.result, call.input)
+          verification?.record(call.name, step.result, call.input)
         }
       } finally {
         await batch?.close()

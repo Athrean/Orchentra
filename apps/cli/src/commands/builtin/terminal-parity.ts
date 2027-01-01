@@ -73,8 +73,14 @@ export class CdCommand implements CommandHandler {
     if (!existsSync(next)) return note(ctx, `Directory not found: ${target}`, 'warn')
     if (!statSync(next).isDirectory()) return note(ctx, `Not a directory: ${target}`, 'warn')
 
+    const previous = process.cwd()
     process.chdir(next)
-    ctx.session.setCwd?.(next)
+    try {
+      ctx.session.setCwd?.(next)
+    } catch (error) {
+      process.chdir(previous)
+      return note(ctx, formatError(error), 'warn')
+    }
     ctx.setCwd?.(next)
     return note(ctx, `cwd: ${prettyCwd(next)}`)
   }
@@ -289,10 +295,20 @@ export class ForkCommand implements CommandHandler {
       const session = await forkSession.call(ctx.session)
       return note(ctx, `Switched from ${branch.from} to ${branch.to}. Forked session: ${session.sessionId}.`)
     } catch (error) {
-      if (branch.from !== 'detached') {
-        git(ctx.cwd, ['switch', branch.from])
+      const failure = formatError(error)
+      if (branch.from === 'detached') {
+        return note(ctx, `Session fork failed: ${failure}. Still on ${branch.to}.`, 'warn')
       }
-      return note(ctx, `Switched to ${branch.to}, but session fork failed: ${formatError(error)}`, 'warn')
+      const rollback = git(ctx.cwd, ['switch', branch.from])
+      if (rollback.ok) {
+        return note(ctx, `Session fork failed: ${failure}. Switched back to ${branch.from}.`, 'warn')
+      }
+      const detail = rollback.err ? `: ${trimOneLine(rollback.err, 120)}` : ''
+      return note(
+        ctx,
+        `Session fork failed: ${failure}. Could not switch back to ${branch.from}${detail}; still on ${branch.to}.`,
+        'warn',
+      )
     }
   }
 }

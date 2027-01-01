@@ -60,9 +60,14 @@ export class CliCoreHookAdapter extends CoreHookRunner {
     this.extensionHooks = hooks
   }
 
-  constructor(cwd: string, onProgress?: (update: HookProgressUpdate) => void) {
+  constructor(cwd: string, onProgress?: (update: HookProgressUpdate) => void, trusted = true) {
     super()
-    this.inner = createHookRunner({ cwd, onProgress, additionalHooks: () => this.extensionHooks })
+    this.inner = createHookRunner({
+      cwd,
+      onProgress,
+      config: trusted ? undefined : { version: 1, hooks: [] },
+      additionalHooks: () => this.extensionHooks,
+    })
   }
 
   override allowsSpeculativeTool(toolName: string): boolean {

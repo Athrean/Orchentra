@@ -35,6 +35,8 @@ describe('execution profiles', () => {
     expect(prompt).toContain('non-interactive terminal coding agent')
     expect(prompt).toContain('No user can reply: never stop to ask questions')
     expect(prompt).toContain('complete the task end to end with the tools')
+    expect(prompt).toContain('independent expectation')
+    expect(prompt).toContain('Recheck after edits or cleanup')
   })
 
   test('direct adds no prompt text; experimental RLM names active and pending capabilities', () => {
