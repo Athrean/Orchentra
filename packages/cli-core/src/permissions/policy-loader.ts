@@ -4,6 +4,9 @@ import type { PolicyRule, Ruleset } from './policy'
 
 const SCHEMA_VERSION = 1
 const FILE_REL_PATH = ['.orchentra', 'permissions.json'] as const
+// File events are only a fast path: they can be dropped, notably just after a
+// watch starts on macOS. Polling one small file bounds how stale a policy gets.
+const POLL_INTERVAL_MS = 500
 
 export interface LoadPolicyOptions {
   /** Watch for file changes and emit 'change' events. Default: false. */
@@ -25,45 +28,53 @@ const EMPTY: Ruleset = { version: SCHEMA_VERSION, rules: [] }
 export function loadPolicy(cwd: string, opts: LoadPolicyOptions = {}): PolicyHandle {
   const onWarn = opts.onWarn ?? ((m: string): void => console.warn(m))
   const filePath = join(cwd, ...FILE_REL_PATH)
-  let current: Ruleset = readRulesetOrEmpty(filePath, onWarn) ?? EMPTY
+  let snapshot = readSnapshot(filePath)
+  let current: Ruleset = parseSnapshot(snapshot, filePath, onWarn) ?? EMPTY
   const listeners: ChangeListener[] = []
   let watcher: FSWatcher | null = null
+  let watchAttempted = false
   let closed = false
 
-  let pending: ReturnType<typeof setInterval> | undefined
+  let poll: ReturnType<typeof setInterval> | undefined
   const dir = dirname(filePath)
   function reload(): void {
     if (closed) return
-    const next = readRulesetOrEmpty(filePath, onWarn)
-    if (next === null) return // keep last good on parse error
+    const latest = readSnapshot(filePath)
+    if (latest.kind === snapshot.kind && latest.text === snapshot.text) return
+    snapshot = latest
+    const next = parseSnapshot(latest, filePath, onWarn)
+    if (next === null) return // keep last good on read or parse error
     current = next
     for (const cb of listeners) cb(current)
   }
 
   function startWatching(): void {
+    watchAttempted = true // after a failure, polling alone keeps the policy fresh
     try {
       watcher = fsWatch(dir, { persistent: false }, (_event, name) => {
         if (!name || name === FILE_REL_PATH[1]) reload()
       })
-      watcher.on('error', (err) => onWarn(`policy loader: watcher error in ${dir}: ${err.message}`))
+      watcher.on('error', (err) => {
+        if (closed || !watcher) return
+        watcher.close()
+        watcher = null
+        onWarn(`policy loader: watcher error in ${dir}: ${err.message}`)
+      })
     } catch (err) {
       onWarn(`policy loader: cannot watch ${dir}: ${(err as Error).message}`)
     }
   }
 
   if (opts.watch) {
+    // Fresh checkouts have no policy directory. Avoid creating one or
+    // subscribing to every change in the repository root.
     if (existsSync(dir)) startWatching()
-    else {
-      // Fresh checkouts have no policy directory. Avoid creating one or
-      // subscribing to every change in the repository root.
-      pending = setInterval(() => {
-        if (closed || !existsSync(dir)) return
-        clearInterval(pending)
-        startWatching()
-        reload()
-      }, 250)
-      pending.unref()
-    }
+    poll = setInterval(() => {
+      if (closed) return
+      if (!watchAttempted && existsSync(dir)) startWatching()
+      reload()
+    }, POLL_INTERVAL_MS)
+    poll.unref()
   }
 
   return {
@@ -75,7 +86,7 @@ export function loadPolicy(cwd: string, opts: LoadPolicyOptions = {}): PolicyHan
     },
     close() {
       closed = true
-      clearInterval(pending)
+      clearInterval(poll)
       watcher?.close()
       watcher = null
       listeners.length = 0
@@ -83,23 +94,39 @@ export function loadPolicy(cwd: string, opts: LoadPolicyOptions = {}): PolicyHan
   }
 }
 
+interface Snapshot {
+  readonly kind: 'missing' | 'content' | 'error'
+  /** File content, or the error message when unreadable. */
+  readonly text: string
+}
+
+function readSnapshot(path: string): Snapshot {
+  // Compare content, not mtime: same-size rewrites can share a timestamp.
+  try {
+    return { kind: 'content', text: readFileSync(path, 'utf8') }
+  } catch (err) {
+    // existsSync is also false when access is denied, which must not count as
+    // missing: that would drop active deny rules.
+    const { code, message } = err as NodeJS.ErrnoException
+    if (code === 'ENOENT' || code === 'ENOTDIR') return { kind: 'missing', text: '' }
+    return { kind: 'error', text: message }
+  }
+}
+
 /**
- * Returns the parsed ruleset, or `null` if the file existed but parsed
+ * Returns the parsed ruleset, or `null` if the file was unreadable or
  * invalid (so the caller can keep last-good). Returns EMPTY on missing
  * file (no warning fired — absence is the default state).
  */
-function readRulesetOrEmpty(path: string, onWarn: (m: string) => void): Ruleset | null {
-  if (!existsSync(path)) return EMPTY
-  let raw: string
-  try {
-    raw = readFileSync(path, 'utf8')
-  } catch (err) {
-    onWarn(`policy loader: cannot read ${path}: ${(err as Error).message}`)
+function parseSnapshot(snapshot: Snapshot, path: string, onWarn: (m: string) => void): Ruleset | null {
+  if (snapshot.kind === 'missing') return EMPTY
+  if (snapshot.kind === 'error') {
+    onWarn(`policy loader: cannot read ${path}: ${snapshot.text}`)
     return null
   }
   let parsed: unknown
   try {
-    parsed = JSON.parse(raw)
+    parsed = JSON.parse(snapshot.text)
   } catch (err) {
     onWarn(`policy loader: malformed JSON in ${path}: ${(err as Error).message}`)
     return null

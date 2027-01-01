@@ -5,33 +5,93 @@ import { getSessionsDirForWorkspace, getSessionsRootDir } from '../../session-co
 import { sessionTag } from '../../sessions/session-tag'
 
 const CROSS_PREFIX = 'cross:'
+const MAX_LISTED = 10
+const SAFE_ID = /^[\w.-]+$/
+const UNSAFE_CHARS = new RegExp('(?![\\n\\t])[\\p{Cc}\\p{Cf}\\u2028\\u2029]', 'gu')
+
+type Session = Awaited<ReturnType<typeof listSessions>>[number]
+type Tags = Map<string, string | null>
+
+/** Strip terminal control and bidi characters; newlines and tabs only survive when asked. */
+function clean(text: string, multiline = false): string {
+  const kept = multiline ? text.replace(/\r\n/g, '\n') : text.replace(/[\r\n\t]+/g, ' ')
+  return kept.replace(UNSAFE_CHARS, '')
+}
+
+function toSlug(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+}
+
+/** Precedence: exact id, exact tag, id prefix, then every query word found in the tag. */
+function search(candidates: Session[], tags: Tags, query: string): Session[] {
+  const needle = query.toLowerCase()
+  const exactId = candidates.filter(({ id }) => id.toLowerCase() === needle)
+  if (exactId.length) return exactId
+  // Tags are ASCII; dropping other characters would widen the search.
+  const slug = /[^\x20-\x7e]/.test(query) ? '' : toSlug(query)
+  const exactTag = candidates.filter(({ path }) => slug && tags.get(path) === slug)
+  if (exactTag.length) return exactTag
+  const prefixed = candidates.filter(({ id }) => id.toLowerCase().startsWith(needle))
+  if (prefixed.length || !slug) return prefixed
+  const words = slug.split('-')
+  return candidates.filter(({ path }) => words.every((word) => tags.get(path)?.includes(word)))
+}
+
+/** Shortest prefix (4+ chars) that search() resolves to this session alone. */
+function uniquePrefix(target: Session, candidates: Session[], tags: Tags): string | null {
+  const id = target.id.toLowerCase()
+  const duplicated = candidates.some((other) => other !== target && other.id.toLowerCase() === id)
+  if (duplicated || !SAFE_ID.test(target.id)) return null
+  for (let length = Math.min(4, target.id.length); length <= target.id.length; length++) {
+    const prefix = target.id.slice(0, length)
+    if (prefix === 'latest') continue
+    const found = search(candidates, tags, prefix)
+    if (found.length === 1 && found[0] === target) return prefix
+  }
+  return null
+}
+
+function describeAmbiguity(matches: Session[], candidates: Session[], tags: Tags, scope: string): string {
+  const rows = matches.slice(0, MAX_LISTED).map((session) => {
+    const prefix = uniquePrefix(session, candidates, tags)
+    const tag = tags.get(session.path) ?? '(no tag)'
+    if (prefix) return `  /resume ${scope}${prefix}  · ${tag}`
+    return `  (no unique ID; resume from its own workspace or rename the file)  · ${tag}`
+  })
+  const hidden = matches.length - rows.length
+  if (hidden > 0) rows.push(`  …and ${hidden} more; narrow the search.`)
+  return [`Ambiguous: ${matches.length} sessions match. Nothing was resumed.`, ...rows].join('\n')
+}
 
 export class ResumeCommand implements CommandHandler {
   spec: SlashCommandSpec = {
     name: 'resume',
     aliases: [],
     summary: 'Restore a session; continue an interrupted autonomous run',
-    argumentHint: '[<id>|latest|cross:<id>|cross:latest]',
+    argumentHint: '[<id>|<tag words>|latest|cross:<query>|cross:latest]',
   }
 
   async execute(args: string[], ctx: CommandContext): Promise<boolean> {
-    const rawArg = args[0] ?? 'latest'
+    const rawArg = args.join(' ').trim()
     const crossWorkspace = rawArg.startsWith(CROSS_PREFIX)
-    const idArg = crossWorkspace ? rawArg.slice(CROSS_PREFIX.length) || 'latest' : rawArg
+    const query = (crossWorkspace ? rawArg.slice(CROSS_PREFIX.length).trim() : rawArg) || 'latest'
 
     const buckets: string[] = crossWorkspace ? await listBucketDirs() : [getSessionsDirForWorkspace(ctx.cwd)]
 
     const candidates = (await Promise.all(buckets.map(listSessions))).flat()
-    const needle = idArg.toLowerCase()
     let matches = candidates.filter(({ id }) => id !== ctx.session.getSessionId())
-    if (idArg !== 'latest') {
-      const exact = candidates.filter(({ id }) => id.toLowerCase() === needle)
-      matches = exact.length ? exact : candidates.filter(({ id }) => id.toLowerCase().startsWith(needle))
-      if (matches.length > 1) return note(ctx, 'Ambiguous session ID. Use a longer ID from /session list.', 'warn')
-      if (!matches.length) {
-        for (const candidate of candidates) {
-          if ((await readSessionTag(candidate.path))?.includes(needle)) matches.push(candidate)
-        }
+    if (query !== 'latest') {
+      const tags: Tags = new Map()
+      // Exact IDs outrank every tag, so a hit needs no unrelated transcripts.
+      const exact = candidates.filter(({ id }) => id.toLowerCase() === query.toLowerCase())
+      for (const { path } of exact.length ? exact : candidates) tags.set(path, await readSessionTag(path))
+      matches = search(candidates, tags, query).sort((a, b) => b.mtimeMs - a.mtimeMs)
+      if (matches.length > 1) {
+        const scope = crossWorkspace ? CROSS_PREFIX : ''
+        return note(ctx, describeAmbiguity(matches, candidates, tags, scope), 'warn')
       }
     }
 
@@ -44,6 +104,7 @@ export class ResumeCommand implements CommandHandler {
     const target = matches[0]!
     const sessionPath = target.path
     const tag = await readSessionTag(sessionPath)
+    const file = clean(target.file)
 
     if (ctx.session.resumeSession) {
       let result
@@ -52,7 +113,7 @@ export class ResumeCommand implements CommandHandler {
       } catch (error) {
         return note(
           ctx,
-          `Could not resume ${target.file}: ${error instanceof Error ? error.message : String(error)}`,
+          `Could not resume ${file}: ${clean(error instanceof Error ? error.message : String(error))}`,
           'warn',
         )
       }
@@ -66,7 +127,7 @@ export class ResumeCommand implements CommandHandler {
       } catch (error) {
         note(
           ctx,
-          `Session restored, but continuation failed: ${error instanceof Error ? error.message : String(error)}`,
+          `Session restored, but continuation failed: ${clean(error instanceof Error ? error.message : String(error))}`,
           'warn',
         )
       }
@@ -74,16 +135,16 @@ export class ResumeCommand implements CommandHandler {
         ctx.ui({
           kind: 'card',
           title: 'Resumed Session',
-          subtitle: tag ? `${target.file} · ${tag}` : target.file,
+          subtitle: tag ? `${file} · ${tag}` : file,
           sections: [
             {
               rows: [
-                { key: 'Session', value: result.sessionId },
+                { key: 'Session', value: clean(result.sessionId) },
                 { key: 'Tag', value: tag ?? '—' },
                 { key: 'Messages', value: String(result.messages) },
                 { key: 'Events', value: String(result.events) },
                 { key: 'Tool calls', value: String(result.toolCalls) },
-                { key: 'Cwd', value: result.cwd },
+                { key: 'Cwd', value: clean(result.cwd) },
                 { key: 'Context', value: result.contextComplete ? 'complete' : 'partial' },
               ],
             },
@@ -100,18 +161,18 @@ export class ResumeCommand implements CommandHandler {
           ctx.ui({
             kind: 'note',
             tone: continuation.ok ? 'info' : 'warn',
-            text: `Autonomous run resumed: ${continuation.reason}.`,
+            text: `Autonomous run resumed: ${clean(continuation.reason)}.`,
           })
         }
       } else {
-        process.stdout.write(`Resumed session: ${target.file}${tag ? ` (${tag})` : ''}\n`)
+        process.stdout.write(`Resumed session: ${file}${tag ? ` (${tag})` : ''}\n`)
         process.stdout.write(
           `Messages: ${result.messages}, Events: ${result.events}, Tool calls: ${result.toolCalls}\n`,
         )
         if (!result.contextComplete) {
           process.stdout.write('Historical session lacks persisted user prompts; resumed context is partial.\n')
         }
-        if (continuation) process.stdout.write(`Autonomous run resumed: ${continuation.reason}\n`)
+        if (continuation) process.stdout.write(`Autonomous run resumed: ${clean(continuation.reason)}\n`)
       }
       return true
     }
@@ -135,14 +196,14 @@ export class ResumeCommand implements CommandHandler {
       }
     }
 
-    const fullText = textParts.join('')
+    const fullText = clean(textParts.join(''), true)
     const preview = fullText.slice(0, 2000) + (fullText.length > 2000 ? '\n…(truncated)' : '')
 
     if (ctx.ui) {
       ctx.ui({
         kind: 'card',
         title: 'Resume',
-        subtitle: tag ? `${target.file} · ${tag}` : target.file,
+        subtitle: tag ? `${file} · ${tag}` : file,
         sections: [
           {
             rows: [
@@ -155,7 +216,7 @@ export class ResumeCommand implements CommandHandler {
       })
       if (preview.trim().length > 0) ctx.ui({ kind: 'text', text: preview })
     } else {
-      process.stdout.write(`Session: ${target.file}${tag ? ` (${tag})` : ''}\n`)
+      process.stdout.write(`Session: ${file}${tag ? ` (${tag})` : ''}\n`)
       process.stdout.write(`Events: ${lines.length}, Tool calls: ${toolCallCount}\n---\n${preview}\n`)
     }
     return true
@@ -179,11 +240,16 @@ export async function listSessions(
 }
 
 export async function readSessionTag(path: string): Promise<string | null> {
-  try {
-    return sessionTag(await readFile(path, 'utf8'))
-  } catch {
-    return null
+  // Same files and order as replaySession, so the tag covers what a resume restores.
+  const chunks: string[] = []
+  for (const file of [`${path}.3`, `${path}.2`, `${path}.1`, path]) {
+    try {
+      chunks.push(await readFile(file, 'utf8'))
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') return null
+    }
   }
+  return sessionTag(chunks.join('\n'))
 }
 
 async function listBucketDirs(): Promise<string[]> {

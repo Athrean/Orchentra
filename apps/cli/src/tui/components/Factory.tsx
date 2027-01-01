@@ -148,7 +148,6 @@ export function useFactory(
     return [cli.getGoal?.()?.objective ?? 'No active plan']
   }, [right, cli, state.transcript.length, state.turn.state])
   const percent = stats?.contextWindowTokens ? Math.round((100 * stats.estimatedTokens) / stats.contextWindowTokens) : 0
-  const filled = Math.min(10, Math.max(0, Math.round(percent / 10)))
   const cost = useMemo(
     () => (right && showCost ? estimatedCostUsd(state.turn.tokens, state.model) : undefined),
     [right, showCost, state.turn.tokens, state.model],
@@ -157,30 +156,51 @@ export function useFactory(
     () => <Agents tasks={tasks} swarm={view.swarm} workers={Object.values(workers ?? {}).flat()} />,
     [tasks, view.swarm, workers, THEME],
   )
+  // Transcript puts both slots in one row above the live text below 110 columns.
+  const compact = cols < 2 * PANEL_WIDTH
+  const stack = left && right && compact
+  const width = compact ? cols : PANEL_WIDTH
+  const paddingX = width > 2 ? 1 : 0
+  const innerWidth = width - 2 * paddingX
+  const label = `ctx ${percent}%`
+  const barWidth = Math.max(0, Math.min(10, innerWidth - label.length - 1))
+  const filled = Math.min(barWidth, Math.max(0, Math.round((percent * barWidth) / 100)))
+  const sessions = left ? (
+    <Box width={width} flexDirection="column" paddingX={paddingX}>
+      <Section title="Session" lines={[session]} />
+      <Section title="Worktrees" lines={worktreeLines} />
+      {agents}
+    </Box>
+  ) : null
+  const activity = right ? (
+    <Box width={width} flexDirection="column" paddingX={paddingX}>
+      <Section title="Modified" lines={fileLines} />
+      <Section title="Plan" lines={plan} />
+      <Text color={THEME.brand} wrap="truncate-end">
+        {'━'.repeat(filled)}
+        <Text dimColor>{'─'.repeat(barWidth - filled)}</Text>
+        {barWidth > 0 ? ' ' : ''}
+        {label.length <= innerWidth ? label : `${percent}%`}
+      </Text>
+      {state.turn.startedAt !== null && <Rate turn={state.turn} />}
+      {cost !== undefined && <Text>Cost {formatUsd(cost)}</Text>}
+    </Box>
+  ) : null
   return {
     session,
     stats,
     tasks,
     toggle,
     swarm: !left && view.swarm ? agents : null,
-    left: left ? (
-      <Box width={PANEL_WIDTH} flexDirection="column" paddingX={1}>
-        <Section title="Session" lines={[session]} />
-        <Section title="Worktrees" lines={worktreeLines} />
-        {agents}
+    left: stack ? (
+      <Box flexDirection="column">
+        {sessions}
+        <Text dimColor>{'─'.repeat(width)}</Text>
+        {activity}
       </Box>
-    ) : null,
-    right: right ? (
-      <Box width={PANEL_WIDTH} flexDirection="column" paddingX={1}>
-        <Section title="Modified" lines={fileLines} />
-        <Section title="Plan" lines={plan} />
-        <Text color={THEME.brand}>
-          {'━'.repeat(filled)}
-          <Text dimColor>{'─'.repeat(10 - filled)}</Text> ctx {percent}%
-        </Text>
-        {state.turn.startedAt !== null && <Rate turn={state.turn} />}
-        {cost !== undefined && <Text>Cost {formatUsd(cost)}</Text>}
-      </Box>
-    ) : null,
+    ) : (
+      sessions
+    ),
+    right: stack ? null : activity,
   }
 }

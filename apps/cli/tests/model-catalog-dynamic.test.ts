@@ -93,6 +93,123 @@ describe('dynamic model catalog & cache', () => {
     expect(contextWindowForModel('claude-sonnet-6')).toBe(200000)
   })
 
+  test('wire names supply routed aliases but routed ids never supply bare aliases', () => {
+    for (const [provider, prefix, wire] of [
+      ['opencode Go', 'go', 'omen-alpha'],
+      ['opencode Zen', 'zen', 'nemotron-3-ultra-free'],
+      ['Antigravity', 'antigravity', 'gemini-3.6-flash-high'],
+      ['Local', 'ollama', 'qwen3.6:35b'],
+    ] as const) {
+      const routed = `${prefix}/${wire}`
+      const metadata = { label: 'Example', provider, contextWindowTokens: 64000 }
+      registerDynamicModelLabels([{ ...metadata, id: routed }])
+      expect(contextWindowForModel(wire)).toBe(200000)
+      expect(humanizeModelId(wire)).toBe(wire)
+      registerDynamicModelLabels([{ ...metadata, id: wire }])
+      expect(contextWindowForModel(routed)).toBe(64000)
+      expect(contextWindowForModel(`other/${wire}`)).toBe(200000)
+    }
+    registerDynamicModelLabels([])
+    expect(contextWindowForModel('ollama/qwen3.6:35b')).toBe(200000)
+  })
+
+  test('bare Grok routes to xAI and cannot inherit a Go limit without an xAI catalog row', () => {
+    const id = 'go/grok-4.5'
+    registerDynamicModelLabels([{ id, label: 'Grok 4.5', provider: 'opencode Go', contextWindowTokens: 64000 }])
+    expect(profileFor(id).provider).toBe('zen-go')
+    expect(profileFor('grok-4.5').provider).toBe('xai')
+    expect(contextWindowForModel(id)).toBe(64000)
+    expect(contextWindowForModel('grok-4.5')).toBe(200000)
+  })
+
+  test('exact ids win and gateway limits stay isolated across refreshes', () => {
+    const go = { id: 'go/shared', label: 'Go', provider: 'opencode Go', contextWindowTokens: 64000 }
+    const zen = { id: 'zen/shared', label: 'Zen', provider: 'opencode Zen', contextWindowTokens: 32000 }
+    registerDynamicModelLabels([go, zen])
+    expect(contextWindowForModel('shared')).toBe(200000)
+    expect(contextWindowForModel(go.id)).toBe(64000)
+    expect(contextWindowForModel(zen.id)).toBe(32000)
+    registerDynamicModelLabels([
+      { id: 'shared', provider: 'Anthropic', label: 'Direct', contextWindowTokens: 8000 },
+      go,
+    ])
+    expect(contextWindowForModel('shared')).toBe(8000)
+    registerDynamicModelLabels([zen])
+    expect(contextWindowForModel('shared')).toBe(200000)
+    expect(contextWindowForModel(go.id)).toBe(200000)
+  })
+
+  test('shared bare ids retain separate route limits even when one is missing', () => {
+    const go = { id: 'shared', label: 'Go', provider: 'opencode Go', contextWindowTokens: 64000 }
+    const zen = { id: 'shared', label: 'Zen', provider: 'opencode Zen' }
+    for (const [other, expectedZen] of [
+      [zen, 200000],
+      [{ ...zen, contextWindowTokens: 32000 }, 32000],
+      [{ ...zen, provider: 'Anthropic', contextWindowTokens: 8000 }, 200000],
+    ] as const) {
+      for (const rows of [
+        [go, other],
+        [other, go],
+      ]) {
+        registerDynamicModelLabels(rows)
+        expect(contextWindowForModel('shared')).toBe(200000)
+        expect(contextWindowForModel('go/shared')).toBe(64000)
+        expect(contextWindowForModel('zen/shared')).toBe(expectedZen)
+      }
+    }
+  })
+
+  test('identical rows agree but conflicting duplicates invalidate both names', () => {
+    const go = { id: 'go/omen-alpha', label: 'Omen Alpha', provider: 'opencode Go', contextWindowTokens: 64000 }
+    for (const contextWindowTokens of [64000, 32000, 0, undefined]) {
+      const duplicate = { ...go, contextWindowTokens }
+      for (const rows of [
+        [go, duplicate],
+        [duplicate, go],
+      ]) {
+        registerDynamicModelLabels(rows)
+        const expected = contextWindowTokens === 64000 ? 64000 : 200000
+        expect(contextWindowForModel(go.id)).toBe(expected)
+        expect(contextWindowForModel('omen-alpha')).toBe(200000)
+        registerDynamicModelLabels(rows.map((row) => ({ ...row, id: 'omen-alpha' })))
+        expect(contextWindowForModel(go.id)).toBe(expected)
+      }
+    }
+  })
+
+  test('nested local wire names are preserved when adding the route prefix', () => {
+    const wire = 'hf.co/user/model'
+    const local = { label: 'Local model', provider: 'Local', contextWindowTokens: 8192 }
+    for (const id of [wire, `ollama/${wire}`]) {
+      registerDynamicModelLabels([{ ...local, id }])
+      expect(contextWindowForModel(wire)).toBe(id === wire ? 8192 : 200000)
+      expect(contextWindowForModel(`ollama/${wire}`)).toBe(8192)
+      expect(contextWindowForModel('model')).toBe(200000)
+    }
+  })
+
+  test('invalid limits never supply an alias or borrow another route’s context', () => {
+    const go = { id: 'go/shared', label: 'Go', provider: 'opencode Go', contextWindowTokens: 64000 }
+    for (const contextWindowTokens of [undefined, 0, -1, 1.5, NaN, Infinity, Number.MAX_SAFE_INTEGER + 1]) {
+      const invalid = { id: 'zen/shared', label: 'Zen', provider: 'opencode Zen', contextWindowTokens }
+      registerDynamicModelLabels([invalid])
+      expect(contextWindowForModel('shared')).toBe(200000)
+      registerDynamicModelLabels([go, invalid])
+      expect(contextWindowForModel('shared')).toBe(200000)
+      registerDynamicModelLabels([go, { ...invalid, id: 'shared' }])
+      expect(contextWindowForModel('shared')).toBe(200000)
+    }
+  })
+
+  test('vendor ids and mismatched provider prefixes are not wire aliases', () => {
+    registerDynamicModelLabels([
+      { id: 'openai/gpt-7', provider: 'OpenRouter', label: 'GPT', contextWindowTokens: 64000 },
+      { id: 'go/example', provider: 'opencode Zen', label: 'Example', contextWindowTokens: 32000 },
+    ])
+    expect(contextWindowForModel('gpt-7')).toBe(200000)
+    expect(contextWindowForModel('example')).toBe(200000)
+  })
+
   test('mergeCatalog replaces live provider sections and preserves fallback for others', () => {
     const merged = mergeCatalog(MODEL_CATALOG, {
       version: 1,

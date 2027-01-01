@@ -1,9 +1,10 @@
-import { afterAll, describe, expect, spyOn, test } from 'bun:test'
+import { afterAll, describe, expect, mock, spyOn, test } from 'bun:test'
+import { EventEmitter } from 'node:events'
 import * as fs from 'node:fs'
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { loadPolicy } from '../src/permissions/policy-loader'
+import { loadPolicy, type PolicyHandle } from '../src/permissions/policy-loader'
 
 const dirs: string[] = []
 function workspace(): string {
@@ -184,5 +185,229 @@ describe('loadPolicy — hot reload', () => {
     writeFileSync(path, JSON.stringify({ version: 1, rules: [{ tool: 'bash', pattern: 'x', decision: 'allow' }] }))
     await wait(150)
     expect(count).toBe(0)
+  })
+})
+
+describe('loadPolicy — missed file events', () => {
+  interface SilentWatch {
+    handle: PolicyHandle
+    watcher: EventEmitter & { close: ReturnType<typeof mock> }
+    watch: { mock: { calls: unknown[][] } }
+    clear: { mock: { calls: unknown[][] } }
+    timer: ReturnType<typeof setInterval>
+    poll: () => void
+    fileEvent: () => void
+    warnings: string[]
+    changes: string[][]
+    restore: () => void
+  }
+
+  // File events never fire on their own; tests drive the poll by hand.
+  function silentWatch(cwd: string): SilentWatch {
+    const watcher = Object.assign(new EventEmitter(), { close: mock(() => {}) })
+    const watch = spyOn(fs, 'watch').mockReturnValue(watcher as unknown as fs.FSWatcher)
+    const interval = spyOn(globalThis, 'setInterval')
+    const clear = spyOn(globalThis, 'clearInterval')
+    const warnings: string[] = []
+    const changes: string[][] = []
+    try {
+      const handle = loadPolicy(cwd, { watch: true, onWarn: (message) => warnings.push(message) })
+      handle.on('change', (next) => changes.push(next.rules.map((rule) => rule.pattern)))
+      const timer = interval.mock.results[0]?.value as ReturnType<typeof setInterval>
+      const poll = interval.mock.calls[0]?.[0] as () => void
+      const fileEvent = (): void => {
+        const listener = watch.mock.calls[0]?.[2] as unknown as (event: string, name: string) => void
+        listener('change', 'permissions.json')
+      }
+      const restore = (): void => {
+        handle.close()
+        watch.mockRestore()
+        clear.mockRestore()
+      }
+      return { handle, watcher, watch, clear, timer, poll, fileEvent, warnings, changes, restore }
+    } finally {
+      interval.mockRestore()
+    }
+  }
+  const policy = (pattern: string): string =>
+    JSON.stringify({ version: 1, rules: [{ tool: 'bash', pattern, decision: 'deny' }] })
+
+  test('polling applies a rewrite whose event was missed, once', () => {
+    const cwd = workspace()
+    const path = join(cwd, '.orchentra', 'permissions.json')
+    writeFileSync(path, policy('a'))
+    const h = silentWatch(cwd)
+    try {
+      writeFileSync(path, policy('b')) // same size, immediately after load
+      expect(h.handle.ruleset.rules[0]?.pattern).toBe('a')
+      h.poll()
+      expect(h.handle.ruleset.rules[0]?.pattern).toBe('b')
+      expect(h.changes).toEqual([['b']])
+      h.poll()
+      h.fileEvent()
+      expect(h.changes).toEqual([['b']])
+      expect(h.timer.hasRef()).toBe(false)
+    } finally {
+      h.restore()
+    }
+  })
+
+  test('malformed content keeps last good and warns once per snapshot', () => {
+    const cwd = workspace()
+    const path = join(cwd, '.orchentra', 'permissions.json')
+    writeFileSync(path, policy('good'))
+    const h = silentWatch(cwd)
+    try {
+      writeFileSync(path, '{bad')
+      h.fileEvent()
+      h.poll()
+      writeFileSync(path, '{bad')
+      h.poll()
+      expect(h.warnings).toHaveLength(1)
+      expect(h.handle.ruleset.rules[0]?.pattern).toBe('good')
+      writeFileSync(path, '[]')
+      h.poll()
+      expect(h.warnings).toHaveLength(2)
+      writeFileSync(path, policy('fixed'))
+      h.poll()
+      expect(h.changes).toEqual([['fixed']])
+    } finally {
+      h.restore()
+    }
+  })
+
+  test('does not repeat the startup warning while the file is unchanged', () => {
+    const cwd = workspace()
+    writeFileSync(join(cwd, '.orchentra', 'permissions.json'), '{bad')
+    const h = silentWatch(cwd)
+    try {
+      h.poll()
+      h.fileEvent()
+      expect(h.warnings).toHaveLength(1)
+    } finally {
+      h.restore()
+    }
+  })
+
+  test('an unreadable file keeps last good and warns once', () => {
+    const cwd = workspace()
+    const path = join(cwd, '.orchentra', 'permissions.json')
+    writeFileSync(path, policy('good'))
+    const h = silentWatch(cwd)
+    try {
+      rmSync(path)
+      mkdirSync(path)
+      h.poll()
+      h.poll()
+      expect(h.warnings).toHaveLength(1)
+      expect(h.handle.ruleset.rules[0]?.pattern).toBe('good')
+    } finally {
+      h.restore()
+    }
+  })
+
+  test('denied directory access keeps deny rules, warns once and recovers', () => {
+    const cwd = workspace()
+    const path = join(cwd, '.orchentra', 'permissions.json')
+    writeFileSync(path, policy('good'))
+    const h = silentWatch(cwd)
+    // Mocked rather than chmod so the test also holds when run as root.
+    const read = spyOn(fs, 'readFileSync').mockImplementation(() => {
+      throw Object.assign(new Error('EACCES: permission denied'), { code: 'EACCES' })
+    })
+    const exists = spyOn(fs, 'existsSync').mockReturnValue(false)
+    try {
+      h.poll()
+      h.poll()
+      expect(h.handle.ruleset.rules[0]?.pattern).toBe('good')
+      expect(h.changes).toEqual([])
+      expect(h.warnings).toHaveLength(1)
+      expect(h.warnings[0]).toContain('EACCES')
+      read.mockRestore()
+      exists.mockRestore()
+      writeFileSync(path, policy('next'))
+      h.poll()
+      expect(h.changes).toEqual([['next']])
+    } finally {
+      read.mockRestore()
+      exists.mockRestore()
+      h.restore()
+    }
+  })
+
+  test('a deleted file, or a non-directory parent, clears the policy without a warning', () => {
+    const cwd = workspace()
+    const dir = join(cwd, '.orchentra')
+    writeFileSync(join(dir, 'permissions.json'), policy('a'))
+    const h = silentWatch(cwd)
+    try {
+      rmSync(join(dir, 'permissions.json'))
+      h.poll()
+      rmSync(dir, { recursive: true })
+      writeFileSync(dir, '')
+      h.poll()
+      expect(h.handle.ruleset.rules).toEqual([])
+      expect(h.changes).toEqual([[]])
+      expect(h.warnings).toEqual([])
+    } finally {
+      h.restore()
+    }
+  })
+
+  test('follows atomic replacement of the file and of its directory', () => {
+    const cwd = workspace()
+    const dir = join(cwd, '.orchentra')
+    writeFileSync(join(dir, 'permissions.json'), policy('a'))
+    const h = silentWatch(cwd)
+    try {
+      writeFileSync(join(dir, 'next.json'), policy('b'))
+      renameSync(join(dir, 'next.json'), join(dir, 'permissions.json'))
+      h.poll()
+      renameSync(dir, join(cwd, 'old'))
+      mkdirSync(dir)
+      writeFileSync(join(dir, 'permissions.json'), policy('c'))
+      h.poll()
+      expect(h.changes).toEqual([['b'], ['c']])
+      expect(h.warnings).toEqual([])
+    } finally {
+      h.restore()
+    }
+  })
+
+  test('polling continues after a watcher error, which releases the watcher', () => {
+    const cwd = workspace()
+    const h = silentWatch(cwd)
+    try {
+      h.watcher.emit('error', new Error('watch failed'))
+      h.watcher.emit('error', new Error('watch failed'))
+      expect(h.warnings).toHaveLength(1)
+      expect(h.watcher.close).toHaveBeenCalledTimes(1)
+      writeFileSync(join(cwd, '.orchentra', 'permissions.json'), policy('a'))
+      h.poll()
+      expect(h.watch).toHaveBeenCalledTimes(1)
+      expect(h.changes).toEqual([['a']])
+    } finally {
+      h.restore()
+    }
+  })
+
+  test('close() releases the watcher and timer and ignores late callbacks', () => {
+    const cwd = workspace()
+    const h = silentWatch(cwd)
+    try {
+      h.handle.close()
+      h.handle.close()
+      expect(h.watcher.close).toHaveBeenCalledTimes(1)
+      expect(h.clear).toHaveBeenCalledWith(h.timer)
+      writeFileSync(join(cwd, '.orchentra', 'permissions.json'), policy('late'))
+      h.poll()
+      h.fileEvent()
+      h.watcher.emit('error', new Error('late'))
+      expect(h.handle.ruleset.rules).toEqual([])
+      expect(h.changes).toEqual([])
+      expect(h.warnings).toEqual([])
+    } finally {
+      h.restore()
+    }
   })
 })
