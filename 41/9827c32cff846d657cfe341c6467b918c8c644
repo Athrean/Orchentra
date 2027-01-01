@@ -1,0 +1,25 @@
+apps/cli/src/tui/Tui.tsx
+  s_4496d7be0c8f05::t_e949a25a61139e 4,8,93,95,110-119,267-269,295-299,321,323-324,330-335,426-429
+apps/cli/src/tui/app/runtime-events.ts
+  s_4496d7be0c8f05::t_dd5e606f227cf6 13-55
+apps/cli/src/tui/app/slash-command-executor.ts
+  s_4496d7be0c8f05::t_306201041e8639 2,21,48,53
+apps/cli/tests/tui/submit-turn.test.tsx
+  s_4496d7be0c8f05::t_12fe42aa507afa 2-3,16-113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "419827c32cff846d657cfe341c6467b918c8c644",
+  "prompts": {},
+  "sessions": {
+    "s_4496d7be0c8f05": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a2c670-10ca-7c31-bd97-650cef14e937",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
