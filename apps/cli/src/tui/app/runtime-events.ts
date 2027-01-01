@@ -10,6 +10,49 @@ export interface RuntimeEventRefs {
   readonly toolCallNamesRef: MutableRefObject<Map<string, string>>
 }
 
+export interface TextSink {
+  push(event: RuntimeEvent): void
+  flush(): void
+  dispose(): void
+}
+
+export function createTextSink(emit: (event: RuntimeEvent) => void): TextSink {
+  let pending = ''
+  let timer: ReturnType<typeof setTimeout> | undefined
+  let disposed = false
+
+  function drain(): void {
+    if (timer === undefined) return
+    clearTimeout(timer)
+    timer = undefined
+    const delta = pending
+    pending = ''
+    if (delta) emit({ kind: 'text', delta })
+  }
+
+  return {
+    push(event: RuntimeEvent): void {
+      if (disposed) return
+      if (event.kind !== 'text') {
+        drain()
+        emit(event)
+      } else if (timer === undefined) {
+        // Paint immediately after idle. Coalesce subsequent text for one frame.
+        timer = setTimeout(drain, 16)
+        emit(event)
+      } else {
+        pending += event.delta
+      }
+    },
+    flush: drain,
+    dispose(): void {
+      disposed = true
+      pending = ''
+      drain()
+    },
+  }
+}
+
 export function handleRuntimeEvent(event: RuntimeEvent, dispatch: Dispatch<TuiAction>, refs: RuntimeEventRefs): void {
   const { streamingIdRef, reasoningIdRef, toolCallNamesRef } = refs
 
