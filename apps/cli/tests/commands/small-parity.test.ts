@@ -306,6 +306,61 @@ describe('small slash parity commands', () => {
     ])
   })
 
+  test('/fork failure reports switching back instead of claiming the fork branch stuck', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'orchentra-fork-rollback-'))
+    git(cwd, ['init', '-b', 'main'])
+    await Bun.write(join(cwd, 'file.txt'), 'hi\n')
+    git(cwd, ['config', 'user.email', 'test@example.com'])
+    git(cwd, ['config', 'user.name', 'Test'])
+    git(cwd, ['add', 'file.txt'])
+    git(cwd, ['commit', '-m', 'initial'])
+    const session: SessionControl = {
+      ...makeSession(),
+      forkSession: async () => {
+        throw new Error('no fork backend')
+      },
+    }
+    const { ctx, events } = makeCtx(cwd, session)
+
+    await new ForkCommand().execute(['parallel-work'], ctx)
+
+    expect(git(cwd, ['branch', '--show-current']).stdout.trim()).toBe('main')
+    expect(events).toEqual([
+      { kind: 'note', text: 'Session fork failed: no fork backend. Switched back to main.', tone: 'warn' },
+    ])
+  })
+
+  test('/fork failure says when switching back fails instead of claiming a switch', async () => {
+    const cwd = mkdtempSync(join(tmpdir(), 'orchentra-fork-rollback-fail-'))
+    git(cwd, ['init', '-b', 'main'])
+    await Bun.write(join(cwd, 'file.txt'), 'hi\n')
+    git(cwd, ['config', 'user.email', 'test@example.com'])
+    git(cwd, ['config', 'user.name', 'Test'])
+    git(cwd, ['add', 'file.txt'])
+    git(cwd, ['commit', '-m', 'initial'])
+    const session: SessionControl = {
+      ...makeSession(),
+      forkSession: async () => {
+        git(cwd, ['branch', '-D', 'main'])
+        throw new Error('no fork backend')
+      },
+    }
+    const { ctx, events } = makeCtx(cwd, session)
+
+    await new ForkCommand().execute(['parallel-work'], ctx)
+
+    expect(git(cwd, ['branch', '--show-current']).stdout.trim()).toBe('parallel-work')
+    expect(events).toHaveLength(1)
+    const event = events[0]
+    if (event?.kind !== 'note') throw new Error('expected note')
+    expect(event.tone).toBe('warn')
+    expect(event.text).toContain('Session fork failed: no fork backend.')
+    expect(event.text).toContain('Could not switch back to main')
+    expect(event.text).toContain('still on parallel-work')
+    expect(event.text).not.toContain('Switched back to main')
+    expect(event.text).not.toContain('Switched to parallel-work')
+  })
+
   test('/effort with no arg opens the slider picker in TUI mode', async () => {
     const session = makeSession()
     session.setEffort?.('xhigh')

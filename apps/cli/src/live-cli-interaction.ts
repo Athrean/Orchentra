@@ -3,6 +3,7 @@ import type {
   AskUserHandler,
   AskUserRequest,
   ConversationDeps,
+  PermissionMode,
   PolicyRule,
   RuntimeEvent,
 } from '@orchentra/cli-core'
@@ -33,7 +34,7 @@ export class TurnInteraction {
   notifyPolicyOverride: NotifyPolicyOverride | null = null
 
   /** `owner` is the `this` that overrides are invoked with. */
-  constructor(private readonly owner: object) {}
+  constructor(private readonly owner: { getPermissionMode(): PermissionMode }) {}
 
   /** Overrides are read per call, so a UI may attach or detach mid-turn. */
   turnCallbacks(
@@ -71,7 +72,11 @@ export class TurnInteraction {
       askUser,
       enforcerAskUser: askToolUser,
       enforcerNotifyDeny: async (info) => {
-        if (this.notifyDenyOverride) return this.notifyDenyOverride.call(this.owner, info)
+        if (this.notifyDenyOverride) {
+          // The enforcer returns the reason in the tool error without a UI acknowledgment.
+          if (this.owner.getPermissionMode() === 'allow') return
+          return this.notifyDenyOverride.call(this.owner, info)
+        }
         process.stderr.write(`\nBlocked ${info.toolName}: ${info.reason}\n`)
       },
       enforcerNotifyPolicy: async (info) => {

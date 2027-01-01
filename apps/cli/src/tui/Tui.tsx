@@ -123,12 +123,13 @@ export function Tui(props: TuiProps): React.ReactElement {
     })
     void refreshModelCatalog().catch(() => {})
     const unwire = wireEvents()
-    for (const notice of cli.consumeStartupNotices()) {
+    const showWarning = (notice: string): void => {
       dispatch({
         type: 'transcript/push',
         row: { kind: 'system', id: randomUUID(), text: notice, tone: 'warn' },
       })
     }
+    for (const notice of cli.consumeStartupNotices(showWarning)) showWarning(notice)
     for (const warning of [...userBindings.warnings, ...keybindings.warnings]) {
       dispatch({
         type: 'transcript/push',
@@ -193,6 +194,7 @@ export function Tui(props: TuiProps): React.ReactElement {
       cli.setAskToolUser(null)
       cli.setNotifyDeny(null)
       cli.setNotifyPolicy(null)
+      cli.consumeStartupNotices()
       process.stdout.write('[?25h')
     }
   }, [wireEvents, cli])

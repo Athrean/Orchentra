@@ -1,10 +1,11 @@
 import { describe, expect, test } from 'bun:test'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Provider, ProviderRequest, ProviderStreamEvent, SharedToolState } from '@orchentra/cli-core'
+import type { Provider, ProviderRequest, ProviderStreamEvent, RuntimeEvent, SharedToolState } from '@orchentra/cli-core'
 import { SessionWriter } from '@orchentra/cli-core'
 import { DefaultToolRegistry } from '@orchentra/cli-tools'
+import { trustWorkspace } from '../src/session-config'
 import { LiveCli, type ModelResolver } from '../src/live-cli'
 import { scriptedProvider, silentProvider as fakeProvider } from './support/provider'
 
@@ -513,6 +514,104 @@ describe('LiveCli sessions', () => {
       expect(cli.getContextStats().messages).toBe(messagesBefore)
     } finally {
       rmSync(dir, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('LiveCli permission warnings', () => {
+  function workspace(policy?: string): string {
+    const dir = mkdtempSync(join(tmpdir(), 'orchentra-live-warn-'))
+    mkdirSync(join(dir, '.orchentra'))
+    if (policy !== undefined) writeFileSync(join(dir, '.orchentra', 'permissions.json'), policy)
+    return dir
+  }
+
+  function switchToTrusted(cli: LiveCli, dir: string): void {
+    const previous = process.env.XDG_CONFIG_HOME
+    try {
+      process.env.XDG_CONFIG_HOME = dir
+      trustWorkspace(dir)
+      cli.setCwd(dir)
+    } finally {
+      if (previous === undefined) delete process.env.XDG_CONFIG_HOME
+      else process.env.XDG_CONFIG_HOME = previous
+    }
+  }
+  function cliIn(cwd: string): LiveCli {
+    const provider = fakeProvider()
+    return new LiveCli({
+      model: 'test-model',
+      permissionMode: 'workspace-write',
+      provider,
+      resolveModel: (model) => ({ model, provider, providerName: 'test' }),
+      tools: new DefaultToolRegistry(),
+      cwd,
+      sessionId: 'warn-session',
+      sharedState: sharedState(),
+    })
+  }
+
+  test('keeps startup warnings buffered until consumed once', () => {
+    const dir = workspace('{')
+    const cli = cliIn(dir)
+    try {
+      const events: RuntimeEvent[] = []
+      cli.setEventSink((event) => events.push(event))
+
+      expect(cli.consumeStartupNotices().join('\n')).toContain('malformed JSON')
+      expect(cli.consumeStartupNotices()).toEqual([])
+      expect(events).toEqual([])
+    } finally {
+      cli.closePolicyWatcher()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('routes warnings from a workspace switch and later reload to the live warning handler', async () => {
+    const first = workspace()
+    const second = workspace('{')
+    const cli = cliIn(first)
+    try {
+      const events: string[] = []
+      cli.consumeStartupNotices((message) => events.push(message))
+
+      switchToTrusted(cli, second)
+      expect(events.join(' ')).toContain('malformed JSON')
+
+      events.length = 0
+      writeFileSync(join(second, '.orchentra', 'permissions.json'), '[]')
+      for (let i = 0; i < 100 && !JSON.stringify(events).includes('schema version'); i++) await Bun.sleep(20)
+      expect(JSON.stringify(events)).toContain('schema version')
+      expect(cli.consumeStartupNotices()).toEqual([])
+    } finally {
+      cli.closePolicyWatcher()
+      rmSync(first, { recursive: true, force: true })
+      rmSync(second, { recursive: true, force: true })
+    }
+  })
+
+  test('writes mid-session warnings to stderr when no event sink is attached', () => {
+    const first = workspace()
+    const second = workspace('{')
+    const cli = cliIn(first)
+    const original = process.stderr.write
+    let written = ''
+    try {
+      cli.consumeStartupNotices()
+      process.stderr.write = ((chunk: string) => {
+        written += chunk
+        return true
+      }) as typeof process.stderr.write
+
+      switchToTrusted(cli, second)
+
+      expect(written).toContain('malformed JSON')
+      expect(cli.consumeStartupNotices()).toEqual([])
+    } finally {
+      process.stderr.write = original
+      cli.closePolicyWatcher()
+      rmSync(first, { recursive: true, force: true })
+      rmSync(second, { recursive: true, force: true })
     }
   })
 })

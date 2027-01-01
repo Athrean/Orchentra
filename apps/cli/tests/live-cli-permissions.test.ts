@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import type { Provider, RuntimeEvent } from '@orchentra/cli-core'
+import type { PermissionMode, Provider, RuntimeEvent } from '@orchentra/cli-core'
 import { DefaultToolRegistry } from '@orchentra/cli-tools'
 import { CliCoreHookAdapter } from '../src/hooks/cli-core-adapter'
 import { LiveCli, type ModelResolver } from '../src/live-cli'
@@ -10,6 +10,65 @@ import type { AskUser, PromptRequest } from '@orchentra/cli-core'
 import { scriptedProvider as fakeProvider, sharedState } from './support/provider'
 
 describe('LiveCli permissions', () => {
+  test('allow mode returns a hard denial without waiting for UI acknowledgment', async () => {
+    await checkHardDenial('allow', [])
+  })
+
+  const modes: PermissionMode[] = ['prompt', 'read-only', 'workspace-write', 'danger-full-access']
+  test.each(modes)('hard denial still notifies after switching from allow to %s', async (mode) => {
+    await checkHardDenial(mode, ['destructive pattern: shred'])
+  })
+
+  async function checkHardDenial(mode: PermissionMode, expectedNotices: string[]): Promise<void> {
+    const provider = fakeProvider([
+      [
+        { kind: 'tool-use', call: { id: 'probe', name: 'bash', input: { command: 'shred' } } },
+        { kind: 'finish', stopReason: 'tool_use' },
+      ],
+      [{ kind: 'finish', stopReason: 'end_turn' }],
+    ])
+    let executions = 0
+    const cli = new LiveCli({
+      model: 'test-model',
+      permissionMode: mode === 'allow' ? 'prompt' : 'allow',
+      provider,
+      resolveModel: (model) => ({ model, provider, providerName: 'test' }),
+      tools: new DefaultToolRegistry([
+        {
+          name: 'bash',
+          description: 'inert permission probe',
+          level: 'admin',
+          inputSchema: { type: 'object' },
+          execute: async () => {
+            executions++
+            return { content: 'ran', isError: false }
+          },
+        },
+      ]),
+      cwd: mkdtempSync(join(tmpdir(), 'orchentra-live-perms-')),
+      sessionId: 'test-session',
+      sharedState: sharedState(),
+    })
+    const events: RuntimeEvent[] = []
+    const notices: string[] = []
+    cli.setEventSink((event) => {
+      events.push(event)
+    })
+    cli.setNotifyDeny(async ({ reason }) => {
+      notices.push(reason)
+      if (mode === 'allow') return new Promise<void>(() => {})
+    })
+    cli.setPermissionMode(mode)
+    await cli.runTurn('check permissions')
+
+    const reason = 'destructive pattern: shred'
+    expect(executions).toBe(0)
+    expect(notices).toEqual(expectedNotices)
+    expect(events.find((event) => event.kind === 'tool_result')).toMatchObject({
+      result: { isError: true, content: `permission denied: ${reason}` },
+    })
+  }
+
   test('passes registry-derived tool requirements into the runtime enforcer', async () => {
     const cwd = mkdtempSync(join(tmpdir(), 'orchentra-live-perms-'))
     const provider = fakeProvider([

@@ -225,6 +225,7 @@ export class LiveCli extends LiveCliSession implements SessionControl {
     if (!hydrated.messages.length && !runState) throw new Error('Session has no recoverable history.')
     const meta = records[records.length - 1]?.meta
     const nextCwd = meta?.cwd ?? this.cwd
+    this.checkWorkspaceChange(nextCwd)
     const resolved = this.resolveModel(meta?.model ?? this.model)
     const nextId = basename(targetPath, '.jsonl')
     // Keep the current writer and context usable until the target is ready.

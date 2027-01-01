@@ -1,26 +1,32 @@
+import { trustWorkspace } from '../../src/session-config'
 import { SessionCommand } from '../../src/commands/builtin/session'
-import { AddDirCommand, ForkCommand, RewindCommand } from '../../src/commands/builtin/terminal-parity'
+import { AddDirCommand, CdCommand, ForkCommand, RewindCommand } from '../../src/commands/builtin/terminal-parity'
 import { describe, test, expect, beforeEach, afterEach, spyOn } from 'bun:test'
 import { mkdtempSync, mkdirSync, realpathSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { ResumeCommand } from '../../src/commands/builtin/resume'
 import type { CommandContext } from '../../src/commands/registry'
-import type { SessionControl } from '@orchentra/cli-core'
+import { gitCommandEnv, type SessionControl } from '@orchentra/cli-core'
 import type { UiOutput } from '../../src/commands/ui-output'
 import { fingerprintWorkspace } from '../../src/sessions/workspace-fingerprint'
 import { makeCommandCtx, makeSessionControl } from '../support/session'
 
+let savedConfig: string | undefined
 let savedHome: string | undefined
 let tmpHome: string
 
 beforeEach(() => {
   tmpHome = mkdtempSync(join(tmpdir(), 'orchentra-resume-ws-'))
+  savedConfig = process.env.XDG_CONFIG_HOME
+  process.env.XDG_CONFIG_HOME = tmpHome
   savedHome = process.env['XDG_STATE_HOME']
   process.env['XDG_STATE_HOME'] = tmpHome
 })
 
 afterEach(() => {
+  if (savedConfig === undefined) delete process.env.XDG_CONFIG_HOME
+  else process.env.XDG_CONFIG_HOME = savedConfig
   if (savedHome === undefined) delete process.env['XDG_STATE_HOME']
   else process.env['XDG_STATE_HOME'] = savedHome
   rmSync(tmpHome, { recursive: true, force: true })
@@ -292,7 +298,7 @@ describe('ResumeCommand workspace scope', () => {
 })
 
 test('/fork calls forkSession on the current session', async () => {
-  expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: tmpHome }).exitCode).toBe(0)
+  expect(Bun.spawnSync(['git', 'init', '-q'], { cwd: tmpHome, env: gitCommandEnv() }).exitCode).toBe(0)
   const session = makeSessionControl({
     async forkSession() {
       return {
@@ -348,6 +354,16 @@ test('restoring another workspace switches policy, stored grants and tool hooks 
       cli['hookRunner']?.allowsSpeculativeTool('Bash'),
     ]
     expect(state()).toEqual([cwd, [], [], true])
+    const original = process.cwd()
+    const previousSession = cli.getSessionId()
+    const command = makeCtxWithSession(cwd, cli)
+    await new CdCommand().execute([target], command.ctx)
+    expect(process.cwd()).toBe(original)
+    expect(JSON.stringify(command.events)).toContain('trust it before switching')
+    await new ResumeCommand().execute([`cross:${id}`], command.ctx)
+    expect(cli.getSessionId()).toBe(previousSession)
+    expect(state()).toEqual([cwd, [], [], true])
+    trustWorkspace(target)
     const close = spyOn(cli['policyHandle'], 'close')
     await new ResumeCommand().execute([`cross:${id}`], makeCtxWithSession(cwd, cli).ctx)
     expect(close).toHaveBeenCalledTimes(1)
@@ -391,6 +407,8 @@ test('a user extension can still block tools after switching workspaces', async 
       }
       await check()
       context.cli.setCwd(target)
+      expect(context.cli.listPermissionRules()).toEqual([])
+      expect(context.cli.consumeStartupNotices().join(' ')).toContain('untrusted')
       await check()
     } finally {
       await context.close()

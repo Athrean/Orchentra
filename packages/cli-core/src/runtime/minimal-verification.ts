@@ -1,13 +1,16 @@
+import { shellTokens } from '../permissions/classifier'
+import { shellCommands } from '../permissions/shell-substitution'
 import { inferToolEffects } from '../permissions/effects'
 import type { ToolResultPayload } from './events'
 import type { ExecutionProfile } from './execution-profile'
 import { resultMutatesWorkspace } from './run-state'
 
-const FAILED_VERIFICATION_NUDGE =
-  'You edited files and your last verification command failed. Fix the failure and run a clean verification command checking required output paths/formats, edge cases, and live service/port behavior before finishing.'
+const CHECK_GUIDANCE =
+  'Run a non-mutating check through the requested public interface. Independently compare the actual end state with the requirements, not just the implementation’s self-consistency. Challenge assumptions with passing and failing cases, including edge cases, output paths/formats and live service/port behavior where relevant. Report any gaps.'
 
-const UNVERIFIED_EDIT_NUDGE =
-  'You edited files without running a passing verification command afterward. Run a non-mutating verification command checking every prompt requirement, output path/format, boundary/edge case, and live service/port behavior before finishing.'
+const FAILED_VERIFICATION_NUDGE = `You edited files and your last verification command failed. Fix the failure. ${CHECK_GUIDANCE}`
+
+const UNVERIFIED_EDIT_NUDGE = `You edited files without running a passing verification command afterward. ${CHECK_GUIDANCE}`
 
 interface NudgeInput {
   executionProfile?: ExecutionProfile
@@ -30,25 +33,39 @@ function shellFailed(result: ToolResultPayload): boolean {
 }
 
 /**
- * Whether a `pty` write submits a command. The shell keeps the previous `$?` for a
+ * Return only the submitted lines of a `pty` write. The shell keeps the previous `$?` for a
  * blank or comment line, and text without a newline has not been submitted yet.
  */
-function hasExecutablePtyCommand(input: unknown): boolean {
+function submittedPtyCommand(input: unknown): string | undefined {
   const { input: text, enter } = (input ?? {}) as { input?: unknown; enter?: unknown }
   const lines = typeof text === 'string' ? text.split(/[\r\n]+/) : []
   if (enter === false) lines.pop()
-  return lines.some((line) => line.trim() !== '' && !line.trim().startsWith('#'))
+  return lines.some((line) => line.trim() !== '' && !line.trim().startsWith('#')) ? lines.join('\n') : undefined
+}
+
+// Exclude display-only chains without requiring a known test runner: checks can
+// be arbitrary project scripts, shell assertions or comparisons in a pipeline.
+const TRIVIAL = new Set([':', 'true', 'pwd', 'echo', 'printf', 'ls', 'cd', 'cat', 'head', 'tail', 'date', 'whoami'])
+
+function checkKind(command: string): 'verify' | 'trivial' {
+  const commands = shellCommands(command)
+  const substantive = commands?.some((part) => {
+    const [executable, verb] = shellTokens(part)
+    const name = executable?.replace(/^\/(?:usr\/)?bin\//, '')
+    return name && !TRIVIAL.has(name) && !(name === 'git' && verb === 'status')
+  })
+  return substantive ? 'verify' : 'trivial'
 }
 
 /**
  * A 'verify' command may count as a check when it finishes. A 'mutate' one is an edit
  * whenever it finishes. A 'stale' check started before a later edit, so it says nothing.
  */
-type PendingKind = 'verify' | 'mutate' | 'stale'
+type PendingKind = 'trivial' | 'verify' | 'mutate' | 'stale'
 
 /**
- * Minimal runs without the completion gate, so workspace changes that no passing
- * shell command followed earn one reminder per run before it may finish.
+ * Minimal runs without the completion gate. Unverified workspace changes earn
+ * one reminder per run before it may finish.
  */
 export class MinimalVerificationTracker {
   private sawMutation = false
@@ -78,6 +95,7 @@ export class MinimalVerificationTracker {
     }
     // A refused or blocked command returns an error with no data: it never ran.
     if (!isShell || !data) return
+    let trivial = false
     if (isPty) {
       // Opening or closing a session checks nothing and drops its running command.
       // A dropped mutation may have changed files until now, as if it had just finished.
@@ -88,8 +106,11 @@ export class MinimalVerificationTracker {
         return
       }
       // A write while a command is pending is input to that command, not a new one.
-      const kind =
-        this.pendingPty.get(session) ?? (action === 'write' && hasExecutablePtyCommand(input) ? 'verify' : undefined)
+      let kind = this.pendingPty.get(session)
+      if (!kind && action === 'write') {
+        const command = submittedPtyCommand(input)
+        if (command) kind = checkKind(command)
+      }
       // With no command, the exit code only repeats that of an older one.
       if (!kind) return
       if (running) {
@@ -98,8 +119,14 @@ export class MinimalVerificationTracker {
       }
       this.pendingPty.delete(session)
       if (kind === 'mutate') this.recordMutation(shellFailed(result))
-      if (kind !== 'verify') return
+      if (kind === 'mutate' || kind === 'stale') return
+      trivial = kind === 'trivial'
+    } else {
+      const command = (input as { command?: unknown } | undefined)?.command
+      // Preserve exit-code tracking for callers that don't provide command text.
+      trivial = typeof command === 'string' && checkKind(command) === 'trivial'
     }
+    if (trivial) return
     if (shellFailed(result)) {
       if (!this.sawMutation) return
       this.needsVerification = true
@@ -122,7 +149,7 @@ export class MinimalVerificationTracker {
     this.lastVerificationFailed = failed
     // A check already running started before this edit, so it cannot vouch for it.
     for (const [session, kind] of Array.from(this.pendingPty)) {
-      if (kind === 'verify') this.pendingPty.set(session, 'stale')
+      if (kind === 'verify' || kind === 'trivial') this.pendingPty.set(session, 'stale')
     }
   }
 

@@ -211,6 +211,60 @@ describe('MinimalVerificationTracker', () => {
     })
   }
 
+  for (const command of ['pwd', 'echo "bun test; ok"', 'ls -la', 'true', 'pwd && /bin/ls; printf ok', '# test']) {
+    test(`${command} cannot verify an edit or erase a failed check`, () => {
+      const edited = track(['write_file:edited'])
+      edited.record('bash', RESULTS.passed, { command })
+      expect(edited.consumeNudge(finishing)).toStartWith(UNVERIFIED)
+
+      const failed = track(['write_file:edited', 'bash:failed'])
+      failed.record('bash', RESULTS.passed, { command })
+      expect(failed.consumeNudge(finishing)).toStartWith(FAILED)
+    })
+  }
+
+  test('PTY retains the submitted command classification through reads and further input', () => {
+    const listing: Step = ['pty:running', { input: 'ls\ntest -s output', enter: false }]
+    expect(track(['write_file:edited', listing, 'pty.read:idle']).consumeNudge(finishing)).toStartWith(UNVERIFIED)
+    expect(track(['write_file:edited', 'bash:failed', listing, 'pty:idle']).consumeNudge(finishing)).toStartWith(FAILED)
+    expect(track(['write_file:edited', ['pty:idle', { input: 'pwd' }]]).consumeNudge(finishing)).toStartWith(UNVERIFIED)
+  })
+
+  for (const command of [
+    'test -s output',
+    'echo sample | grep -q sample',
+    'cd src && ./verify',
+    './cat',
+    'bin/date',
+    'git diff --check',
+  ]) {
+    test(`${command} can fail and then pass on retry`, () => {
+      const tracker = track(['write_file:edited', 'bash:passed'])
+      tracker.record('bash', RESULTS.failed, { command })
+      expect(tracker.consumeNudge(finishing)).toStartWith(FAILED)
+      const retry = track(['write_file:edited'])
+      retry.record('bash', RESULTS.failed, { command })
+      retry.record('bash', RESULTS.passed, { command })
+      expect(retry.consumeNudge(finishing)).toBeNull()
+    })
+  }
+
+  test('a failed display command does not invalidate a completed check', () => {
+    const tracker = track(['write_file:edited', 'bash:passed'])
+    tracker.record('bash', RESULTS.failed, { command: 'cat missing.txt' })
+    expect(tracker.consumeNudge(finishing)).toBeNull()
+  })
+
+  test('both reminders ask for independent checks against the request', () => {
+    for (const tracker of [track(['write_file:edited']), track(['write_file:edited', 'bash:failed'])]) {
+      const reminder = tracker.consumeNudge(finishing)
+      expect(reminder).toContain('public interface')
+      expect(reminder).toContain('end state')
+      expect(reminder).toContain('assumptions')
+      expect(reminder).toContain('self-consistency')
+    }
+  })
+
   test('shell results distinguish an actual edit from a test runner with write capability', () => {
     const tracker = new MinimalVerificationTracker()
     tracker.record('bash', RESULTS.mutated, { command: 'echo updated > a.ts' })

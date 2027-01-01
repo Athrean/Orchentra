@@ -52,8 +52,12 @@ export function classify(input: string): ClassifiedCommand {
   return subverb === undefined ? { verb, flags, args } : { verb, subverb, flags, args }
 }
 
+export function shellTokens(input: string): string[] {
+  return tokenize(stripShellPrefixes(input))
+}
+
 export function commandTokens(input: string): string[] {
-  const tokens = tokenize(stripShellPrefixes(input))
+  const tokens = shellTokens(input)
   if (tokens.length) tokens[0] = tokens[0]!.split('/').pop() ?? ''
   return tokens
 }

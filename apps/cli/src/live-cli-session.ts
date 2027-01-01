@@ -1,6 +1,8 @@
+import { isWorkspaceTrusted } from './session-config'
 import { contextWindowForModel } from './model-catalog'
 import { CodexBackendProvider, GeminiCodeAssistProvider, type SubscriptionUsage } from '@orchentra/cli-api'
-import { resolve } from 'node:path'
+import { existsSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 import type {
   ChatMessage,
   EffortTier,
@@ -59,7 +61,7 @@ export interface LiveCliSessionDeps {
   effort?: EffortTier
   terseMode?: TerseMode
   cwd: string
-  onWorkspaceChange?: (cwd: string) => void
+  onWorkspaceChange?: (cwd: string, trusted: boolean) => void
   sessionId: string
   sharedState: SharedToolState
   budgetConfig?: BudgetFeatureConfig
@@ -81,7 +83,7 @@ export abstract class LiveCliSession {
   protected readonly resolveModel: ModelResolver
   protected readonly tools: ToolRegistry
   private workspaceCwd: string
-  private readonly onWorkspaceChange?: (cwd: string) => void
+  private readonly onWorkspaceChange?: (cwd: string, trusted: boolean) => void
   protected sessionId: string
   protected tracker: UsageTracker
   protected readonly interaction = new TurnInteraction(this)
@@ -96,6 +98,7 @@ export abstract class LiveCliSession {
   protected currentAbort: AbortController | null = null
   protected permissionStore: PermissionStore
   private startupNotices: string[] = []
+  private warningSink: ((message: string) => void) | null = null
   protected goal: SessionGoal | null = null
   private readonly extraWorkspaceRoots = new Set<string>()
 
@@ -120,13 +123,17 @@ export abstract class LiveCliSession {
   }
 
   private loadPermissions(cwd: string): { store: PermissionStore; policy: PolicyHandle } {
-    const onWarn = (message: string): void => {
-      this.startupNotices.push(message)
-    }
+    const onWarn = (message: string): void => this.deliverWarning(message)
     return {
       store: createPermissionStore({ cwd, onWarn }),
       policy: loadPolicy(cwd, { watch: true, onWarn }),
     }
+  }
+
+  /** Buffer warnings only until the UI or REPL consumes startup notices. */
+  private deliverWarning(message: string): void {
+    if (this.warningSink) this.warningSink(message)
+    else this.startupNotices.push(message)
   }
 
   protected get cwd(): string {
@@ -136,12 +143,20 @@ export abstract class LiveCliSession {
   // Both setCwd and LiveCli.restoreSession assign through this boundary.
   protected set cwd(cwd: string) {
     if (cwd === this.workspaceCwd) return
-    const permissions = this.loadPermissions(cwd)
+    // Both /cd and cross-workspace resume can enter a directory without the startup trust dialog.
+    const trusted = isWorkspaceTrusted(cwd)
+    const permissions: { store: PermissionStore; policy: PolicyHandle } = trusted
+      ? this.loadPermissions(cwd)
+      : {
+          store: createPermissionStore(),
+          policy: { ruleset: { version: 1, rules: [] }, on() {}, close() {} },
+        }
     this.policyHandle.close()
     this.workspaceCwd = cwd
     this.permissionStore = permissions.store
     this.policyHandle = permissions.policy
-    this.onWorkspaceChange?.(cwd)
+    this.onWorkspaceChange?.(cwd, trusted)
+    if (!trusted) this.deliverWarning('Workspace is untrusted. Project hooks and saved permission rules are disabled.')
   }
 
   closePolicyWatcher(): void {
@@ -263,9 +278,10 @@ export abstract class LiveCliSession {
    * once at TUI mount or before the first headless turn so they surface
    * exactly once.
    */
-  consumeStartupNotices(): readonly string[] {
+  consumeStartupNotices(onWarning?: (message: string) => void): readonly string[] {
     const out = this.startupNotices
     this.startupNotices = []
+    this.warningSink = onWarning ?? ((message) => process.stderr.write(`\n${message}\n`))
     return out
   }
 
@@ -285,7 +301,18 @@ export abstract class LiveCliSession {
     return this.cwd
   }
 
+  /** Never silently drop project restrictions when entering an untrusted workspace. */
+  protected checkWorkspaceChange(cwd: string): void {
+    if (cwd === this.workspaceCwd || isWorkspaceTrusted(cwd)) return
+    if (['permissions.json', 'hooks.json'].some((file) => existsSync(join(cwd, '.orchentra', file)))) {
+      throw new Error(
+        'This workspace has local permissions or hooks. Open it in Orchentra and trust it before switching.',
+      )
+    }
+  }
+
   setCwd(cwd: string): string {
+    this.checkWorkspaceChange(cwd)
     this.cwd = cwd
     return this.cwd
   }

@@ -154,8 +154,8 @@ export async function createCliContext(options: CliContextOptions): Promise<CliC
   // The hook adapter is built before the LiveCli it reports into, so route its
   // progress through a mutable holder that we point at the cli once it exists.
   const hookProgress = { emit: (_u: HookProgressUpdate) => {} }
-  const createHooks = (cwd: string): CliCoreHookAdapter => {
-    const adapter = new CliCoreHookAdapter(cwd, (u) => hookProgress.emit(u))
+  const createHooks = (cwd: string, trusted = true): CliCoreHookAdapter => {
+    const adapter = new CliCoreHookAdapter(cwd, (u) => hookProgress.emit(u), trusted)
     adapter.setExtensionHooks(extensionCatalog.hooks)
     return adapter
   }
@@ -185,8 +185,8 @@ export async function createCliContext(options: CliContextOptions): Promise<CliC
     memoryConfig: config.featureConfig.memory,
     budgetConfig: config.featureConfig.budget,
     hookRunner,
-    onWorkspaceChange(cwd) {
-      activeHooks = createHooks(cwd)
+    onWorkspaceChange(cwd, trusted) {
+      activeHooks = createHooks(cwd, trusted)
     },
     executionProfile,
     speculativeToolCalls: config.featureConfig.rlm.speculativeToolCalls,

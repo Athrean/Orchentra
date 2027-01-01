@@ -444,4 +444,53 @@ describe('ultra-narrow quota line', () => {
   test('renders no quota line when not even the first segment fits', async () => {
     expect(quotaLines(await frameAt(10))).toEqual([])
   })
+
+  async function frameQuotaFirstAt(columns: number): Promise<string> {
+    const { read, unmount } = renderAtColumns(
+      <Footer
+        model="gpt-5.5"
+        mode="workspace-write"
+        terseMode="off"
+        cwd="/tmp"
+        turn={IDLE}
+        exitHintActive={false}
+        statusline={{ useThemeColors: true, fields: ['five-hour-limit', 'weekly-limit', 'model'] }}
+        subscription={{
+          fiveHour: { remainingPercent: 73, expiresAtMs: expires },
+          weekly: { remainingPercent: 91, expiresAtMs: expires },
+        }}
+      />,
+      columns,
+    )
+    await Bun.sleep(20)
+    const out = strip(read())
+    unmount()
+    return out
+  }
+
+  test('quota-first keeps whole percentages on the second line when they fit', async () => {
+    expect(quotaLines(await frameQuotaFirstAt(22))).toEqual(['5h 73% · week 91%'])
+    expect(quotaLines(await frameQuotaFirstAt(18))).toEqual(['5h 73%'])
+  })
+
+  test('quota-first drops the quota whole instead of clipping a percentage at 10 columns or fewer', async () => {
+    for (const columns of [10, 9, 8]) {
+      const out = await frameQuotaFirstAt(columns)
+      expect(out).not.toContain('5h')
+      expect(out).not.toContain('week')
+      expect(out).not.toContain('73')
+      expect(out).not.toContain('91')
+    }
+  })
+
+  test('quota-first preserves wide single-line order', async () => {
+    const out = await frameQuotaFirstAt(80)
+    expect(out).toContain('5h 73% left')
+    expect(out).toContain('week 91% left')
+    expect(out).toContain('gpt 5.5')
+    expect(out.indexOf('5h 73% left')).toBeLessThan(out.indexOf('week 91% left'))
+    expect(out.indexOf('week 91% left')).toBeLessThan(out.indexOf('gpt 5.5'))
+    const lines = out.split('\n').filter((line) => line.trim().length > 0)
+    expect(lines).toHaveLength(1)
+  })
 })

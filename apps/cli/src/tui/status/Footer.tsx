@@ -91,7 +91,9 @@ function IdleFooter(props: FooterProps): React.ReactElement {
   // On a narrow terminal keep the percentages (and their resets) readable on
   // their own line instead of letting truncate-end clip the end of the line.
   const showQuotaSecondLine = quotaText.length > 0 && primaryText.length > 0 && displayWidth(fullText) > textWidth
-  const lineText = quotaTexts.length > 0 && !primaryText ? quotaText : truncateToDisplayWidth(fullText, textWidth)
+  // If the ordered fields overflow, never clip a leading quota percentage.
+  const lineText =
+    displayWidth(fullText) <= textWidth ? fullText : truncateToDisplayWidth(primaryText || quotaText, textWidth)
 
   return (
     <Box flexDirection="column" paddingX={1}>
