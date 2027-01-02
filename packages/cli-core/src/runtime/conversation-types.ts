@@ -4,6 +4,7 @@ import type { CompletionPolicy } from './completion-policy'
 import type { ContextSeed, RunContextStore } from './context-store'
 import type { RuntimeEvent, ToolEffectStep } from './events'
 import type { ExecutionProfile } from './execution-profile'
+import type { ImageContent } from './image'
 import type { LoopDetectionConfig } from './loop-detector'
 import type { ModelFunctionLimits } from './model-functions'
 import type { ChatMessage, EffortTier, Provider } from './provider'
@@ -127,6 +128,8 @@ export interface ConversationDeps extends PermissionDeps {
 
 export interface RunInput {
   userMessage: string
+  /** Images the user attached to this message. */
+  images?: ImageContent[]
   /** Selected large inputs kept behind run-scoped handles in RLM mode. */
   contextItems?: readonly ContextSeed[]
   priorMessages?: ChatMessage[]

@@ -1,12 +1,14 @@
 import { createInterface } from 'node:readline/promises'
 import {
   getCredential,
+  loadCredentials,
   saveCredential,
   saveCredentialAsync,
   tryLoadKeytar,
   type KeychainShim,
   type ProviderKey,
 } from '@orchentra/cli-api'
+import { hasProviderEnv, hasUsableCredential } from './credential-check'
 import { promptSelect } from '../ui/select'
 import { CLI_NAME, CLI_VERSION } from '../version'
 import { DEFAULT_MODEL_ID } from '../model-catalog'
@@ -54,7 +56,10 @@ const C = {
 
 export type AuthMethod = 'oauth' | 'api-key'
 
-export type FirstRunResult = { readonly kind: 'saved'; readonly provider: ProviderKey } | { readonly kind: 'cancelled' }
+export type FirstRunResult =
+  | { readonly kind: 'saved'; readonly provider: ProviderKey }
+  | { readonly kind: 'skipped' }
+  | { readonly kind: 'cancelled' }
 
 export interface FirstRunDeps {
   onStart?(): Promise<void>
@@ -82,7 +87,8 @@ export async function runFirstRunFlow(deps: FirstRunDeps): Promise<FirstRunResul
 
   if (deps.pickMode && deps.signIn) {
     const mode = await deps.pickMode()
-    if (mode === null || mode === 'skip') return { kind: 'cancelled' }
+    if (mode === 'skip') return { kind: 'skipped' }
+    if (mode === null) return { kind: 'cancelled' }
     if (mode === 'all') return await setUpEveryProvider(deps)
   }
 
@@ -139,11 +145,16 @@ async function setUpEveryProvider(deps: FirstRunDeps): Promise<FirstRunResult> {
 }
 
 export function makeDefaultFirstRunDeps(home?: string, shim?: KeychainShim | null): FirstRunDeps {
+  let snapshot: ReturnType<typeof loadCredentials> | undefined
   return {
     onStart: async () => renderFirstRunBanner(),
     pickMode: async () => brandedPickMode(),
     providers: LLM_PROVIDERS,
-    configured: (provider) => getCredential(provider, home) !== null,
+    configured: (provider) => {
+      if (hasProviderEnv(provider)) return true
+      snapshot ??= loadCredentials(home)
+      return hasUsableCredential(getCredential(provider, home, snapshot))
+    },
     // Delegates to the same `runLogin` the `orchentra login` verb uses, so
     // first run offers each provider whatever it actually supports — the
     // browser flow for Claude/ChatGPT/Antigravity/Gemini, a pasted key for
@@ -206,7 +217,7 @@ async function brandedPickMode(): Promise<SetupMode | null> {
     options: [
       { value: 'all', label: 'Sign in to everything now — walk me through each provider' },
       { value: 'one', label: 'Just one for now — pick a provider' },
-      { value: 'skip', label: 'Skip — I will run /login myself' },
+      { value: 'skip', label: 'Skip — use a local model or run /login later' },
     ],
   })
   if (result.type === 'cancelled') return null

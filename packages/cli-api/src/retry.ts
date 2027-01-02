@@ -100,6 +100,21 @@ export interface FetchRetryOptions {
   readonly signal?: AbortSignal
 }
 
+function waitForRetry(ms: number, { signal, sleep }: FetchRetryOptions): Promise<void> {
+  signal?.throwIfAborted()
+  let abort: () => void
+  return new Promise<void>((resolve, reject) => {
+    let timer: ReturnType<typeof setTimeout> | undefined
+    abort = () => {
+      if (timer !== undefined) clearTimeout(timer)
+      reject(signal?.reason)
+    }
+    signal?.addEventListener('abort', abort, { once: true })
+    if (sleep) sleep(ms).then(resolve, reject)
+    else timer = setTimeout(resolve, ms)
+  }).finally(() => signal?.removeEventListener('abort', abort))
+}
+
 /**
  * Retry a provider request until it returns a non-retryable response or the
  * attempts run out. Only the request/response handshake is retried: once the
@@ -115,7 +130,6 @@ export async function fetchWithRetry(
   options: FetchRetryOptions = {},
 ): Promise<Response> {
   const config = options.config ?? resolveRetryConfig()
-  const sleep = options.sleep ?? ((ms: number) => new Promise<void>((done) => setTimeout(done, ms)))
   let lastError: unknown
 
   for (let attempt = 0; attempt <= config.maxRetries; attempt++) {
@@ -142,9 +156,10 @@ export async function fetchWithRetry(
       delayMs,
       ...(response ? { status: response.status } : {}),
     })
-    // A discarded response body must be consumed or the socket leaks.
-    if (response) await response.text().catch(() => '')
-    await sleep(delayMs)
+    // Cancellation itself may stall, so never block the backoff on it.
+    void response?.body?.cancel().catch(() => {})
+    await waitForRetry(delayMs, options)
+    options.signal?.throwIfAborted()
   }
 
   throw lastError ?? new Error('provider request failed')

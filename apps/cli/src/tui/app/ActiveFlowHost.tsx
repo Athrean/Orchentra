@@ -82,7 +82,8 @@ export function ActiveFlowHost(props: ActiveFlowHostProps): React.ReactElement |
             // actually serve. Without this the sign-in succeeds and the very
             // next prompt still goes to the previous provider.
             if (!result.model || result.model === cli.getModel()) return
-            const resolved = cli.setModel(result.model)
+            const resolved = trySetModel(cli, result.model, dispatch)
+            if (resolved === null) return
             dispatch({ type: 'model/set', model: resolved })
             dispatch({
               type: 'transcript/push',
@@ -132,10 +133,11 @@ export function ActiveFlowHost(props: ActiveFlowHostProps): React.ReactElement |
             cli.setEffort?.(effort)
           }}
           onPick={(modelId, scope) => {
-            const resolved = cli.setModel(modelId)
+            dispatch({ type: 'flow/end' })
+            const resolved = trySetModel(cli, modelId, dispatch)
+            if (resolved === null) return
             if (scope === 'default') setDefaultModel(resolved)
             dispatch({ type: 'model/set', model: resolved })
-            dispatch({ type: 'flow/end' })
             dispatch({
               type: 'transcript/push',
               row: {
@@ -259,6 +261,17 @@ export function ActiveFlowHost(props: ActiveFlowHostProps): React.ReactElement |
           onCancel={() => dispatch({ type: 'flow/end' })}
         />
       )
+  }
+}
+
+/** Input handlers run inside Ink, where a throw would take down the TUI. Null means the model did not change. */
+function trySetModel(cli: LiveCli, model: string, dispatch: Dispatch<TuiAction>): string | null {
+  try {
+    return cli.setModel(model)
+  } catch (error) {
+    const text = error instanceof Error ? error.message : String(error)
+    dispatch({ type: 'transcript/push', row: { kind: 'system', id: randomUUID(), text, tone: 'warn' } })
+    return null
   }
 }
 

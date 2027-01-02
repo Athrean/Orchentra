@@ -19,6 +19,7 @@ import type {
   Provider,
   RuntimeEvent,
   ContextFile,
+  ImageContent,
   SessionGoal,
   SessionTaskSummary,
   SharedToolState,
@@ -42,8 +43,11 @@ import {
   findDuplicateReads,
   createPermissionStore,
   loadPolicy,
+  modelSupportsVision,
+  activeProfileMode,
+  profileFor,
 } from '@orchentra/cli-core'
-import { isMcpToolName } from '@orchentra/cli-tools'
+import { applyModelProfile, DefaultToolRegistry, isMcpToolName } from '@orchentra/cli-tools'
 import { TurnInteraction } from './live-cli-interaction'
 import type {
   AskToolUserOverride,
@@ -53,6 +57,17 @@ import type {
 } from './live-cli-interaction'
 
 export type ModelResolver = (raw: string) => { model: string; provider: Provider; providerName: string }
+
+export interface ModelSwitchOptions {
+  /** Replace the images already in history with a text note in requests to the new model. */
+  omitImages?: boolean
+  /** Allow images already in history to be sent to a different vendor. */
+  confirmCrossVendor?: boolean
+}
+
+export type ModelSwitchResult =
+  | { readonly ok: true; readonly model: string; readonly imagesOmitted: number }
+  | { readonly ok: false; readonly message: string }
 
 export type RuntimeEventSink = (event: RuntimeEvent) => void
 
@@ -72,6 +87,42 @@ export interface LiveCliSessionDeps {
   budgetConfig?: BudgetFeatureConfig
 }
 
+/** Gateways whose ids are `<gateway>/<model>`, leaving the vendor to the model family name. */
+const FAMILY_NAMED_GATEWAYS: ReadonlySet<string> = new Set(['antigravity', 'zen', 'zen-go'])
+
+/**
+ * A gateway forwards to another vendor, so that vendor counts too. Unknown
+ * families stay distinct: a needless confirmation beats a silent upload.
+ */
+export function vendorOf(providerName: string, model: string): string {
+  const id = model.trim().toLowerCase()
+  if (providerName === 'openrouter') return `openrouter/${id.replace(/^~/, '').split('/')[0]}`
+  if (!FAMILY_NAMED_GATEWAYS.has(providerName)) return providerName
+  const name = id.slice(id.indexOf('/') + 1)
+  return `${providerName}/${/^[a-z]+/.exec(name)?.[0] ?? name}`
+}
+
+/** Only the outgoing request changes; the session history keeps its images. */
+function withoutImages(provider: Provider, omits: (image: ImageContent) => boolean): Provider {
+  return {
+    stream: (request) =>
+      provider.stream({
+        ...request,
+        messages: request.messages.map((message) => {
+          const kept = message.images?.filter((image) => !omits(image)) ?? []
+          const omitted = (message.images?.length ?? 0) - kept.length
+          if (omitted === 0) return message
+          const note = `[${omitted} image(s) omitted at the user's request; not visible to this model]`
+          return {
+            ...message,
+            content: message.content ? `${message.content}\n\n${note}` : note,
+            images: kept.length > 0 ? kept : undefined,
+          }
+        }),
+      }),
+  }
+}
+
 /**
  * Session settings, UI hookups and read-only views: the part of the control
  * surface that slash commands and the TUI use between turns. Running turns and
@@ -83,7 +134,15 @@ export abstract class LiveCliSession {
   protected effort: EffortTier
   protected terseMode: TerseMode
   private planLevel: PlanLevel = 'plus'
+  /** What turns send through; wraps `baseProvider` while images are omitted. */
   protected provider: Provider
+  private baseProvider: Provider
+  private omittedImages: ReadonlySet<ImageContent> | null = null
+  /**
+   * Every refused switch this session. Their confirmation commands stay on
+   * screen, so each must keep reaching the destination it was shown with.
+   */
+  private readonly blockedSwitches: { requested: string; resolved: ReturnType<ModelResolver> }[] = []
   protected providerName: string
   protected readonly resolveModel: ModelResolver
   protected readonly tools: ToolRegistry
@@ -97,7 +156,7 @@ export abstract class LiveCliSession {
   protected toolOutputBudgetChars = DEFAULT_TOOL_OUTPUT_BUDGET_CHARS
   protected compactionThreshold = 0.8
   protected keepRecentOnCompact = 6
-  protected messages: ChatMessage[] = []
+  private history: ChatMessage[] = []
   protected eventSink: RuntimeEventSink | null = null
   protected policyHandle: PolicyHandle
   protected currentAbort: AbortController | null = null
@@ -113,6 +172,7 @@ export abstract class LiveCliSession {
     this.effort = deps.effort ?? 'medium'
     this.terseMode = deps.terseMode ?? 'off'
     this.provider = deps.provider
+    this.baseProvider = deps.provider
     this.providerName = deps.providerName ?? 'unknown'
     this.resolveModel = deps.resolveModel
     this.tools = deps.tools
@@ -164,6 +224,21 @@ export abstract class LiveCliSession {
     if (!trusted) this.deliverWarning('Workspace is untrusted. Project hooks and saved permission rules are disabled.')
   }
 
+  protected get messages(): ChatMessage[] {
+    return this.history
+  }
+
+  // Clearing, rewinding, compacting and resuming all assign through this boundary.
+  protected set messages(messages: ChatMessage[]) {
+    this.history = messages
+    const omitted = this.omittedImages
+    if (!omitted) return
+    const textOnly = !modelSupportsVision(this.model)
+    if (messages.some((message) => message.images?.some((image) => textOnly || omitted.has(image)))) return
+    this.omittedImages = null
+    this.provider = this.baseProvider
+  }
+
   closePolicyWatcher(): void {
     this.policyHandle.close()
   }
@@ -177,13 +252,98 @@ export abstract class LiveCliSession {
     return this.model
   }
 
+  /** Throws when the switch is refused, so callers cannot save or announce a model that is not active. */
   setModel(newModel: string): string {
-    return this.applyModel(this.resolveModel(newModel))
+    const result = this.switchModel(newModel)
+    if (!result.ok) throw new Error(result.message)
+    return result.model
   }
 
-  protected applyModel(resolved: ReturnType<ModelResolver>): string {
+  /**
+   * Switch models without stranding or silently re-uploading the images in
+   * history. A null model applies the options to the active one.
+   */
+  switchModel(newModel: string | null, options: ModelSwitchOptions = {}): ModelSwitchResult {
+    const resolved = this.switchTarget(newModel, options)
+    const images = this.messages.flatMap((message) => message.images ?? [])
+
+    if (options.omitImages && images.length > 0) {
+      return { ok: true, model: this.applyModel(resolved, new Set(images)), imagesOmitted: images.length }
+    }
+    // Selecting the active model again must not bring omitted images back.
+    if (this.omittedImages && resolved.model === this.model && !options.confirmCrossVendor) {
+      return { ok: true, model: this.applyModel(resolved, this.omittedImages), imagesOmitted: 0 }
+    }
+
+    const problem = images.length > 0 ? this.imageSwitchProblem(resolved, images.length, options) : null
+    if (problem) {
+      // Resolving a model also points the shared tools at it, so point them back.
+      this.applyToolProfile(this.model)
+      this.blockedSwitches.push({ requested: newModel ?? resolved.model, resolved })
+      return { ok: false, message: `Model not changed (still ${this.model}). ${problem}` }
+    }
+    return { ok: true, model: this.applyModel(resolved), imagesOmitted: 0 }
+  }
+
+  /** Ids that are already resolved must not go through user aliases a second time. */
+  private switchTarget(newModel: string | null, options: ModelSwitchOptions): ReturnType<ModelResolver> {
+    if (newModel === null) {
+      return { model: this.model, provider: this.baseProvider, providerName: this.providerName }
+    }
+    if (options.omitImages || options.confirmCrossVendor) {
+      // Warnings print the resolved id, so that reading wins over an alias of the same name.
+      const reversed = [...this.blockedSwitches].reverse()
+      const blocked =
+        reversed.find(({ resolved }) => resolved.model === newModel) ??
+        reversed.find(({ requested }) => requested === newModel)
+      if (blocked) {
+        this.applyToolProfile(blocked.resolved.model)
+        return blocked.resolved
+      }
+    }
+    return this.resolveModel(newModel)
+  }
+
+  private applyToolProfile(model: string): void {
+    if (this.tools instanceof DefaultToolRegistry) {
+      applyModelProfile(this.tools, profileFor(model, activeProfileMode()))
+    }
+  }
+
+  private imageSwitchProblem(
+    target: ReturnType<ModelResolver>,
+    count: number,
+    options: ModelSwitchOptions,
+  ): string | null {
+    const omit = `/model ${target.model} --omit-images`
+    if (!modelSupportsVision(target.model)) {
+      return (
+        `This session contains ${count} image(s) and ${target.model} does not accept images. ` +
+        `Run "${omit}" to send a text note in their place, or choose a model that accepts images.`
+      )
+    }
+    const from = vendorOf(this.providerName, this.model)
+    const to = vendorOf(target.providerName, target.model)
+    // Images omitted so far may never have reached the current vendor either.
+    if (options.confirmCrossVendor || (from === to && !this.omittedImages)) return null
+    return (
+      `Switching to ${target.model} would send ${count} image(s) from this session to ${to}. ` +
+      `Run "/model ${target.model} --confirm-cross-vendor" to allow that, or "${omit}" to leave them out.`
+    )
+  }
+
+  protected applyModel(
+    resolved: ReturnType<ModelResolver>,
+    omittedImages: ReadonlySet<ImageContent> | null = null,
+  ): string {
+    // A text-only model can never take an image, so later ones are omitted there too.
+    const textOnly = !modelSupportsVision(resolved.model)
     this.model = resolved.model
-    this.provider = resolved.provider
+    this.baseProvider = resolved.provider
+    this.omittedImages = omittedImages
+    this.provider = omittedImages
+      ? withoutImages(resolved.provider, (image) => textOnly || omittedImages.has(image))
+      : resolved.provider
     this.providerName = resolved.providerName
     return resolved.model
   }
@@ -343,10 +503,10 @@ export abstract class LiveCliSession {
 
   // Undefined denotes a metered route; an empty subscription has unknown limits.
   getSubscriptionUsage(): SubscriptionUsage | undefined {
-    if (this.provider instanceof CodexBackendProvider) return this.provider.getSubscriptionUsage(this.model)
-    if (this.provider instanceof AnthropicProvider) return this.provider.getSubscriptionUsage()
+    if (this.baseProvider instanceof CodexBackendProvider) return this.baseProvider.getSubscriptionUsage(this.model)
+    if (this.baseProvider instanceof AnthropicProvider) return this.baseProvider.getSubscriptionUsage()
     if (
-      this.provider instanceof GeminiCodeAssistProvider ||
+      this.baseProvider instanceof GeminiCodeAssistProvider ||
       this.providerName === 'zen-go' ||
       (this.providerName === 'anthropic' && !process.env['ANTHROPIC_API_KEY'])
     )

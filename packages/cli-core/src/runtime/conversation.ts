@@ -172,12 +172,13 @@ export class ConversationRuntime {
       const reference = formatUntrustedReference(systemPrompt.untrustedReference)
       if (reference) messages.push({ role: 'user', content: reference })
     }
-    messages.push({ role: 'user', content: input.userMessage })
+    const attachments = input.images?.length ? { images: [...input.images] } : {}
+    messages.push({ role: 'user', content: input.userMessage, ...attachments })
 
     // Trace-only record of the run's input: consumers render the user message
     // themselves, so it is appended to the trace without entering the event
     // stream — reconstruction needs it, UIs must not see it twice.
-    await this.trace.sink.append({ kind: 'user_message', content: input.userMessage })
+    await this.trace.sink.append({ kind: 'user_message', content: input.userMessage, ...attachments })
     // Keep the user message as the first trace record for backwards-compatible
     // transcript reconstruction; RunState follows as the durable checkpoint.
     yield* this.emit({ kind: 'run_state', state: runState })

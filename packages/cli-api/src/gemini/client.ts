@@ -9,7 +9,7 @@ import type {
 } from '@orchentra/cli-core'
 import { assertVisionSupport } from '@orchentra/cli-core'
 import { SseParser } from '../sse'
-import { computeBackoff, DEFAULT_RETRY_CONFIG, type RetryConfig } from '../retry'
+import { fetchWithRetry, resolveRetryConfig, type RetryConfig } from '../retry'
 import type {
   GeminiContent,
   GeminiFunctionDeclaration,
@@ -48,7 +48,7 @@ export class GeminiProvider implements Provider {
     this.baseUrl = (config.baseUrl ?? process.env['GEMINI_BASE_URL'] ?? DEFAULT_BASE_URL).replace(/\/$/, '')
     this.model = config.model ?? DEFAULT_MODEL
     this.maxTokens = config.maxTokens ?? 8192
-    this.retryConfig = { ...DEFAULT_RETRY_CONFIG, ...config.retries }
+    this.retryConfig = resolveRetryConfig(config.retries)
   }
 
   async *stream(request: ProviderRequest): AsyncIterable<ProviderStreamEvent> {
@@ -72,38 +72,18 @@ export class GeminiProvider implements Provider {
       headers['Authorization'] = `Bearer ${this.oauthToken}`
     }
 
-    let lastErr: Error | null = null
-
-    for (let attempt = 0; attempt <= this.retryConfig.maxRetries; attempt++) {
-      if (attempt > 0) await sleep(computeBackoff(attempt, this.retryConfig))
-
-      let response: Response
-      try {
-        response = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: request.signal })
-      } catch (err) {
-        lastErr = err instanceof Error ? err : new Error(String(err))
-        if (request.signal?.aborted) throw lastErr
-        continue
-      }
-
-      if (!response.ok) {
-        const text = await response.text().catch(() => '')
-        lastErr = new Error(`Gemini API error ${response.status}: ${text.slice(0, 400)}`)
-        if (response.status < 500 && response.status !== 429) {
-          throw lastErr
-        }
-        continue
-      }
-
-      if (!response.body) {
-        throw new Error('Gemini response body is null')
-      }
-
-      yield* this.consumeStream(response.body)
-      return
+    const payload = JSON.stringify(body)
+    const response = await fetchWithRetry(
+      () => fetch(url, { method: 'POST', headers, body: payload, signal: request.signal }),
+      (status) => status === 429 || status >= 500,
+      { config: this.retryConfig, ...(request.signal ? { signal: request.signal } : {}) },
+    )
+    if (!response.ok) {
+      const text = await response.text().catch(() => '')
+      throw new Error(`Gemini API error ${response.status}: ${text.slice(0, 400)}`)
     }
-
-    if (lastErr) throw lastErr
+    if (!response.body) throw new Error('Gemini response body is null')
+    yield* this.consumeStream(response.body)
   }
 
   private async *consumeStream(body: ReadableStream<Uint8Array>): AsyncIterable<ProviderStreamEvent> {
@@ -353,8 +333,4 @@ function mapFinishReason(reason: string, sawToolCall: boolean): StopReason {
     default:
       return 'end_turn'
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
 }

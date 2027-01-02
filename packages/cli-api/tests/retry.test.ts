@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import { computeBackoff, DEFAULT_RETRY_CONFIG, fetchWithRetry, parseRetryAfter, resolveRetryConfig } from '../src/retry'
 import { isRetryableStatus } from '../src/errors'
 
+import { AnthropicProvider } from '../src/anthropic/client'
+import { GeminiProvider } from '../src/gemini/client'
+
 describe('retry', () => {
   test('computes exponential backoff within bounds', () => {
     for (let i = 1; i <= 8; i++) {
@@ -214,3 +217,52 @@ describe('resolveRetryConfig', () => {
     expect(response.status).toBe(429)
   })
 })
+
+for (const Provider of [null, AnthropicProvider, GeminiProvider]) {
+  test(`${Provider?.name ?? 'fetchWithRetry'} aborts a 2000 ms backoff without another fetch`, async () => {
+    const retries = { maxRetries: 1, initialMs: 2000, maxMs: 2000 }
+    const controller = new AbortController()
+    const { signal } = controller
+    const originalFetch = globalThis.fetch
+    let calls = 0
+    let cancelled = false
+    let started = 0
+    const send = async (): Promise<Response> => {
+      calls++
+      started = performance.now()
+      setTimeout(() => controller.abort(new Error('cancelled')), 25)
+      return new Response(
+        new ReadableStream({
+          cancel() {
+            cancelled = true
+            return new Promise<void>(() => {})
+          },
+        }),
+        { status: 429 },
+      )
+    }
+    globalThis.fetch = send as typeof fetch
+    try {
+      const pending = Provider
+        ? new Provider({ apiKey: 'key', retries })
+            .stream({
+              signal,
+              model: '',
+              systemStatic: '',
+              systemDynamic: '',
+              messages: [],
+              tools: [],
+              maxOutputTokens: 100,
+            })
+            [Symbol.asyncIterator]()
+            .next()
+        : fetchWithRetry(send, isRetryableStatus, { config: retries, signal })
+      await expect(pending).rejects.toThrow('cancelled')
+      expect(performance.now() - started).toBeLessThan(100)
+      expect(calls).toBe(1)
+      expect(cancelled).toBe(true)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+}

@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import type { RuntimeEvent, ToolCall } from './events'
 import type { ChatMessage } from './provider'
 import { replaySession, type SessionRecord } from './session'
+import { imageField } from './trace'
 
 export interface RetrievedToolOutput {
   toolCallId: string
@@ -109,20 +110,24 @@ function hydrateMessages(records: readonly SessionRecord[]): ChatMessage[] {
   for (const record of records) {
     const event = record.event
     switch (event.kind) {
-      case 'user_message':
+      case 'user_message': {
         flushAssistant()
-        messages.push({ role: 'user', content: event.content })
+        const { images } = event as { images?: unknown }
+        messages.push({ role: 'user', content: event.content, ...imageField(images) })
         break
+      }
       case 'text':
         assistantText += event.delta
         break
       case 'tool_use':
         assistantToolCalls.push(event.call)
         break
-      case 'tool_result':
+      case 'tool_result': {
         flushAssistant()
-        messages.push({ role: 'tool', content: event.result.content, toolCallId: event.result.id })
+        const { id, content, images } = event.result
+        messages.push({ role: 'tool', content, toolCallId: id, ...imageField(images) })
         break
+      }
     }
   }
   flushAssistant()

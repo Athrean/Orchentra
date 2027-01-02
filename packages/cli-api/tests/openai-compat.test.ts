@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import type { ChatMessage, ProviderRequest, ProviderToolSchema } from '@orchentra/cli-core'
+import { emptyUsage } from '@orchentra/cli-core'
+import type { ChatMessage, ProviderRequest, ProviderStreamEvent, ProviderToolSchema } from '@orchentra/cli-core'
 
 import {
   OpenAiCompatProvider,
@@ -9,7 +10,7 @@ import {
   LOCAL_CONFIG,
   ZEN_CONFIG,
 } from '../src/openai-compat'
-import { convertMessage, convertTool } from '../src/openai-compat/client'
+import { convertMessage, convertMessages, convertTool } from '../src/openai-compat/client'
 
 function request(overrides?: Partial<ProviderRequest>): ProviderRequest {
   return {
@@ -217,6 +218,52 @@ describe('OpenAiCompatProvider model provenance', () => {
     return text
   }
 
+  async function collectEvents(sse: string): Promise<ProviderStreamEvent[]> {
+    globalThis.fetch = streamFetch(sse)
+    const provider = new OpenAiCompatProvider(OPENAI_CONFIG, 'key', 'https://example.test/v1')
+    const events = []
+    for await (const event of provider.stream(request())) events.push(event)
+    return events
+  }
+
+  test('flushes a length finish at EOF without a newline or DONE marker', async () => {
+    const events = await collectEvents('data: {"choices":[{"delta":{},"finish_reason":"length"}]}')
+    expect(events).toEqual([
+      { kind: 'usage', usage: emptyUsage() },
+      { kind: 'finish', stopReason: 'max_tokens' },
+    ])
+  })
+
+  test('recognizes a final DONE marker without a newline or finish reason', async () => {
+    expect(await collectEvents('data:[DONE]')).toEqual([
+      { kind: 'usage', usage: emptyUsage() },
+      { kind: 'finish', stopReason: 'end_turn' },
+    ])
+  })
+
+  test('pending tool calls take precedence over length at EOF', async () => {
+    const call = { index: 0, id: 'a', function: { name: 'lookup', arguments: '{}' } }
+    const choice = { delta: { tool_calls: [call] }, finish_reason: 'length' }
+    const events = await collectEvents(`data: ${JSON.stringify({ choices: [choice] })}\n\n`)
+    expect(events).toEqual([
+      { kind: 'tool-use', call: { id: 'a', name: 'lookup', input: {} } },
+      { kind: 'usage', usage: emptyUsage() },
+      { kind: 'finish', stopReason: 'tool_use' },
+    ])
+  })
+
+  test('reports a length limit even with a trailing usage chunk', async () => {
+    const events = await collectEvents(
+      [
+        'data: {"choices":[{"delta":{},"finish_reason":"length"}]}',
+        'data: {"choices":[],"usage":{"completion_tokens":12}}',
+        'data: [DONE]',
+        '',
+      ].join('\n\n'),
+    )
+    expect(events.at(-1)).toEqual({ kind: 'finish', stopReason: 'max_tokens' })
+  })
+
   test('streams when the returned model matches the requested model', async () => {
     globalThis.fetch = streamFetch(
       ['data: {"model":"gpt-5","choices":[{"delta":{"content":"ok"}}]}', 'data: [DONE]', ''].join('\n\n'),
@@ -378,4 +425,39 @@ test('Zen requests carry the gateway session header the gateway requires', async
     globalThis.fetch = originalFetch
   }
   expect(seen[0]?.['x-opencode-session']).toMatch(/^ses_[0-9a-f]{32}$/)
+})
+
+test('parallel tool replies precede their combined images', () => {
+  const messages = convertMessages([
+    { role: 'tool', toolCallId: 'a', content: 'first', images: [{ mediaType: 'image/png', data: 'YQ==' }] },
+    { role: 'tool', toolCallId: 'b', content: 'second', images: [{ mediaType: 'image/png', data: 'Yg==' }] },
+  ])
+  expect(messages).toEqual([
+    { role: 'tool', tool_call_id: 'a', content: 'first' },
+    { role: 'tool', tool_call_id: 'b', content: 'second' },
+    {
+      role: 'user',
+      content: [
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,YQ==' } },
+        { type: 'image_url', image_url: { url: 'data:image/png;base64,Yg==' } },
+      ],
+    },
+  ])
+})
+
+test('an assistant turn separates the images from successive tool groups', () => {
+  const tool = (id: string): ChatMessage => ({
+    role: 'tool',
+    toolCallId: id,
+    content: id,
+    images: [{ mediaType: 'image/png', data: id }],
+  })
+  const assistant: ChatMessage = { role: 'assistant', content: 'Next pair' }
+  const first = [tool('a'), tool('b')]
+  const second = [tool('c'), tool('d')]
+  expect(convertMessages([...first, assistant, ...second])).toEqual([
+    ...convertMessages(first),
+    assistant,
+    ...convertMessages(second),
+  ])
 })

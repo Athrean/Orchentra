@@ -33,7 +33,14 @@ const saved = new Map<string, string | undefined>()
 beforeEach(() => {
   home = mkdtempSync(join(tmpdir(), 'orchentra-credcheck-'))
   kc = new InMemoryKeychain()
-  for (const key of ['HOME', 'XDG_CONFIG_HOME', 'CODEX_HOME', ...Object.values(LLM_PROVIDER_ENV_VARS).flat()]) {
+  for (const key of [
+    'HOME',
+    'XDG_CONFIG_HOME',
+    'CODEX_HOME',
+    'OPENAI_BASE_URL',
+    'OLLAMA_BASE_URL',
+    ...Object.values(LLM_PROVIDER_ENV_VARS).flat(),
+  ]) {
     saved.set(key, process.env[key])
     delete process.env[key]
   }
@@ -142,4 +149,15 @@ describe('listLlmProvidersWithCreds', () => {
     saveCredential('anthropic', { apiKey: 'sk-file' }, home)
     expect(await listLlmProvidersWithCreds(home, kc)).toEqual(['anthropic'])
   })
+})
+
+test('Antigravity alone is sufficient in the Keychain or the file', async () => {
+  const oauth = { accessToken: 'token' }
+  await kc.setPassword(KEYCHAIN_SERVICE, 'antigravity', JSON.stringify(oauth))
+  expect(await hasAnyLlmCredential(home, kc)).toBe(true)
+  expect(await listLlmProvidersWithCreds(home, kc)).toEqual(['antigravity'])
+  await kc.deletePassword(KEYCHAIN_SERVICE, 'antigravity')
+  saveCredential('antigravity', oauth, home)
+  expect(await hasAnyLlmCredential(home, kc)).toBe(true)
+  expect(await listLlmProvidersWithCreds(home, kc)).toEqual(['antigravity'])
 })
