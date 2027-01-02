@@ -1,0 +1,91 @@
+apps/cli/README.md
+  s_0ee7da7af253de::t_be5daba54044fe 96-103
+apps/cli/THIRD_PARTY_NOTICES.md
+  s_4496d7be0c8f05::t_02e605e6418719 1-27
+apps/cli/package.json
+  s_4496d7be0c8f05::t_fff65023176455 23-24
+apps/cli/scripts/verify-npm-package.ts
+  s_4496d7be0c8f05::t_350cb852bdebb3 18,28-30
+apps/cli/src/auth/first-run-flow.ts
+  s_4496d7be0c8f05::t_f19d8ca14eac35 182
+apps/cli/src/live-cli-session.ts
+  s_0ee7da7af253de::t_52baaa55669e90 383-386
+apps/cli/src/live-cli.ts
+  s_4496d7be0c8f05::t_bb52a4f33f9a35 385-403
+apps/cli/src/render/banner.tsx
+  s_4496d7be0c8f05::t_7bcc68cbe989be 8,24,30-34,36-40,42-45,48-60,66-70,72-79,86-98,158,161-163
+apps/cli/src/render/logo.ts
+  s_4496d7be0c8f05::t_6b2535e83be0a9 1,3-16,18-20,22-25,27-30,33-49
+apps/cli/src/repl.ts
+  s_4496d7be0c8f05::t_51c0de588e9616 130
+apps/cli/src/tui/Tui.tsx
+  s_0ee7da7af253de::t_1f3ec1ea0694fc 27-28,95-100,231,327,329,343,478,524
+apps/cli/src/tui/activity.ts
+  s_4496d7be0c8f05::t_56f7289fbb9e99 1-151
+apps/cli/src/tui/app/runtime-events.ts
+  s_4496d7be0c8f05::t_6d87da7a41e2fd 111
+apps/cli/src/tui/components/CommandPalette.tsx
+  s_c9e11da27b616e::t_43c0eaed475752 12-13,102-105,107
+apps/cli/src/tui/components/Factory.tsx
+  s_0ee7da7af253de::t_fca008a213587a 44-64,67,72-73,89,91,98-101,128-148,154,176-189,192-197,199-201,222,230-232
+apps/cli/src/tui/components/Transcript.tsx
+  s_4496d7be0c8f05::t_448294daefa49e 4-5,32-33,45-48,63,65,84-88
+apps/cli/src/tui/hooks/use-shimmer.ts
+  s_4496d7be0c8f05::t_97423c62b0954f 3-4,24
+apps/cli/src/tui/motion.ts
+  s_4496d7be0c8f05::t_e503c0c5d7572c 1-4
+apps/cli/src/tui/reducer.ts
+  s_0ee7da7af253de::t_369cc9cf80f64e 376-382
+apps/cli/src/tui/status/Footer.tsx
+  s_0ee7da7af253de::t_00b5e90978c70f 13,16,34-35,49,54-64,87-91,100-102,122,131,143-147,168,170,209-225,233-236,252-260,262,268-269,274
+apps/cli/src/tui/transcript/TranscriptRowView.tsx
+  s_0ee7da7af253de::t_6cbcccab1cf32e 120-121,123-130,133,237-245
+apps/cli/src/tui/types.ts
+  s_0ee7da7af253de::t_6933642237f636 47-56,98,246
+apps/cli/tests/compact-resume.test.ts
+  s_0ee7da7af253de::t_a576df20b0137a 152-153,155-156
+apps/cli/tests/footer.test.tsx
+  s_c9e11da27b616e::t_8c91fd33d166ba 80,92,342-374,385,389,521-526,529
+apps/cli/tests/package-contract.test.ts
+  s_4496d7be0c8f05::t_6a1125dddfca15 29,78
+apps/cli/tests/render-banner.test.tsx
+  s_4496d7be0c8f05::t_e33829ee37b855 5-7,26-33,36-43,45-47,50-55,57-75,78-93,95-105,155
+apps/cli/tests/tui/activity.test.tsx
+  s_0ee7da7af253de::t_eb572eaf7f6d58 1,5-48,51-54,56-77,80-164
+apps/cli/tests/tui/factory.test.tsx
+  s_0ee7da7af253de::t_57ed70151ba331 6,13,19,30-39,193,246-424
+turbo.json
+  s_4496d7be0c8f05::t_cc94fe6f058503 47
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "2633bc409652db6073be4f5bfd19f8be46574fdb",
+  "prompts": {},
+  "sessions": {
+    "s_0ee7da7af253de": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "1523a2e4-8dcb-4b45-949c-e3b44b1e7081",
+        "model": "claude-opus-5-6"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_4496d7be0c8f05": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "01a2c670-10ca-7c31-bd97-650cef14e937",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    },
+    "s_c9e11da27b616e": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2c670-10ca-7c31-bd97-650cef14e937",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
