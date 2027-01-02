@@ -20,7 +20,8 @@
   "files": [
     "dist/main.js",
     "dist/keytar-*.node",
-    "README.md"
+    "README.md",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "publishConfig": {
     "access": "public"

@@ -117,12 +117,20 @@ export const TranscriptRowView = memo(function TranscriptRowView(props: RowProps
           </Text>
         </Box>
       )
-    case 'error':
+    case 'error': {
+      const hint = errorHint(row.message)
       return (
-        <Box width={width} paddingX={1}>
-          <Text color={THEME.warn}>Error: {row.message}</Text>
+        <Box width={width} paddingX={1} flexDirection="column">
+          <Text>
+            <Text bold color={THEME.danger}>
+              {THEME.cross} Error:{' '}
+            </Text>
+            {row.message}
+          </Text>
+          {hint && <Text dimColor>{hint}</Text>}
         </Box>
       )
+    }
     case 'compacted':
       return (
         <Box width={width} paddingX={1}>
@@ -225,4 +233,13 @@ function renderCost(usage: UsageTotals, model: string): string {
   const inputCost = (usage.inputTokens / 1_000_000) * pricing.inputCostPerMillion
   const outputCost = (usage.outputTokens / 1_000_000) * pricing.outputCostPerMillion
   return `  ·  ${formatUsd(inputCost + outputCost)}`
+}
+
+function errorHint(message: string): string | undefined {
+  if (/\/(?:login|model|compact|status)\b|orchentra login/i.test(message)) return
+  if (/sign-in was rejected|authentication failed|invalid api key/i.test(message))
+    return 'Use /login to reconnect the provider.'
+  if (/context (?:window|length).*(?:exceeded|too long)|too many input tokens/i.test(message))
+    return 'Use /compact to shorten this session.'
+  if (/rate limit|too many requests/i.test(message)) return 'Check /status for usage or /model to switch.'
 }

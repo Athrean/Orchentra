@@ -24,6 +24,8 @@ import { QueuedMessages } from './components/QueuedMessages'
 import { countWrappedLines } from './use-line-count'
 import { Suggestions } from './components/Suggestions'
 import { Footer } from './status/Footer'
+import { reducedMotion } from './motion'
+import { activityFor } from './activity'
 import { useFactory } from './components/Factory'
 import { THEME } from './theme'
 import { Transcript } from './components/Transcript'
@@ -90,6 +92,12 @@ export function Tui(props: TuiProps): React.ReactElement {
   const isMultilineModal = wrappedLines >= MULTILINE_THRESHOLD && !modalCollapsed
 
   const [workers, setWorkers] = useState<Record<string, string[]>>({})
+  const [compacting, setCompacting] = useState(false)
+  useEffect(() => {
+    setCompacting(false)
+    cli.setCompactionListener?.(setCompacting)
+    return () => cli.setCompactionListener?.(undefined)
+  }, [cli])
   const sinkRef = useRef<TextSink | null>(null)
   const wireEvents = useCallback(() => {
     const sink = createTextSink((event) => {
@@ -220,7 +228,7 @@ export function Tui(props: TuiProps): React.ReactElement {
   // Rotate the loading verb every ~8s while a turn runs so long reasoning
   // loops feel alive instead of stuck on a single word.
   useEffect(() => {
-    if (state.turn.state !== 'running') return
+    if (state.turn.state !== 'running' || reducedMotion()) return
     const id = setInterval(() => {
       dispatch({ type: 'verb/rotate', verb: pickVerb() })
     }, 8000)
@@ -316,8 +324,9 @@ export function Tui(props: TuiProps): React.ReactElement {
 
       streamingIdRef.current = null
       dispatch({ type: 'turn/start' })
+      let succeeded = false
       try {
-        await cli.runTurn(text)
+        succeeded = (await cli.runTurn(text))?.ok === true
         sink?.flush()
       } catch (err) {
         if (sink !== sinkRef.current) return
@@ -331,7 +340,7 @@ export function Tui(props: TuiProps): React.ReactElement {
           streamingIdRef.current = null
           dispatch({ type: 'transcript/stream-end' })
           setWorkers({})
-          dispatch({ type: 'turn/end' })
+          dispatch({ type: 'turn/end', succeeded })
         }
       }
     },
@@ -466,6 +475,7 @@ export function Tui(props: TuiProps): React.ReactElement {
         streamingRowId={state.streamingRowId}
         generation={`${state.screenGeneration}:${props.resizeGeneration ?? 0}`}
         banner={state.screenGeneration === 0 ? props.banner : undefined}
+        intro={stdout?.isTTY === true}
       />
       <Box flexDirection="column">
         {factory.swarm}
@@ -511,6 +521,7 @@ export function Tui(props: TuiProps): React.ReactElement {
           branch={props.branch}
           sessionId={factory.session}
           turn={state.turn}
+          activity={state.turn.state === 'idle' ? undefined : activityFor(state, compacting)}
           exitHintActive={state.exitHintUntil !== null}
           exitHintKey={state.exitHintKey ?? undefined}
           subscription={subscription}

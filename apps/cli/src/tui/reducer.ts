@@ -373,7 +373,13 @@ export function reducer(state: TuiState, action: TuiAction): TuiState {
         ...state,
         transcript: settlePendingRows(state.transcript),
         streamingRowId: null,
-        turn: { state: 'idle', startedAt: null, tokens: state.turn.tokens, verb: null },
+        turn: {
+          state: 'idle',
+          startedAt: null,
+          tokens: state.turn.tokens,
+          verb: null,
+          ...(action.succeeded && state.turn.state === 'running' ? { succeeded: true } : {}),
+        },
       }
 
     case 'verb/rotate':

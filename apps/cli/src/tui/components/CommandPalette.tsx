@@ -9,6 +9,8 @@ export const viewCommands = {
   swarm: 'Toggle Swarm mode',
   left: 'Toggle sessions sidebar',
   right: 'Toggle activity sidebar',
+  // Not "plan": /plan is a slash command, and a view of that name would hide it.
+  progress: 'Collapse or expand Plan progress',
 }
 export type ViewCommand = keyof typeof viewCommands
 
@@ -97,9 +99,12 @@ function filterCommands(registry: CommandRegistry, query: string, views = false)
   const specs = [...registry.allSpecs()]
   if (views) {
     specs.sort((a, b) => Number(['model', 'theme'].includes(b.name)) - Number(['model', 'theme'].includes(a.name)))
-    specs.unshift(...Object.entries(viewCommands).map(([name, summary]) => ({ name, summary, aliases: [] })))
+    const { progress, ...leading } = viewCommands
+    specs.unshift(...Object.entries(leading).map(([name, summary]) => ({ name, summary, aliases: [] })))
+    // One extra row after the existing ones, so none of them move or drop off.
+    specs.splice(MAX_ITEMS, 0, { name: 'progress', summary: progress, aliases: [] })
   }
-  if (query.length === 0) return specs.slice(0, MAX_ITEMS)
+  if (query.length === 0) return specs.slice(0, views ? MAX_ITEMS + 1 : MAX_ITEMS)
 
   const scored: { spec: SlashCommandSpec; score: number }[] = []
   for (const spec of specs) {

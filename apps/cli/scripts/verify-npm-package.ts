@@ -15,7 +15,7 @@ const REQUIRED_BINS: Record<string, string> = {
   otr: 'dist/main.js',
 }
 
-const REQUIRED_FILES = ['dist/main.js', 'dist/keytar-*.node', 'README.md']
+const REQUIRED_FILES = ['dist/main.js', 'dist/keytar-*.node', 'README.md', 'THIRD_PARTY_NOTICES.md']
 
 export function verifyNpmPackage(packageDir = join(import.meta.dir, '..')): string[] {
   const errors: string[] = []
@@ -25,7 +25,9 @@ export function verifyNpmPackage(packageDir = join(import.meta.dir, '..')): stri
   if (!sameRecord(pkg.bin, REQUIRED_BINS))
     errors.push('package.json bin must expose orchentra and otr from dist/main.js')
   if (!sameArray(pkg.files, REQUIRED_FILES)) {
-    errors.push('package.json files must be exactly: dist/main.js, dist/keytar-*.node, README.md')
+    errors.push(
+      'package.json files must be exactly: dist/main.js, dist/keytar-*.node, README.md, THIRD_PARTY_NOTICES.md',
+    )
   }
 
   for (const [field, deps] of runtimeDependencyFields(pkg)) {

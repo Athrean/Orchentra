@@ -77,7 +77,7 @@ function renderAtColumns(tree: React.ReactElement, columns: number): { read: () 
 }
 
 describe('Footer — running', () => {
-  test('renders single dim line: ✻ <verb>… <elapsed>s ↓<input> ↑<output> (esc to interrupt)', () => {
+  test('renders single dim line: <spinner> <verb>… <elapsed>s ↓<input> ↑<output> (esc to interrupt)', () => {
     const { lastFrame } = render(
       <Footer
         model="claude-opus-4-7"
@@ -89,7 +89,7 @@ describe('Footer — running', () => {
       />,
     )
     const out = strip(lastFrame() ?? '')
-    expect(out).toMatch(/✻\s+Crystallising…\s+39s\s+↓1234\s+↑754\s+\(esc to interrupt\)/)
+    expect(out).toMatch(/[◌○◎◉]\s+Crystallising…\s+39s\s+↓1234\s+↑754\s+\(esc to interrupt\)/)
   })
 
   test('omits a token glyph entirely when its count is zero', () => {
@@ -339,6 +339,39 @@ describe('subscription status', () => {
     exitHintActive: false,
     turn: { state: 'idle', tokens: { inputTokens: 100000, outputTokens: 123 } },
   } as const
+  test('shows empty and full five-cell bars for remaining quota', () => {
+    const expiresAtMs = Date.now() + 60_000
+    const { lastFrame, unmount } = render(
+      <Footer
+        {...props}
+        statusline={{ useThemeColors: true, fields: ['weekly-limit', 'five-hour-limit'] }}
+        subscription={{
+          fiveHour: { remainingPercent: 0, expiresAtMs },
+          weekly: { remainingPercent: 100, expiresAtMs },
+        }}
+      />,
+    )
+    expect(strip(lastFrame() ?? '')).toContain('week 100% left █████ · 5h 0% left ░░░░░')
+    unmount()
+  })
+
+  test('renders invalid percentages as unknown without bars', () => {
+    const expiresAtMs = Date.now() + 60_000
+    const { lastFrame, unmount } = render(
+      <Footer
+        {...props}
+        statusline={{ useThemeColors: true, fields: ['five-hour-limit', 'weekly-limit'] }}
+        subscription={{
+          fiveHour: { remainingPercent: Number.NaN, expiresAtMs },
+          weekly: { remainingPercent: 101, expiresAtMs },
+        }}
+      />,
+    )
+    expect(strip(lastFrame() ?? '')).toContain('5h unknown · week unknown')
+    expect(lastFrame()).not.toMatch(/[█░%]/)
+    unmount()
+  })
+
   test('shows remaining quota and reset instead of estimated spend, then expires while idle', async () => {
     const reset = Date.now() + 150
     const { lastFrame, unmount } = render(
@@ -349,9 +382,11 @@ describe('subscription status', () => {
       />,
     )
     expect(strip(lastFrame() ?? '')).toMatch(/5h 73% left ↻ \d\d:\d\d.*week unknown/)
+    expect(strip(lastFrame() ?? '').match(/[█░]+/g)).toEqual(['████░'])
     expect(lastFrame()).not.toContain('$')
     await Bun.sleep(250)
     expect(lastFrame()).toContain('5h unknown')
+    expect(lastFrame()).not.toMatch(/[█░]/)
     unmount()
   })
   test('defaults to unknown on subscriptions and only shows cost when enabled on metered routes', () => {
@@ -483,8 +518,15 @@ describe('ultra-narrow quota line', () => {
     }
   })
 
+  test('drops bars rather than wrapping an otherwise single-line footer', async () => {
+    const out = await frameQuotaFirstAt(48)
+    expect(out).toContain('5h 73% left · week 91% left · gpt 5.5')
+    expect(out).not.toMatch(/[█░]/)
+  })
+
   test('quota-first preserves wide single-line order', async () => {
     const out = await frameQuotaFirstAt(80)
+    expect(out.match(/[█░]+/g)).toEqual(['████░', '█████'])
     expect(out).toContain('5h 73% left')
     expect(out).toContain('week 91% left')
     expect(out).toContain('gpt 5.5')

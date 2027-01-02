@@ -108,6 +108,7 @@ export function handleRuntimeEvent(event: RuntimeEvent, dispatch: Dispatch<TuiAc
         row: {
           kind: 'tool_result',
           id: randomUUID(),
+          toolUseId: event.result.id,
           name,
           preview: event.result.content,
           isError: event.result.isError,

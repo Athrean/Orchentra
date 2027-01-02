@@ -7,12 +7,13 @@ import { formatUsd, pricingForModel } from '@orchentra/cli-core'
 import { CLI_VERSION } from '../../version'
 import { DEFAULT_STATUSLINE_CONFIG, type StatuslineConfig, type StatuslineFieldId } from '../../statusline'
 import { humanizeModelId } from '../../model-catalog'
-import { MINI_LOGO_GLYPH } from '../../render/logo'
 import { THEME } from '../theme'
 import { FIGURES } from '../figures'
 import type { TurnStatus } from '../types'
+import { spinnerFrameAt, SPINNER_TICK_MS, type Activity } from '../activity'
 import { ShimmerText } from '../components/ShimmerText'
 import { useColumns } from '../columns'
+import { reducedMotion } from '../motion'
 import { useNow } from '../use-now'
 
 export interface FooterContextStats {
@@ -30,6 +31,8 @@ export interface FooterProps {
   readonly branch?: string
   readonly sessionId?: string
   readonly turn: TurnStatus
+  /** What the agent is doing; omitted means thinking. */
+  readonly activity?: Activity
   readonly exitHintActive: boolean
   /** Which exit key armed the hint, so the message names the right key. */
   readonly exitHintKey?: 'ctrl+c' | 'ctrl+d'
@@ -43,9 +46,20 @@ export function Footer(props: FooterProps): React.ReactElement {
   // While a turn is running, the only thing the footer needs to say is what
   // the agent is doing — the rest is noise. When idle, show a single compact
   // status line: model, cwd, branch, context, mode, terse, and quota.
-  if (props.turn.state !== 'idle') return <RunningStatus turn={props.turn} />
+  if (props.turn.state !== 'idle') return <RunningStatus turn={props.turn} activity={props.activity} />
 
   return <IdleFooter {...props} />
+}
+
+/** A single bounded confirmation in the existing status cell. */
+function StatusMark({ succeeded }: { succeeded?: boolean }): React.ReactElement {
+  const [visible, setVisible] = React.useState(Boolean(succeeded))
+  React.useEffect(() => {
+    if (!visible || reducedMotion()) return
+    const timer = setTimeout(() => setVisible(false), 1400)
+    return () => clearTimeout(timer)
+  }, [visible])
+  return <>{visible ? THEME.check : THEME.dot}</>
 }
 
 function IdleFooter(props: FooterProps): React.ReactElement {
@@ -70,9 +84,11 @@ function IdleFooter(props: FooterProps): React.ReactElement {
           id === 'session-cost' ? ['five-hour-limit', 'weekly-limit'] : [id],
         )
       : statusline.fields
-  const entries = fields
-    .map((field) => ({ field, text: renderStatuslineField(field, props) }))
-    .filter((entry): entry is { field: StatuslineFieldId; text: string } => !!entry.text)
+  const entries = fields.flatMap((field) => {
+    const value = renderStatuslineField(field, props, now)
+    if (!value) return []
+    return [typeof value === 'string' ? { field, text: value, bar: '' } : { field, ...value }]
+  })
   // Ink's stdout is the terminal in production; process.stdout additionally
   // covers launchers that size the process rather than Ink's stdout.
   const inkColumns = useColumns()
@@ -81,7 +97,9 @@ function IdleFooter(props: FooterProps): React.ReactElement {
   // paddingX (2) + dot (1) + two spaces before the first segment.
   const textWidth = Math.max(1, width - 5)
   const separator = ` ${THEME.separator} `
-  const fullText = entries.map((entry) => entry.text).join(separator)
+  // Bars are optional: never split or compact the status line to make room for them.
+  const withBars = entries.map(({ text, bar }) => text + bar).join(separator)
+  const fullText = displayWidth(withBars) <= textWidth ? withBars : entries.map(({ text }) => text).join(separator)
   const quotaTexts = entries.filter((entry) => isQuotaField(entry.field)).map((entry) => entry.text)
   const primaryText = entries
     .filter((entry) => !isQuotaField(entry.field))
@@ -101,7 +119,7 @@ function IdleFooter(props: FooterProps): React.ReactElement {
         <>
           <Box>
             <Text color={statusline.useThemeColors ? THEME.brand : THEME.muted} bold>
-              {THEME.dot}
+              <StatusMark succeeded={props.turn.succeeded} />
             </Text>
             <Text dimColor wrap="truncate-end">{`  ${truncateToDisplayWidth(primaryText, textWidth)}`}</Text>
           </Box>
@@ -110,7 +128,7 @@ function IdleFooter(props: FooterProps): React.ReactElement {
       ) : (
         <Box>
           <Text color={statusline.useThemeColors ? THEME.brand : THEME.muted} bold>
-            {THEME.dot}
+            <StatusMark succeeded={props.turn.succeeded} />
           </Text>
           <Text dimColor wrap="truncate-end">{`  ${lineText}`}</Text>
         </Box>
@@ -122,7 +140,11 @@ function IdleFooter(props: FooterProps): React.ReactElement {
   )
 }
 
-function renderStatuslineField(field: StatuslineFieldId, props: FooterProps): string | null {
+function renderStatuslineField(
+  field: StatuslineFieldId,
+  props: FooterProps,
+  now: number,
+): string | QuotaDisplay | null {
   const usage = props.turn.tokens
   const context = renderContext(props.contextStats)
   const totalTokens = (usage.inputTokens ?? 0) + (usage.outputTokens ?? 0)
@@ -143,9 +165,9 @@ function renderStatuslineField(field: StatuslineFieldId, props: FooterProps): st
     case 'session-cost':
       return props.subscription ? null : renderCost(usage, props.model)
     case 'five-hour-limit':
-      return props.subscription ? renderQuota('5h', props.subscription.fiveHour) : null
+      return props.subscription ? renderQuota('5h', props.subscription.fiveHour, now) : null
     case 'weekly-limit':
-      return props.subscription ? renderQuota('week', props.subscription.weekly) : null
+      return props.subscription ? renderQuota('week', props.subscription.weekly, now) : null
     case 'model':
       return modelLabel
     case 'reasoning':
@@ -184,8 +206,23 @@ function renderActiveTasks(tasks: readonly SessionTaskSummary[] | undefined): st
   return `${FIGURES.gear} ${activeTasks} ${activeTasks === 1 ? 'task' : 'tasks'}`
 }
 
-function renderQuota(label: string, window?: QuotaWindow): string {
-  if (!window || window.expiresAtMs <= Date.now()) return `${label} unknown`
+interface QuotaDisplay {
+  text: string
+  bar: string
+}
+
+function renderQuota(label: string, window: QuotaWindow | undefined, now: number): QuotaDisplay {
+  if (
+    !window ||
+    !Number.isFinite(window.expiresAtMs) ||
+    window.expiresAtMs <= now ||
+    !Number.isFinite(window.remainingPercent) ||
+    window.remainingPercent < 0 ||
+    window.remainingPercent > 100
+  ) {
+    return { text: `${label} unknown`, bar: '' }
+  }
+  const filled = Math.round(window.remainingPercent / 20)
   const reset = window.resetsAtMs
     ? new Date(window.resetsAtMs).toLocaleString('en-GB', {
         weekday: label === 'week' ? 'short' : undefined,
@@ -193,7 +230,10 @@ function renderQuota(label: string, window?: QuotaWindow): string {
         minute: '2-digit',
       })
     : null
-  return `${label} ${Math.round(window.remainingPercent)}% left${reset ? ` ↻ ${reset}` : ''}`
+  return {
+    text: `${label} ${Math.round(window.remainingPercent)}% left${reset ? ` ↻ ${reset}` : ''}`,
+    bar: ` ${'█'.repeat(filled)}${'░'.repeat(5 - filled)}`,
+  }
 }
 
 function renderCost(usage: UsageTotals, model: string): string | null {
@@ -209,23 +249,29 @@ function renderCost(usage: UsageTotals, model: string): string | null {
 }
 
 /** Owns the 10 Hz clock, so only this line re-renders while a turn runs. */
-function RunningStatus({ turn }: { readonly turn: TurnStatus }): React.ReactElement {
-  const now = useNow(100)
+function RunningStatus({
+  turn,
+  activity,
+}: {
+  readonly turn: TurnStatus
+  readonly activity?: Activity
+}): React.ReactElement {
+  const quiet = reducedMotion()
+  const now = useNow(quiet ? 1000 : SPINNER_TICK_MS)
   const elapsedMs = Math.max(0, now - (turn.startedAt ?? now))
-  const frame = Math.floor(elapsedMs / 100)
+  const frame = quiet ? 0 : Math.floor(elapsedMs / SPINNER_TICK_MS)
   const cancelling = turn.state === 'cancelling'
   const { inputTokens, outputTokens } = turn.tokens
-  const pulse = frame % 10 < 5 ? THEME.brand : THEME.brandDim
   return (
     <Box paddingX={1}>
       <Text wrap="truncate-end">
-        <Text color={cancelling ? THEME.warn : pulse} bold>
-          {`${MINI_LOGO_GLYPH} `}
+        <Text color={cancelling ? THEME.warn : THEME.brand} bold>
+          {`${cancelling ? THEME.cross.padEnd(4) : spinnerFrameAt(activity?.spinner ?? 'thinking', frame)}  `}
         </Text>
         {cancelling ? (
           <Text color={THEME.warn}>cancelling…</Text>
         ) : (
-          <ShimmerText text={`${turn.verb ?? 'Thinking'}…`} frame={frame} bold />
+          <ShimmerText text={`${activity?.label ?? turn.verb ?? 'Thinking'}…`} frame={frame} bold />
         )}
         <Text dimColor>{`  ${formatElapsed(elapsedMs)}`}</Text>
         {!cancelling && (

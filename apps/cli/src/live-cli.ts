@@ -382,6 +382,25 @@ export class LiveCli extends LiveCliSession implements SessionControl {
   // the context window compacts. Best-effort: compaction falls back to the
   // deterministic summary if this call fails or returns nothing.
   private buildCompactionSummarizer(): LlmSummarizer {
+    const summarize = this.createSummaryRequest()
+    return async (digest) => {
+      const notify = this.onCompaction
+      notify?.(true)
+      try {
+        return await summarize(digest)
+      } finally {
+        if (this.onCompaction === notify) notify?.(false)
+      }
+    }
+  }
+
+  private onCompaction?: (active: boolean) => void
+
+  setCompactionListener(listener?: (active: boolean) => void): void {
+    this.onCompaction = listener
+  }
+
+  private createSummaryRequest(): LlmSummarizer {
     const provider = this.provider
     const model = this.model
     return async (digest: string): Promise<string> => {

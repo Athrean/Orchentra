@@ -179,7 +179,7 @@ export function makeDefaultFirstRunDeps(home?: string, shim?: KeychainShim | nul
   }
 }
 
-// Render the full Orchentra welcome card exactly once at the top of the
+// Render the Orchentra welcome banner exactly once at the top of the
 // first-run flow. Subsequent pickers and prompts stack below it without
 // clearing the screen, so the banner stays anchored and the user never
 // sees flicker between steps.
@@ -193,8 +193,6 @@ async function renderFirstRunBanner(): Promise<void> {
     permissionMode: 'workspace-write',
     cwd: process.cwd(),
     providerName: '—',
-    username: process.env.USER,
-    forceBordered: true,
   })
   process.stdout.write(frame)
   process.stdout.write('\n')
