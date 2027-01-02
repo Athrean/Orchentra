@@ -1,0 +1,51 @@
+apps/cli/src/auth/credential-check.ts
+  s_13594361ddc346::t_ea77cdce0a3429 1-2,4-6,10-11,21,27-28,31-41,44-46,48,51-92,94,96-119
+apps/cli/src/auth/first-run-flow.ts
+  s_13594361ddc346::t_800ad815bf1e5c 4,11,59-62,90-91,148,153-157,220
+apps/cli/src/live-cli-history.ts
+  s_13594361ddc346::t_9967640ea6076d 146,148-149,152,160,162-163,165,175-176,200-212
+apps/cli/src/repl.ts
+  s_13594361ddc346::t_d65d2e57869bea 18,20-21,36-39,41
+apps/cli/tests/credential-check.test.ts
+  s_13594361ddc346::t_65214d5467f0bd 36-43,153-163
+apps/cli/tests/first-run-flow.test.ts
+  s_13594361ddc346::t_375651bd7891ad 163,171
+apps/cli/tests/live-cli-history-images.test.ts
+  s_13594361ddc346::t_3fccc162f4a9e2 1-75
+apps/cli/tests/local-auth.test.ts
+  s_13594361ddc346::t_1ebe6ed5d99c1b 1-162
+packages/cli-api/src/credential-store.ts
+  s_13594361ddc346::t_e4f1cae79b0775 38,46,61-72,74-75,89-102,168,229
+packages/cli-api/src/gemini/client.ts
+  s_13594361ddc346::t_fa5758ecfdfb1f 12,51,75-83,85-86
+packages/cli-api/src/openai-compat/client.ts
+  s_13594361ddc346::t_32b6f093dc953b 203,207-215,218,220-221,225-226,228,257,280-283,342,347-352,354,356,358,394,396
+packages/cli-api/src/retry.ts
+  s_13594361ddc346::t_356449185fbace 103-117,159-162
+packages/cli-api/tests/credential-store.test.ts
+  s_13594361ddc346::t_86c6cf4d90a59e 140-154
+packages/cli-core/src/runtime/compaction.ts
+  s_13594361ddc346::t_065c21952b5007 41-44,188-192,198-231,239-242,246,251,308-309
+packages/cli-core/src/runtime/session-history.ts
+  s_13594361ddc346::t_8ef081ac2f0ee8 6,113,115-116,118,125,127-128,130
+packages/cli-core/src/runtime/trace.ts
+  s_13594361ddc346::t_a72b6b14d65f94 4,175-176,224-274,306,328-329,336-337
+packages/cli-core/tests/runtime/image-recovery.test.ts
+  s_13594361ddc346::t_6a149cef723cba 1-213
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.8",
+  "base_commit_sha": "b829c4591b62549151dbae99ff51206d1b297aef",
+  "prompts": {},
+  "sessions": {
+    "s_13594361ddc346": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "88d84ac7-7d12-448f-93ff-73ceb0609597",
+        "model": "unknown"
+      },
+      "human_author": "Rishit Sharma <rishitsharmar89@gmail.com>"
+    }
+  }
+}
