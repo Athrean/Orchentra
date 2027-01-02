@@ -160,7 +160,7 @@ describe('runFirstRunFlow setup modes', () => {
     expect(attempted).toEqual(['antigravity'])
   })
 
-  test("'skip' cancels without touching any provider", async () => {
+  test("'skip' continues locally without touching any provider", async () => {
     const d = deps({
       pickMode: async () => 'skip',
       signIn: async () => {
@@ -168,7 +168,7 @@ describe('runFirstRunFlow setup modes', () => {
       },
     })
 
-    expect(await runFirstRunFlow(d)).toEqual({ kind: 'cancelled' })
+    expect(await runFirstRunFlow(d)).toEqual({ kind: 'skipped' })
   })
 
   test('the key-only flow is unchanged when no mode picker is supplied', async () => {

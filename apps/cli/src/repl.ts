@@ -15,9 +15,10 @@ import {
 } from './commands/builtin/skills-adapter'
 import { isFirstRun, markWelcomed } from './render/first-run'
 import { runOneShot } from './one-shot'
-import { hasAnyLlmCredential } from './auth/credential-check'
+import { hasAnyLlmCredential, hasLocalEndpoint } from './auth/credential-check'
 import { runFirstRunFlow, makeDefaultFirstRunDeps } from './auth/first-run-flow'
-import { gitDiscoveryEnv } from '@orchentra/cli-core'
+import { resolveModelAlias } from './provider-factory'
+import { ConfigLoader, gitDiscoveryEnv } from '@orchentra/cli-core'
 
 export interface ReplOptions {
   model: string
@@ -32,9 +33,12 @@ export async function runRepl(options: ReplOptions): Promise<number> {
   // A one-shot prompt never walks the user through setup, whatever stdin is.
   const oneShot = !!options.prompt
   // A terminal run still reads the keychain when XDG_CONFIG_HOME is set: the user's sign-ins live there.
-  const skipKeychain = oneShot && !process.stdin.isTTY && !!process.env.XDG_CONFIG_HOME
+  const aliases = ConfigLoader.defaultFor(options.cwd).load().featureConfig.aliases
+  const model = resolveModelAlias(options.model, aliases as Record<string, string> | undefined)
+  const local = hasLocalEndpoint(model)
+  const skipKeychain = local || (oneShot && !process.stdin.isTTY && !!process.env.XDG_CONFIG_HOME)
   const shim = skipKeychain ? null : await tryLoadKeytar()
-  if (!(await hasAnyLlmCredential(homedir(), shim))) {
+  if (!(await hasAnyLlmCredential(homedir(), shim, model))) {
     const result = oneShot ? undefined : await runFirstRunFlow(makeDefaultFirstRunDeps(undefined, shim))
     if (!result || result.kind === 'cancelled') {
       process.stderr.write(

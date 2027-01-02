@@ -1,6 +1,7 @@
 import { mkdir, appendFile, writeFile, rename } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import type { RuntimeEvent, UsageTotals, DoneReason, ToolCall, ToolArtifact } from './events'
+import type { ImageContent } from './image'
 import type { ChatMessage } from './provider'
 import type { QuirkKind } from './quirks'
 import type { ConsoleErrorEntry, FailedRequestEntry } from './browser'
@@ -171,9 +172,8 @@ export class FileTraceSink implements TraceSink {
   ) {}
 
   append(event: TraceEvent): Promise<void> {
-    const line = JSON.stringify(
-      redactPersistedData({ ...event, traceVersion: 2, sequence: ++this.sequence, traceId: this.traceId }),
-    )
+    const stamped = { ...event, traceVersion: 2, sequence: ++this.sequence, traceId: this.traceId }
+    const line = JSON.stringify(redactTraceEvent(stamped))
     this.pending = this.pending.then(async () => {
       const path = traceEventsPath(this.cwd, this.traceId)
       if (!this.dirReady) {
@@ -221,6 +221,57 @@ export function redactPersistedData(value: unknown, key?: string): unknown {
   return value
 }
 
+/**
+ * Redacts an event for disk, then puts back the base64 of its image
+ * attachments: secret patterns can match it by chance and corrupt the image.
+ * Only these known fields are exempt, never look-alike objects elsewhere.
+ */
+function redactTraceEvent(event: TraceEvent): unknown {
+  const safe = redactPersistedData(event) as TraceEvent
+  if (event.kind === 'user_message') {
+    keepImageData(event, safe)
+  } else if (event.kind === 'tool_result' && safe.kind === 'tool_result') {
+    keepImageData(event.result, safe.result)
+  } else if (event.kind === 'transcript_snapshot' && safe.kind === 'transcript_snapshot') {
+    event.messages.forEach((message, i) => keepImageData(message, safe.messages[i]!))
+  }
+  return safe
+}
+
+function keepImageData(source: object, redacted: object): void {
+  const { images } = source as { images?: unknown }
+  if (!Array.isArray(images)) return
+  const safe = (redacted as { images: Record<string, unknown>[] }).images
+  images.forEach((image, i) => {
+    if (isImage(image)) {
+      safe[i]!.data = image.data
+    }
+  })
+}
+
+function isImage(value: unknown): value is ImageContent {
+  const { mediaType, data } = (value ?? {}) as Partial<ImageContent>
+  return (
+    typeof mediaType === 'string' &&
+    /^image\/(png|jpeg|webp|gif)$/.test(mediaType) &&
+    typeof data === 'string' &&
+    data.length % 4 === 0 &&
+    /^[A-Za-z0-9+/]+={0,2}$/.test(data)
+  )
+}
+
+/** Persisted JSON is untrusted: keeps well-formed images, omitting the field when none remain. */
+export function imageField(images: unknown): { images?: ImageContent[] } {
+  const valid = Array.isArray(images) ? images.filter(isImage) : []
+  return valid.length > 0 ? { images: valid } : {}
+}
+
+function withValidImages(message: ChatMessage): ChatMessage {
+  if (!('images' in message)) return message
+  const { images, ...rest } = message
+  return { ...rest, ...imageField(images) }
+}
+
 function isSensitiveKey(key: string): boolean {
   const normalized = key.replace(/([a-z0-9])([A-Z])/g, '$1_$2').toLowerCase()
   const parts = normalized.split(/[^a-z0-9]+/).filter(Boolean)
@@ -252,7 +303,7 @@ export function reconstructTranscript(events: readonly TraceEvent[]): ChatMessag
   // tool content survive a cold reconstruction byte-for-byte.
   for (let i = events.length - 1; i >= 0; i--) {
     const event = events[i]!
-    if (event.kind === 'transcript_snapshot') return event.messages
+    if (event.kind === 'transcript_snapshot') return event.messages.map(withValidImages)
   }
 
   const messages: ChatMessage[] = []
@@ -274,14 +325,16 @@ export function reconstructTranscript(events: readonly TraceEvent[]): ChatMessag
   for (const ev of events) {
     if (ev.kind === 'user_message') {
       flushAssistant()
-      messages.push({ role: 'user', content: ev.content })
+      const { images } = ev as { images?: unknown }
+      messages.push({ role: 'user', content: ev.content, ...imageField(images) })
     } else if (ev.kind === 'text') {
       text += ev.delta
     } else if (ev.kind === 'tool_use') {
       toolCalls.push(ev.call)
     } else if (ev.kind === 'tool_result') {
       flushAssistant()
-      messages.push({ role: 'tool', content: ev.result.content, toolCallId: ev.result.id })
+      const { id, content, images } = ev.result
+      messages.push({ role: 'tool', content, toolCallId: id, ...imageField(images) })
     } else if (ev.kind === 'compacted') {
       flushAssistant()
       messages.splice(0, ev.droppedMessageCount, {

@@ -38,6 +38,10 @@ const IMAGE_TOKEN_ESTIMATE = 1000
 // tool result) fall back to trimming oversized tool bodies in place.
 const MIN_INPLACE_TOOL_CHARS = 200
 const MAX_INPLACE_TOOL_CHARS = 2000
+// Room for saved-image paths in the omission notice, newest first.
+const MAX_NOTICE_PATH_CHARS = 800
+const OMISSION_NOTICE = /^(\d+) image\(s\) omitted from compacted history(?:; saved files: (.+))?$/gm
+const SAVED_PATH = /\bsaved (?:to|at|as) ([^\r\n]+?)(?: \(\d+ bytes\)|[.,;]?$)/gm
 
 export function shouldCompact(
   messages: ChatMessage[],
@@ -181,14 +185,50 @@ async function resolveSummary({ dropped, digestMessages }: DropPlan, summarizer?
   const deterministic = summarize(dropped)
   if (!summarizer) return deterministic
   try {
-    const llm = (await summarizer(buildDigest(digestMessages))).trim()
-    return llm ? clip(llm, MAX_SUMMARY_CHARS) : deterministic
+    const notice = imageOmissionNotice(dropped)
+    const llm = (await summarizer(buildDigest(digestMessages, notice))).trim()
+    if (!llm) return deterministic
+    // The model may drop or reword the notice, so it is appended verbatim.
+    return notice ? appendNotice(llm, notice) : clip(llm, MAX_SUMMARY_CHARS)
   } catch {
     return deterministic
   }
 }
 
-function buildDigest(messages: ChatMessage[]): string {
+/** Clips the body, never the notice, so both fit the summary budget. */
+function appendNotice(body: string, notice: string): string {
+  // Two spare chars: the joining newline and the ellipsis `clip` adds.
+  return [clip(body, MAX_SUMMARY_CHARS - notice.length - 2), notice].filter(Boolean).join('\n')
+}
+
+/**
+ * One line accounting for the images lost with the dropped turns, including
+ * those an earlier compaction already recorded in its summary message.
+ */
+function imageOmissionNotice(dropped: ChatMessage[]): string {
+  let count = 0
+  const paths = new Set<string>()
+  for (const m of dropped) {
+    if (m.role === 'user' && m.content.startsWith('[context-compacted]')) {
+      const earlier = Array.from(m.content.matchAll(OMISSION_NOTICE)).pop()
+      count += Number(earlier?.[1] ?? 0)
+      for (const path of earlier?.[2]?.split(', ') ?? []) paths.add(path)
+    }
+    if (!m.images?.length) continue
+    count += m.images.length
+    for (const match of Array.from(m.content.matchAll(SAVED_PATH))) paths.add(match[1]!)
+  }
+  if (count === 0) return ''
+  // Only whole paths: a truncated one points nowhere.
+  let saved = ''
+  for (const path of Array.from(paths).reverse()) {
+    const next = saved ? `${path}, ${saved}` : path
+    if (next.length <= MAX_NOTICE_PATH_CHARS) saved = next
+  }
+  return `${count} image(s) omitted from compacted history${saved ? `; saved files: ${saved}` : ''}`
+}
+
+function buildDigest(messages: ChatMessage[], notice: string): string {
   const lines: string[] = []
   for (const m of messages) {
     const body = m.content.trim() || toolCallLabel(m)
@@ -196,16 +236,19 @@ function buildDigest(messages: ChatMessage[]): string {
     lines.push(`${m.role}: ${body}`)
   }
   const full = lines.join('\n')
-  if (full.length <= MAX_DIGEST_CHARS) return full
+  // The notice's room is reserved up front, so clipping never reaches it.
+  const suffix = notice ? `\n${notice}` : ''
+  const max = MAX_DIGEST_CHARS - suffix.length
+  if (full.length <= max) return full + suffix
   // Keep the head (goal/spec) and the newest tail (latest discoveries, edits,
   // failures) rather than truncating forward and losing the recent work.
   const marker = '\n… [earlier dropped turns elided] …\n'
-  const budget = Math.max(0, MAX_DIGEST_CHARS - marker.length)
+  const budget = Math.max(0, max - marker.length)
   const headBudget = Math.floor(budget * 0.4)
   const tailBudget = budget - headBudget
   const head = clipDigestHead(full, headBudget)
   const tail = clipDigestTail(full, tailBudget)
-  return `${head}${marker}${tail}`
+  return `${head}${marker}${tail}${suffix}`
 }
 
 function clipDigestHead(text: string, max: number): string {
@@ -262,7 +305,8 @@ function summarize(messages: ChatMessage[]): string {
   if (assistantSnippets.length > 0) parts.push(`assistant replied: ${assistantSnippets.join(' | ')}`)
   if (toolCalls.length > 0) parts.push(`tool calls: ${toolCalls.join(', ')}`)
   if (toolResults.length > 0) parts.push(`tool results: ${toolResults.join(' | ')}`)
-  return parts.join('\n')
+  const notice = imageOmissionNotice(messages)
+  return notice ? appendNotice(parts.join('\n'), notice) : parts.join('\n')
 }
 
 function clip(s: string, max: number): string {

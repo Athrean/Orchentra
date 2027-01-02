@@ -137,6 +137,21 @@ describe('resolveApiKey', () => {
     expect(r).toEqual({ apiKey: 'stored', source: 'file' })
   })
 
+  test('expired, revoked and malformed credentials fail closed unless overridden', () => {
+    for (const credential of [
+      { apiKey: 'old', expiresAt: Date.now() - 1 },
+      { apiKey: 'old', revoked: true },
+      { apiKey: '   ' },
+    ]) {
+      saveCredential('openai', credential, home)
+      expect(resolveApiKey('openai', [], home)).toBeNull()
+    }
+    writeFileSync(credentialsPath(home), '{broken')
+    expect(resolveApiKey('openai', [], home)).toBeNull()
+    process.env['ANTHROPIC_API_KEY'] = 'override'
+    expect(resolveApiKey('openai', ['ANTHROPIC_API_KEY'], home)?.apiKey).toBe('override')
+  })
+
   test('returns null when env and file miss', () => {
     delete process.env['ANTHROPIC_API_KEY']
     expect(resolveApiKey('anthropic', ['ANTHROPIC_API_KEY'], home)).toBeNull()

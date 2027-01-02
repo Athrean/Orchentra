@@ -143,11 +143,13 @@ export function hydrateSessionRecords(
   for (const record of records) {
     const event = record.event
     switch (event.kind) {
-      case 'user_message':
+      case 'user_message': {
         flushAssistant()
-        messages.push({ role: 'user', content: event.content })
+        const { images } = event as { images?: unknown }
+        messages.push({ role: 'user', content: event.content, ...imageField(images) })
         userMessages++
         break
+      }
       case 'text':
         assistantText += event.delta
         break
@@ -155,10 +157,12 @@ export function hydrateSessionRecords(
         assistantToolCalls.push(event.call)
         toolCalls++
         break
-      case 'tool_result':
+      case 'tool_result': {
         flushAssistant()
-        messages.push({ role: 'tool', content: event.result.content, toolCallId: event.result.id })
+        const { id, content, images } = event.result
+        messages.push({ role: 'tool', content, toolCallId: id, ...imageField(images) })
         break
+      }
       case 'usage':
         tracker.record(event.turn, terseMode)
         break
@@ -168,7 +172,8 @@ export function hydrateSessionRecords(
       case 'compacted':
         flushAssistant()
         if (event.retainedMessages) {
-          messages.splice(0, messages.length, ...event.retainedMessages)
+          const retained = event.retainedMessages.map(({ images, ...m }) => ({ ...m, ...imageField(images) }))
+          messages.splice(0, messages.length, ...retained)
         } else if (event.droppedMessageCount > 0) {
           messages.splice(0, event.droppedMessageCount, {
             role: 'user',
@@ -190,6 +195,19 @@ export function hydrateSessionRecords(
     toolCalls,
     contextComplete: userMessages > 0,
   }
+}
+
+/** Persisted JSON is untrusted: keeps well-formed images, omitting the field when none remain. */
+function imageField(images: unknown): Pick<ChatMessage, 'images'> {
+  const valid = (Array.isArray(images) ? images : []).filter(
+    (image) =>
+      typeof image?.mediaType === 'string' &&
+      /^image\/(png|jpeg|webp|gif)$/.test(image.mediaType) &&
+      typeof image.data === 'string' &&
+      image.data.length % 4 === 0 &&
+      /^[A-Za-z0-9+/]+={0,2}$/.test(image.data),
+  )
+  return valid.length > 0 ? { images: valid } : {}
 }
 
 /** A crash can leave a partial tool batch. Never re-execute it or claim success. */

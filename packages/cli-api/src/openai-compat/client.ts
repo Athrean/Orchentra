@@ -200,31 +200,32 @@ export class OpenAiCompatProvider implements Provider {
 
     const decoder = new TextDecoder()
     let buffer = ''
+    let finishReason: string | undefined
     let providerVerified = false
     const pendingToolCalls = new Map<number, { id: string; name: string; args: string }>()
 
+    function* finishStream(): Generator<ProviderStreamEvent> {
+      for (const tc of Array.from(pendingToolCalls.values())) {
+        const { args } = parseToolArguments(tc.args, tc.name)
+        yield { kind: 'tool-use', call: { id: tc.id, name: tc.name, input: args } }
+      }
+      yield { kind: 'usage', usage: emptyUsage() }
+      yield { kind: 'finish', stopReason: mapFinishReason(pendingToolCalls.size > 0, finishReason) }
+    }
+
     while (true) {
       const { done, value } = await reader.read()
-      if (done) break
-
-      buffer += decoder.decode(value, { stream: true })
+      buffer += decoder.decode(value, { stream: !done })
       const lines = buffer.split('\n')
-      buffer = lines.pop() ?? ''
+      // At EOF the last line is complete even without a terminating newline.
+      if (!done) buffer = lines.pop() ?? ''
 
       for (const line of lines) {
         const trimmed = line.trim()
-        if (!trimmed || !trimmed.startsWith('data: ')) continue
-        const data = trimmed.slice(6)
+        if (!trimmed.startsWith('data:')) continue
+        const data = trimmed.slice(5).trimStart()
         if (data === '[DONE]') {
-          for (const tc of Array.from(pendingToolCalls.values())) {
-            const { args } = parseToolArguments(tc.args, tc.name)
-            yield {
-              kind: 'tool-use',
-              call: { id: tc.id, name: tc.name, input: args },
-            }
-          }
-          yield { kind: 'usage', usage: emptyUsage() }
-          yield { kind: 'finish', stopReason: mapFinishReason(pendingToolCalls.size > 0) }
+          yield* finishStream()
           return
         }
 
@@ -253,6 +254,7 @@ export class OpenAiCompatProvider implements Provider {
         if (!chunk?.choices?.length) continue
 
         const choice = chunk.choices[0]
+        if (choice.finish_reason) finishReason = choice.finish_reason
         const delta = choice.delta
 
         if (delta?.content) {
@@ -274,6 +276,10 @@ export class OpenAiCompatProvider implements Provider {
             }
           }
         }
+      }
+      if (done) {
+        if (finishReason) yield* finishStream()
+        return
       }
     }
   }
@@ -333,18 +339,23 @@ function imageUrlPart(image: ImageContent): OpenAiContentPart {
 /**
  * Converts the message list to OpenAI wire messages, expanding any image
  * payloads. OpenAI `tool` messages are string-only, so a tool result's image
- * cannot ride the tool message — it follows as a `user` message with
+ * cannot ride the tool message — it follows the whole tool run in a `user` message with
  * image_url parts. User-message images are inlined as array content.
  */
 export function convertMessages(messages: readonly ChatMessage[]): OpenAiMessage[] {
   const out: OpenAiMessage[] = []
-  for (const msg of messages) {
-    out.push(convertMessage(msg))
-    const images = msg.images ?? []
-    if (msg.role === 'tool' && images.length > 0) {
-      out.push({ role: 'user', content: images.map(imageUrlPart) })
-    }
+  let pendingImages: OpenAiContentPart[] = []
+  function flushImages(): void {
+    if (!pendingImages.length) return
+    out.push({ role: 'user', content: pendingImages })
+    pendingImages = []
   }
+  for (const msg of messages) {
+    if (msg.role !== 'tool') flushImages()
+    out.push(convertMessage(msg))
+    if (msg.role === 'tool' && msg.images) pendingImages.push(...msg.images.map(imageUrlPart))
+  }
+  flushImages()
   return out
 }
 
@@ -380,9 +391,9 @@ export function convertTool(tool: ProviderToolSchema): OpenAiToolDefinition {
   }
 }
 
-function mapFinishReason(hasToolCalls: boolean): StopReason {
+function mapFinishReason(hasToolCalls: boolean, reason?: string): StopReason {
   if (hasToolCalls) return 'tool_use'
-  return 'end_turn'
+  return reason === 'length' ? 'max_tokens' : 'end_turn'
 }
 
 function safeParseJson(text: string): unknown {

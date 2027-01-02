@@ -8,8 +8,14 @@ import type {
 } from '@orchentra/cli-core'
 import { assertVisionSupport } from '@orchentra/cli-core'
 import { SseParser } from '../sse'
-import { AnthropicApiError, classifyError, enrichAuthError, missingCredentialsError } from '../errors'
-import { computeBackoff, resolveRetryConfig, type RetryConfig } from '../retry'
+import {
+  AnthropicApiError,
+  classifyError,
+  enrichAuthError,
+  isRetryableStatus,
+  missingCredentialsError,
+} from '../errors'
+import { fetchWithRetry, resolveRetryConfig, type RetryConfig } from '../retry'
 import { injectCacheBoundary } from './cache'
 import type { ContentBlock, MessageRequest, StreamEvent, ToolDefinition, Usage } from './types'
 import { parseToolArguments } from '../tool-arguments'
@@ -200,75 +206,51 @@ export class AnthropicProvider implements Provider {
     if (authHeaders.authorization) headers['authorization'] = authHeaders.authorization
 
     const observeQuota = this.trackQuota(authHeaders)
-    let lastError: AnthropicApiError | null = null
-
-    for (let attempt = 0; attempt <= this.retryConfig.maxRetries; attempt++) {
-      if (attempt > 0) {
-        const delay = computeBackoff(attempt, this.retryConfig)
-        await sleep(delay)
-      }
-
-      let response: Response
-      try {
-        response = await fetch(url, {
-          method: 'POST',
-          headers,
-          body: JSON.stringify(body),
-          signal: request.signal,
-        })
-      } catch (err) {
-        if (request.signal?.aborted) {
-          throw err
-        }
-        lastError = new AnthropicApiError({
-          status: 0,
-          message: err instanceof Error ? err.message : String(err),
-          retryable: true,
-          failureClass: 'provider_transport',
-        })
-        continue
-      }
-
-      observeQuota(response)
-
-      if (!response.ok) {
-        const responseBody = await response.text()
-        let errorType: string | undefined
-        try {
-          errorType = JSON.parse(responseBody)?.error?.type
-        } catch {
-          /* use default classification */
-        }
-
-        const apiError = classifyError(response.status, responseBody, errorType)
-        const requestId = response.headers.get('request-id') ?? undefined
-        const rawToken = authHeaders['x-api-key'] ?? authHeaders.authorization?.replace(/^Bearer /, '')
-        const withRequestId = new AnthropicApiError({
-          status: apiError.status,
-          errorType: apiError.errorType,
-          message: apiError.message,
-          retryable: apiError.retryable,
-          failureClass: apiError.failureClass,
-          requestId,
-        })
-        lastError = enrichAuthError(withRequestId, authHeaders.authSource, rawToken)
-
-        if (!apiError.retryable) {
-          throw lastError
-        }
-        continue
-      }
-
-      if (!response.body) {
-        throw new Error('Response body is null — streaming not supported')
-      }
-
-      const requestId = response.headers.get('request-id') ?? undefined
-      yield* this.consumeStream(response.body, body.model, requestId)
-      return
+    const payload = JSON.stringify(body)
+    let response: Response
+    try {
+      response = await fetchWithRetry(
+        async () => {
+          const result = await fetch(url, { method: 'POST', headers, body: payload, signal: request.signal })
+          observeQuota(result)
+          return result
+        },
+        isRetryableStatus,
+        { config: this.retryConfig, ...(request.signal ? { signal: request.signal } : {}) },
+      )
+    } catch (err) {
+      if (request.signal?.aborted || (err instanceof Error && err.name === 'AbortError')) throw err
+      const message = err instanceof Error ? err.message : String(err)
+      throw new AnthropicApiError({
+        status: 0,
+        retryable: false,
+        failureClass: 'provider_retry_exhausted',
+        message: `Retries exhausted after ${this.retryConfig.maxRetries} attempts: ${message}`,
+      })
     }
 
-    if (lastError) {
+    const requestId = response.headers.get('request-id') ?? undefined
+    if (!response.ok) {
+      const responseBody = await response.text()
+      let errorType: string | undefined
+      try {
+        errorType = JSON.parse(responseBody)?.error?.type
+      } catch {
+        /* use default classification */
+      }
+
+      const apiError = classifyError(response.status, responseBody, errorType)
+      const rawToken = authHeaders['x-api-key'] ?? authHeaders.authorization?.replace(/^Bearer /, '')
+      const withRequestId = new AnthropicApiError({
+        status: apiError.status,
+        errorType: apiError.errorType,
+        message: apiError.message,
+        retryable: apiError.retryable,
+        failureClass: apiError.failureClass,
+        requestId,
+      })
+      const lastError = enrichAuthError(withRequestId, authHeaders.authSource, rawToken)
+      if (!apiError.retryable) throw lastError
       throw new AnthropicApiError({
         status: lastError.status,
         errorType: lastError.errorType,
@@ -278,6 +260,9 @@ export class AnthropicProvider implements Provider {
         message: `Retries exhausted after ${this.retryConfig.maxRetries} attempts: ${lastError.message}`,
       })
     }
+
+    if (!response.body) throw new Error('Response body is null — streaming not supported')
+    yield* this.consumeStream(response.body, body.model, requestId)
   }
 
   private async *consumeStream(
@@ -484,10 +469,6 @@ function mergeUsage(existing: Usage, incoming: Usage): Usage {
     cache_creation_input_tokens: incoming.cache_creation_input_tokens ?? existing.cache_creation_input_tokens,
     cache_read_input_tokens: incoming.cache_read_input_tokens ?? existing.cache_read_input_tokens,
   }
-}
-
-function sleep(ms: number): Promise<void> {
-  return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 // Anthropic only accepts roles "user" and "assistant". Tool results live as

@@ -35,6 +35,7 @@ export interface StoredCredential {
   readonly apiKey?: string
   readonly accessToken?: string
   readonly refreshToken?: string
+  readonly revoked?: boolean
   readonly expiresAt?: number
   readonly scopes?: readonly string[]
   readonly accountEmail?: string
@@ -42,6 +43,7 @@ export interface StoredCredential {
 }
 
 interface CredentialsFile {
+  readonly unreadable?: true
   version: 1
   providers: Partial<Record<ProviderKey, StoredCredential>>
 }
@@ -55,15 +57,22 @@ export function credentialsPath(home: string = homedir()): string {
 
 export function loadCredentials(home: string = homedir()): CredentialsFile {
   const path = credentialsPath(home)
-  if (!existsSync(path)) return { version: 1, providers: {} }
   try {
-    const text = readFileSync(path, 'utf8')
-    if (!text.trim()) return { version: 1, providers: {} }
-    const parsed = JSON.parse(text) as Partial<CredentialsFile>
-    return { version: 1, providers: parsed.providers ?? {} }
-  } catch {
-    return { version: 1, providers: {} }
+    const parsed = JSON.parse(readFileSync(path, 'utf8')) as Partial<CredentialsFile>
+    const providers = parsed.providers
+    if (
+      (parsed.version === undefined || parsed.version === 1) &&
+      providers &&
+      typeof providers === 'object' &&
+      !Array.isArray(providers)
+    ) {
+      return { version: 1, providers }
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { version: 1, providers: {} }
   }
+  // Only a missing file permits a fallback to credentials in the Keychain.
+  return { version: 1, providers: {}, unreadable: true }
 }
 
 /**
@@ -77,11 +86,20 @@ export function loadCredentials(home: string = homedir()): CredentialsFile {
  */
 export const KEYCHAIN_SERVICE = 'Orchentra-credentials'
 
-export function getCredential(provider: ProviderKey, home: string = homedir()): StoredCredential | null {
-  const file = loadCredentials(home)
-  const fromFile = file.providers[provider]
-  if (fromFile) return fromFile
-  return readKeychainSync(provider, home)
+export function getCredential(
+  provider: ProviderKey,
+  home: string = homedir(),
+  file = loadCredentials(home),
+): StoredCredential | null {
+  if (file.unreadable) return null
+  const credential = provider in file.providers ? file.providers[provider] : readKeychainSync(provider, home)
+  if (!credential || typeof credential !== 'object' || Array.isArray(credential)) return null
+  if (credential.revoked || (credential.expiresAt !== undefined && !Number.isFinite(credential.expiresAt))) return null
+  for (const value of [credential.apiKey, credential.accessToken, credential.refreshToken]) {
+    if (value !== undefined && typeof value !== 'string') return null
+  }
+  // OAuth clients need expired records to refresh them. Check freshness at resolution time.
+  return credential
 }
 
 /**
@@ -147,7 +165,7 @@ export function saveCredential(provider: ProviderKey, credential: StoredCredenti
   const path = credentialsPath(home)
   const file = loadCredentials(home)
   file.providers[provider] = credential
-  writeCredentialsAtomic(path, file)
+  writeCredentialsAtomic(path, { version: 1, providers: file.providers })
   return path
 }
 
@@ -208,7 +226,7 @@ export function resolveApiKey(
     }
   }
   const stored = getCredential(provider, home)
-  if (stored?.apiKey) {
+  if (stored?.apiKey?.trim() && (stored.expiresAt === undefined || stored.expiresAt > Date.now())) {
     return { apiKey: stored.apiKey, source: 'file' }
   }
   return null

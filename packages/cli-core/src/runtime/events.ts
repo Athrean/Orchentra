@@ -113,6 +113,8 @@ export interface TextEvent {
 export interface UserMessageEvent {
   kind: 'user_message'
   content: string
+  /** Images attached by the user; absent on text-only messages. */
+  images?: import('./image').ImageContent[]
 }
 
 export interface ReasoningEvent {
