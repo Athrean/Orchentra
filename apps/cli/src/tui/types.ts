@@ -44,7 +44,16 @@ export type TranscriptRow =
        */
       completedAt?: number
     }
-  | { kind: 'tool_result'; id: string; name?: string; preview: string; isError: boolean; expanded: boolean }
+  | {
+      kind: 'tool_result'
+      id: string
+      /** The call this answers; lets the footer tell which tools are still running. */
+      toolUseId?: string
+      name?: string
+      preview: string
+      isError: boolean
+      expanded: boolean
+    }
   | { kind: 'system'; id: string; text: string; pending?: boolean; tone?: 'info' | 'warn' }
   | { kind: 'stream'; id: string; text: string; label?: string }
   | { kind: 'error'; id: string; message: string }
@@ -86,6 +95,7 @@ export interface PasteChip {
 }
 
 export interface TurnStatus {
+  readonly succeeded?: boolean
   readonly state: 'idle' | 'running' | 'cancelling'
   readonly startedAt: number | null
   readonly tokens: UsageTotals
@@ -233,7 +243,7 @@ export type TuiAction =
   | { type: 'collapsible/toggle-last' }
   | { type: 'turn/start' }
   | { type: 'turn/cancelling' }
-  | { type: 'turn/end' }
+  | { type: 'turn/end'; succeeded?: boolean }
   | { type: 'verb/rotate'; verb: string }
   | { type: 'tokens/set'; usage: UsageTotals }
   | { type: 'mode/cycle' }

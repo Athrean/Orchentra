@@ -93,6 +93,14 @@ orchentra --version
 The matching `install.sh` and release-publishing workflow are not part of
 this package — they will land alongside the first tagged release.
 
+## Terminal display
+
+The orca swims in once. Start typing immediately. The first message settles the banner, and narrow terminals keep the model and folder visible. Set `ORCHENTRA_REDUCED_MOTION=1` for a still mascot and static activity indicators.
+
+Press **Ctrl+P** to toggle Zen mode, inspect the Swarm, or collapse and expand plan progress. The footer shows the current action while a turn runs. A check marks a normally finished response. It does not certify that tests passed.
+
+Quota bars show the remaining share of each subscription window when the provider supplies fresh data and space permits. The percentage and reset time take priority over the bar. Unknown means no current reading is available.
+
 ## License
 
 Apache-2.0 — see [`LICENSE`](../../LICENSE) at the repository root.

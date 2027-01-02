@@ -1,7 +1,8 @@
 import React from 'react'
 import { Box, Static } from 'ink'
 import type { TranscriptRow } from '../types'
-import { WelcomeBanner, type BannerOptions } from '../../render/banner'
+import { reducedMotion } from '../motion'
+import { MIN_ORCA_WIDTH, BannerIntro, WelcomeBanner, type BannerOptions } from '../../render/banner'
 import { useColumns } from '../columns'
 import { PANEL_WIDTH } from './Factory'
 import { THEME } from '../theme'
@@ -28,6 +29,8 @@ export interface TranscriptProps {
    * exactly once, so the banner does not flicker on subsequent renders.
    */
   readonly banner?: BannerOptions
+  /** Play the banner's entrance before committing it. */
+  readonly intro?: boolean
 }
 
 // Only commit a contiguous immutable prefix. Committing a later result before
@@ -39,6 +42,10 @@ export const Transcript = React.memo(function Transcript(props: TranscriptProps)
   const inset = !stacked && left ? PANEL_WIDTH : 0
   const width = cols - inset - (!stacked && right ? PANEL_WIDTH : 0)
   const now = Date.now()
+  // Static prints once, so a moving banner has to stay live until it settles.
+  // The first row ends the entrance early: nothing may be committed above it.
+  const [introDone, endIntro] = React.useReducer(() => true, !props.intro || reducedMotion())
+  const entering = !introDone && cols >= MIN_ORCA_WIDTH && rows.length === 0 && banner !== undefined
   const [, repaint] = React.useReducer((n) => n + 1, 0)
   const cursor = React.useRef({ generation, end: 0 })
   const start = generation === cursor.current.generation ? cursor.current.end : 0
@@ -53,9 +60,9 @@ export const Transcript = React.memo(function Transcript(props: TranscriptProps)
   }, [expires])
   const committed = React.useMemo(() => {
     const items: (TranscriptRow | null)[] = rows.slice(0, end)
-    if (banner) items.unshift(null)
+    if (banner && !entering) items.unshift(null)
     return items
-  }, [end, banner, generation])
+  }, [end, banner, generation, entering])
   return (
     <>
       <Static key={generation} items={committed}>
@@ -74,6 +81,11 @@ export const Transcript = React.memo(function Transcript(props: TranscriptProps)
           )
         }
       </Static>
+      {entering ? (
+        <Box flexDirection="column" marginBottom={1}>
+          <BannerIntro {...banner} onDone={endIntro} />
+        </Box>
+      ) : null}
       <Box flexDirection={stacked ? 'column' : 'row'}>
         {stacked
           ? (left || right) && (

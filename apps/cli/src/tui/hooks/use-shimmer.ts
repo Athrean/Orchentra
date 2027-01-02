@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react'
 
+import { reducedMotion } from '../motion'
+
 export interface UseShimmerOptions {
   readonly active: boolean
   readonly intervalMs?: number
@@ -19,7 +21,7 @@ export function useShimmer(options: UseShimmerOptions): number {
   const [tick, setTick] = useState(0)
 
   useEffect(() => {
-    if (!options.active) return
+    if (!options.active || reducedMotion()) return
     const id = setInterval(() => setTick((t) => t + 1), intervalMs)
     return () => clearInterval(id)
   }, [options.active, intervalMs])

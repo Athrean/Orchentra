@@ -26,7 +26,7 @@ describe('CLI npm package contract', () => {
   })
 
   test('packs built artifacts only', () => {
-    expect(pkg.files).toEqual(['dist/main.js', 'dist/keytar-*.node', 'README.md'])
+    expect(pkg.files).toEqual(['dist/main.js', 'dist/keytar-*.node', 'README.md', 'THIRD_PARTY_NOTICES.md'])
   })
 
   test('does not publish workspace runtime dependencies', () => {
@@ -75,7 +75,7 @@ function writePackageFixture(): string {
         orchentra: 'dist/main.js',
         otr: 'dist/main.js',
       },
-      files: ['dist/main.js', 'dist/keytar-*.node', 'README.md'],
+      files: ['dist/main.js', 'dist/keytar-*.node', 'README.md', 'THIRD_PARTY_NOTICES.md'],
     }),
   )
   return dir

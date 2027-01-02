@@ -149,7 +149,11 @@ test('automatic threshold compaction preserves the summary and newest prompt exa
     await cli.runTurn('latest')
     const tokens = cli.getContextStats().estimatedTokens
     registerDynamicModelLabels([{ id: 'test', provider: 'test', label: 'test', contextWindowTokens: tokens }])
+    const transitions: boolean[] = []
+    cli.setCompactionListener((active) => transitions.push(active))
     await cli.runTurn('trigger threshold')
+    expect(transitions).toEqual([true, false])
+    cli.setCompactionListener(undefined)
     registerDynamicModelLabels([])
     expect(emitted).toContain('compacted')
     const checkpoint = (await replaySession(writer.path)).find((row) => row.event.kind === 'compacted')?.event

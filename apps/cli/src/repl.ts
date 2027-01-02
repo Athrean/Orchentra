@@ -127,7 +127,7 @@ export async function runRepl(options: ReplOptions): Promise<number> {
       sessionId,
       sessionPath,
       providerName,
-      username: process.env.USER,
+      effort: cli.getEffort(),
     },
   })
 

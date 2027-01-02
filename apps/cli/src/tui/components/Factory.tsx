@@ -41,15 +41,36 @@ function useGit(cwd: string, enabled: boolean, worktrees: boolean): string | und
   return data
 }
 
-function Section({ title, lines }: { title: string; lines: readonly string[] }): React.ReactElement {
+interface MarkedLine {
+  readonly status: SessionTaskSummary['status']
+  readonly text: string
+}
+
+function StatusMark({ status }: { status: MarkedLine['status'] }): React.ReactElement {
+  switch (status) {
+    case 'pending':
+      return <Text dimColor>○ </Text>
+    case 'running':
+      return <Text color={THEME.brand}>{THEME.dot} </Text>
+    case 'completed':
+      return <Text color={THEME.brand}>{THEME.check} </Text>
+    case 'failed':
+      return <Text color={THEME.danger}>{THEME.cross} </Text>
+    case 'cancelled':
+      return <Text color={THEME.warn}>⊘ </Text>
+  }
+}
+
+function Section({ title, lines }: { title: string; lines: readonly (string | MarkedLine)[] }): React.ReactElement {
   return (
     <Box flexDirection="column">
-      <Text bold color={THEME.brand}>
+      <Text bold color={THEME.brand} wrap="truncate-end">
         {title}
       </Text>
       {lines.slice(0, 3).map((line, i) => (
         <Text key={i} wrap="truncate-end">
-          {Bun.stripANSI(line).replace(/[\r\n\t]/g, ' ')}
+          {typeof line !== 'string' && <StatusMark status={line.status} />}
+          {Bun.stripANSI(typeof line === 'string' ? line : line.text).replace(/[\r\n\t]/g, ' ')}
         </Text>
       ))}
       {lines.length > 3 && <Text dimColor>+{lines.length - 3} more</Text>}
@@ -65,15 +86,19 @@ function Agents({
   workers: string[]
   tasks: readonly SessionTaskSummary[]
   swarm: boolean
-}): React.ReactElement {
+}): React.ReactElement | null {
   const active = tasks.filter((t) => t.status === 'running' || t.status === 'pending')
+  if (!swarm && active.length + workers.length === 0) return null
   const rows = swarm
     ? [...active, ...tasks.filter((t) => t.status !== 'running' && t.status !== 'pending').reverse()]
     : active
   return (
     <Section
       title={`${swarm ? 'Swarm' : 'Agents'} · ${active.length + workers.length}`}
-      lines={[...workers.map((w) => `running ${w}`), ...rows.map((t) => `${t.status} ${t.prompt || t.id}`)]}
+      lines={[
+        ...workers.map((text) => ({ status: 'running' as const, text })),
+        ...rows.map((t) => ({ status: t.status, text: t.prompt || t.id })),
+      ]}
     />
   )
 }
@@ -100,13 +125,33 @@ export function useFactory(
   left: React.ReactElement | null
   right: React.ReactElement | null
 } {
-  const [view, setView] = useState({ zen: undefined as boolean | undefined, left: true, right: true, swarm: false })
-  const zen = view.zen ?? cols < 110
+  const [view, setView] = useState({
+    zen: undefined as boolean | undefined,
+    left: true,
+    right: true,
+    swarm: false,
+    progress: true,
+  })
+  const session = cli.getSessionId()
+  const [tick, refresh] = useState(0)
+  const tasks = useMemo(
+    () => cli.listTaskSummaries?.() ?? [],
+    [cli, session, tick, state.turn.state, state.transcript.length],
+  )
+  const running = tasks.some((t) => t.status === 'running' || t.status === 'pending')
+  useEffect(() => {
+    if (!running) return
+    const timer = setInterval(() => refresh((n) => n + 1), 1000)
+    return () => clearInterval(timer)
+  }, [running])
+  // A fresh session has nothing to report, so the panels wait for the first row.
+  const zen = view.zen ?? (cols < 110 || (state.transcript.length === 0 && !running))
   const left = !zen && view.left
   const right = !zen && view.right
   function toggle(command: ViewCommand): void {
     if (command === 'zen') setView({ ...view, zen: !zen })
     else if (command === 'swarm') setView({ ...view, swarm: !view.swarm })
+    else if (command === 'progress') setView({ ...view, progress: !view.progress })
     else setView({ ...view, zen: false, [command]: zen || !view[command] })
   }
   const ready = state.activeFlow?.kind !== 'trust-gate'
@@ -123,30 +168,37 @@ export function useFactory(
     [trees, cwd],
   )
   const fileLines = useMemo(() => (files ? files.split('\0').slice(0, -1) : [files === '' ? 'Clean' : '—']), [files])
-  const session = cli.getSessionId()
   const stats = useMemo(
     () => cli.getContextStats?.(),
     [cli, session, state.model, state.turn.state, state.turn.tokens, state.screenGeneration, state.transcript.length],
   )
-  const [tick, refresh] = useState(0)
-  const tasks = useMemo(
-    () => cli.listTaskSummaries?.() ?? [],
-    [cli, session, tick, state.turn.state, state.transcript.length],
-  )
-  const running = tasks.some((t) => t.status === 'running' || t.status === 'pending')
-  useEffect(() => {
-    if (!running) return
-    const timer = setInterval(() => refresh((n) => n + 1), 1000)
-    return () => clearInterval(timer)
-  }, [running])
   const plan = useMemo(() => {
-    if (!right) return []
+    if (!right) return undefined
+    // Use the live list so a checkbox inside multiline text cannot create a phantom step.
+    const items = cli.getPlanItems?.()
+    if (items?.length) {
+      const done = items.filter((item) => item.status === 'completed').length
+      return {
+        title: `Plan · ${done}/${items.length}`,
+        lines: items.map(
+          (item) =>
+            `[${item.status === 'completed' ? 'x' : item.status === 'in_progress' ? '>' : ' '}] ${item.content}`,
+        ),
+      }
+    }
+    // Older sessions may only have the recorded tool output.
     for (let i = state.transcript.length - 1; i >= 0; i--) {
       const row = state.transcript[i]
-      if (row.kind === 'tool_result' && row.name === 'todo_write' && !row.isError) return row.preview.split('\n')
+      if (row.kind !== 'tool_result' || row.name !== 'todo_write' || row.isError) continue
+      // A todo may span lines, so only a status box starts a new one.
+      const todos = row.preview.split(/\n(?=\[[x> ]\] )/).filter((todo) => /^\[[x> ]\] /.test(todo))
+      if (todos.length === 0) break
+      const done = todos.filter((todo) => todo.startsWith('[x]')).length
+      return { title: `Plan · ${done}/${todos.length}`, lines: todos }
     }
-    return [cli.getGoal?.()?.objective ?? 'No active plan']
-  }, [right, cli, state.transcript.length, state.turn.state])
+    const goal = cli.getGoal?.()?.objective
+    return goal ? { title: 'Plan', lines: [goal] } : undefined
+  }, [right, cli, session, state.screenGeneration, state.transcript.length, state.turn.state])
   const percent = stats?.contextWindowTokens ? Math.round((100 * stats.estimatedTokens) / stats.contextWindowTokens) : 0
   const cost = useMemo(
     () => (right && showCost ? estimatedCostUsd(state.turn.tokens, state.model) : undefined),
@@ -167,7 +219,7 @@ export function useFactory(
   const filled = Math.min(barWidth, Math.max(0, Math.round((percent * barWidth) / 100)))
   const sessions = left ? (
     <Box width={width} flexDirection="column" paddingX={paddingX}>
-      <Section title="Session" lines={[session]} />
+      <Section title="Session" lines={[session.slice(0, 8)]} />
       <Section title="Worktrees" lines={worktreeLines} />
       {agents}
     </Box>
@@ -175,7 +227,9 @@ export function useFactory(
   const activity = right ? (
     <Box width={width} flexDirection="column" paddingX={paddingX}>
       <Section title="Modified" lines={fileLines} />
-      <Section title="Plan" lines={plan} />
+      {plan && (
+        <Section title={view.progress ? plan.title : `${plan.title} ▸`} lines={view.progress ? plan.lines : []} />
+      )}
       <Text color={THEME.brand} wrap="truncate-end">
         {'━'.repeat(filled)}
         <Text dimColor>{'─'.repeat(barWidth - filled)}</Text>

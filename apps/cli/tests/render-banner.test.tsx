@@ -2,6 +2,9 @@ import { describe, expect, test } from 'bun:test'
 import React from 'react'
 import { render as inkRender } from 'ink-testing-library'
 import { renderBannerFrame, WelcomeBanner } from '../src/render/banner'
+import { ORCA_POSES, ORCA_ROWS, ORCA_WIDTH, orcaCells } from '../src/render/logo'
+import { Transcript } from '../src/tui/components/Transcript'
+import type { TranscriptRow } from '../src/tui/types'
 
 describe('WelcomeBanner', () => {
   const baseOpts = {
@@ -20,35 +23,86 @@ describe('WelcomeBanner', () => {
     expect(out).toContain('v0.1.0')
   })
 
-  test('renders the compact logo mascot', () => {
-    const out = runWith({ NO_COLOR: '1', TERM_PROGRAM: 'vscode' }, () => renderFrame(baseOpts))
-    expect(out).toContain('▄██▄')
-    expect(out).toContain('▀█▄▄▄▄█▀')
+  test('puts the orca beside three lines: name, model, folder', () => {
+    const lines = runWith({ NO_COLOR: '1' }, () => renderFrame(baseOpts))
+      .split('\n')
+      .filter((l) => l.trim())
+    expect(lines).toHaveLength(ORCA_ROWS)
+    expect(lines[1]).toMatch(/█.*Orchentra v0\.1\.0/)
+    expect(lines[2]).toMatch(/█.*Sonnet 4\.6 · anthropic/)
+    expect(lines[3]).toContain('/tmp/example')
   })
 
-  test('compact IDE banner renders a small mark with aligned metadata', () => {
-    const out = runWith({ NO_COLOR: '1', TERM_PROGRAM: 'vscode' }, () => renderFrame(baseOpts))
-    const lines = out.trim().split('\n')
-
-    expect(lines).toHaveLength(3)
-    expect(lines[0]).toContain('▄██▄')
-    expect(lines[0]).toContain('✻ Orchentra v0.1.0')
-    expect(lines[1]).toContain('Sonnet 4')
-    expect(lines[2]).toContain('/tmp/example')
+  test('a narrow terminal drops the orca and keeps every line inside it', async () => {
+    const cwd = `/projects/${'a'.repeat(80)}/cli`
+    const out = Bun.stripANSI(await withStdoutSize(40, 40, () => renderBannerFrame({ ...baseOpts, cwd })))
+    expect(out).not.toContain('█')
+    expect(out).toContain('Orchentra v0.1.0')
+    expect(out).toContain('/cli')
+    for (const line of out.split('\n')) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(40)
   })
 
-  test('wide bordered banner renders the full mascot', () => {
-    const out = runWith({ NO_COLOR: '1' }, () => renderFrame({ ...baseOpts, forceBordered: true }))
-
-    expect(out).toContain('▄▄▄██████▄▄▄')
-    expect(out).toContain('▀▀▀██████▀▀▀')
+  test('a transient one-column terminal has no negative widths or overflowing title', async () => {
+    const out = Bun.stripANSI(await withStdoutSize(1, 40, () => renderBannerFrame(baseOpts)))
+    for (const line of out.split('\n')) expect(Bun.stringWidth(line)).toBeLessThanOrEqual(1)
   })
 
-  test('narrow bordered banner renders the compact mascot', async () => {
-    const out = await withStdoutSize(60, 40, () => renderBannerFrame({ ...baseOpts, forceBordered: true }))
+  test('a white patch never touches open water, where it would leak a white cell', () => {
+    for (const pixels of ORCA_POSES) {
+      for (const row of pixels) expect(row).toHaveLength(ORCA_WIDTH)
+      for (const cell of orcaCells(pixels).flat()) if (cell.patch) expect(cell.glyph).toMatch(/[▀▄]/)
+    }
+  })
 
-    expect(out).toContain('▄▄██▀▀██▄▄')
-    expect(out).toContain('▀▀██▄▄██▀▀')
+  test('reduced motion commits the resting mascot immediately and shows a readable model', () => {
+    const app = runWith({ ORCHENTRA_REDUCED_MOTION: '1' }, () =>
+      inkRender(
+        <Transcript
+          generation={0}
+          streamingRowId={null}
+          banner={{ ...baseOpts, model: 'gpt-6.3-astra', providerName: 'openai', effort: 'medium' }}
+          intro
+          rows={[]}
+        />,
+      ),
+    )
+    try {
+      const frame = Bun.stripANSI(app.lastFrame() ?? '')
+      expect(frame).toContain('█')
+      expect(frame).toContain('GPT-6.3 Astra · OpenAI · medium')
+    } finally {
+      app.unmount()
+    }
+  })
+
+  test('the entrance swims in, then commits the banner exactly once', async () => {
+    const view = (rows: TranscriptRow[]): React.ReactElement => (
+      <Transcript generation={0} streamingRowId={null} banner={baseOpts} intro rows={rows} />
+    )
+    const app = runWith({ TERM: 'xterm-256color' }, () => inkRender(view([])))
+    const first = app.lastFrame() ?? ''
+    expect(first).toContain('v0.1.0')
+    expect(first).not.toContain('█')
+    await Bun.sleep(1600)
+    expect(app.lastFrame()).toContain('█')
+    app.rerender(view([{ kind: 'user', id: 'u', text: 'hello' }]))
+    const settled = app.lastFrame() ?? ''
+    expect(settled.split('v0.1.0')).toHaveLength(2)
+    expect(settled.indexOf('v0.1.0')).toBeLessThan(settled.indexOf('hello'))
+    app.unmount()
+  })
+
+  test('sending a message during the entrance keeps the banner above it', () => {
+    const view = (rows: TranscriptRow[]): React.ReactElement => (
+      <Transcript generation={0} streamingRowId={null} banner={baseOpts} intro rows={rows} />
+    )
+    const app = runWith({ TERM: 'xterm-256color' }, () => inkRender(view([])))
+    app.rerender(view([{ kind: 'user', id: 'u', text: 'hello' }]))
+    const out = app.lastFrame() ?? ''
+    expect(out.split('v0.1.0')).toHaveLength(2)
+    expect(out).toContain('█')
+    expect(out.indexOf('v0.1.0')).toBeLessThan(out.indexOf('hello'))
+    app.unmount()
   })
 
   test('shows the human-readable model name and provider on the meta line', () => {
@@ -98,7 +152,7 @@ async function withStdoutSize<T>(columns: number, rows: number, fn: () => Promis
 
 function runWith<T>(env: Record<string, string>, fn: () => T): T {
   const saved: Record<string, string | undefined> = {}
-  const touched = ['NO_COLOR', 'FORCE_COLOR', 'COLORTERM', 'TERM', 'TERM_PROGRAM', 'HOME']
+  const touched = ['ORCHENTRA_REDUCED_MOTION', 'NO_COLOR', 'FORCE_COLOR', 'COLORTERM', 'TERM', 'TERM_PROGRAM', 'HOME']
   for (const key of touched) saved[key] = process.env[key]
   for (const key of touched) delete process.env[key]
   for (const [k, v] of Object.entries(env)) process.env[k] = v

@@ -380,6 +380,10 @@ export abstract class LiveCliSession {
     }
   }
 
+  getPlanItems(): Readonly<SharedToolState['todos']> {
+    return this.sharedState.todos
+  }
+
   getGoal(): SessionGoal | null {
     return this.goal
   }
